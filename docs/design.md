@@ -60,7 +60,7 @@ Godot（--headless / --gui）── autoload: bridge.gd
 | :--- | :--- |
 | `gui ls` / `gui extend <時間>` | GUI の貸出状況の一覧 / 延長の申請（6.1） |
 | `start [--gui] [--scenario <名前>] [--expect <時間>] [--wait [<時間>]] [--frozen] [--scene res://…] [--realtime] [--data isolated\|shared\|<dir>] [--fresh] [--import auto\|always\|never] [--godot <path>] [--timeout 60s] [--no-exec] [--merge-override] [--restart] [-- user args]` | ready（メインシーンがあり 1 フレーム済み）になってから返す |
-| `stop [--all] [--force]` / `ps [--all]` | 終了 / 一覧（id・名前・mode・frozen・frame・経過時間） |
+| `stop [--force]` / `ps` | 終了 / 起動中のセッションの一覧（全ワークツリー。id・名前・mode・状態・経過時間。M0 の実装では `stop --all` は未対応） |
 | `state [nodepath] [--group g] [--fields a,b] [--depth 1] [--max 40]` | 状態の取得 |
 | `find <pattern> [--type T] [--max 20]` | ノードのパスを 1 行 1 件で出す |
 | `freeze` / `thaw` | 時間の凍結と再開 |

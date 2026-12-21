@@ -24,5 +24,21 @@
   "homepage": "https://github.com/youaoi/godra#readme",
   "bugs": {
     "url": "https://github.com/youaoi/godra/issues"
+  },
+  "bin": {
+    "godra": "bin/godra.js"
+  },
+  "files": [
+    "bin",
+    "src",
+    "bridge",
+    "docs",
+    "assets/icon.svg"
+  ],
+  "scripts": {
+    "test": "node --test test/*.test.mjs"
+  },
+  "dependencies": {
+    "ws": "8.23.4"
   }
 }

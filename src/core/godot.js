@@ -1,0 +1,55 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { spawn, execFileSync } from 'node:child_process';
+import { GodraError, EXIT } from './errors.js';
+
+export function findGodot(explicit) {
+  const candidates = [
+    explicit,
+    process.env.GODRA_GODOT,
+    which('godot'),
+    which('godot4'),
+    '/Applications/Godot.app/Contents/MacOS/Godot',
+    '/Applications/Godot_mono.app/Contents/MacOS/Godot',
+  ].filter(Boolean);
+  for (const c of candidates) {
+    try {
+      fs.accessSync(c, fs.constants.X_OK);
+      return c;
+    } catch {
+      // 次の候補へ
+    }
+  }
+  throw new GodraError('NO_GODOT', 'Godot の実行ファイルが見つかりません', {
+    exit: EXIT.USAGE,
+    hint: '--godot <path> か環境変数 GODRA_GODOT で指定してください',
+  });
+}
+
+function which(cmd) {
+  try {
+    return execFileSync('which', [cmd], { stdio: ['ignore', 'pipe', 'ignore'] }).toString().trim() || null;
+  } catch {
+    return null;
+  }
+}
+
+// 隔離した HOME / XDG_DATA_HOME で Godot を動かすための環境変数
+export function isolatedEnv(home) {
+  fs.mkdirSync(home, { recursive: true });
+  return { ...process.env, HOME: home, XDG_DATA_HOME: path.join(home, '.local', 'share') };
+}
+
+export function runImport(godot, projectDir, env, logFile, timeoutMs = 300_000) {
+  return new Promise((resolve, reject) => {
+    const out = fs.openSync(logFile, 'a');
+    const child = spawn(godot, ['--headless', '--path', projectDir, '--import'], { env, stdio: ['ignore', out, out] });
+    const timer = setTimeout(() => child.kill('SIGKILL'), timeoutMs);
+    child.on('exit', (code, signal) => {
+      clearTimeout(timer);
+      fs.closeSync(out);
+      if (code === 0) resolve();
+      else reject(new GodraError('IMPORT_FAILED', `--import が失敗しました（code=${code ?? signal}）`, { exit: EXIT.DEAD, hint: `ログ: ${logFile}` }));
+    });
+  });
+}
