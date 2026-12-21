@@ -12,6 +12,17 @@
 - **Zero `project.godot` pollution**: Inject a lightweight reverse-WebSocket bridge at runtime via temporary `override.cfg` instead of modifying tracked project files or requiring editor plugins.
 - **Multi-worktree isolation**: Manage multiple Git worktrees concurrently without editor port collisions, `user://` bleed, or upstream `godot-mcp` dependencies.
 
+## Color Palette
+
+| Role | Name | HEX | Usage |
+| :--- | :--- | :--- | :--- |
+| Base | Abyss Slate | `#11161D` | Dark background, terminal ground |
+| Primary | Godot Blue | `#478CBF` | Logo outlines, headings, normal logs |
+| Secondary | Venom Emerald | `#2DD4BF` | Worktree necks, branching, labels |
+| Accent | Torch Amber | `#F59E0B` | Bug detection, `cauterize` emphasis |
+
+> On light backgrounds (e.g., docs), darken Secondary to `#0F766E` for contrast.
+
 ## Status
 
 Status: Under active development (PoC in progress).
