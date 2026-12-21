@@ -58,6 +58,7 @@ func _enter_tree() -> void:
 
 func _exit_tree() -> void:
 	_hb_stop = true
+	_release_pending_input()
 	if _hb_thread != null and _hb_thread.is_started():
 		_hb_thread.wait_to_finish()
 
@@ -483,6 +484,15 @@ func _inject_due() -> void:
 		else:
 			rest.append(q)
 	_queue = rest
+
+
+# まだ離していない入力（押しっぱなし）を、終了時にすべて離す。後始末が無いと、入力状態が残ってしまう。
+func _release_pending_input() -> void:
+	for q in _queue:
+		var ev: InputEvent = q["ev"]
+		if (ev is InputEventKey or ev is InputEventAction or ev is InputEventMouseButton) and not ev.pressed:
+			Input.parse_input_event(ev)
+	_queue = []
 
 
 func _key_event(name: String, pressed: bool) -> InputEventKey:

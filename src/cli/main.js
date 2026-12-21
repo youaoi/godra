@@ -87,6 +87,10 @@ function parseDuration(s, flag) {
 function target(values) {
   if (!values.session) return findProject();
   const live = listSessions().filter((s) => s.id === values.session || s.name === values.session);
+  if (live.length === 0 && /^[0-9a-f]{8}$/.test(values.session) && fs.existsSync(sessionDir(values.session))) {
+    // 止まったセッション。last-exit.json があれば、その理由を知らせられる
+    return { id: values.session, name: values.session, dir: '' };
+  }
   if (live.length === 0) throw new GodraError('NO_SESSION', `セッションが見つかりません: ${values.session}`, { exit: EXIT.NO_SESSION, hint: 'godra ps' });
   if (live.length > 1) throw new GodraError('AMBIGUOUS', `名前が重複しています: ${values.session}`, { exit: EXIT.USAGE, hint: 'id で指定してください' });
   return { id: live[0].id, name: live[0].name, dir: live[0].project };
@@ -108,7 +112,18 @@ function liveSession(proj) {
   return s;
 }
 
+// --wait は値を省略できる（省略時は 10 秒）。parseArgs は省略可能な値を持てないので、先に補う。
+function fillWait(args) {
+  const out = [];
+  for (let i = 0; i < args.length; i++) {
+    out.push(args[i]);
+    if (args[i] === '--wait' && (i + 1 >= args.length || args[i + 1].startsWith('-'))) out.push('10s');
+  }
+  return out;
+}
+
 async function start(args) {
+  args = fillWait(args);
   const sep = args.indexOf('--');
   const userArgs = sep >= 0 ? args.slice(sep + 1) : [];
   const { values } = parse(sep >= 0 ? args.slice(0, sep) : args, {
@@ -150,7 +165,7 @@ async function start(args) {
     lease = await acquire({
       proj, scenario: values.scenario, grace,
       expectMs: values.expect ? parseDur(values.expect, '--expect') : undefined,
-      waitMs: values.wait === undefined ? 10_000 : parseDur(values.wait, '--wait'),
+      waitMs: values.wait === undefined ? 0 : parseDur(values.wait, '--wait'),
     });
   }
   try {
@@ -294,6 +309,9 @@ async function step(args) {
   if (values.until) { payload.until = values.until; payload.max = parseWhen(values['max-ms'], '--max-ms', false); }
   const ms = parseDuration(values.timeout, '--timeout');
   const r = await ctlRequest(s.sock, 'step', { ...payload, timeoutMs: ms }, ms + 5000);
+  if (r.met === false) {
+    throw new GodraError('TIMEOUT', `--until が ${values['max-ms']} 以内に満たされませんでした（+${r.frames}f 進みました。t=${r.time.toFixed(2)}s）`, { exit: EXIT.TIMEOUT, hint: '条件か --max-ms を見直してください' });
+  }
   return { data: r, text: stepText(r) };
 }
 
@@ -344,7 +362,11 @@ async function shot(args) {
   const proj = target(values);
   const s = liveSession(proj);
   const out = path.resolve(values.o ?? path.join(sessionDir(proj.id), 'shots', `${new Date().toISOString().replace(/[:.]/g, '-')}.png`));
-  fs.mkdirSync(path.dirname(out), { recursive: true });
+  if (values.o) {
+    if (!fs.existsSync(path.dirname(out))) throw new GodraError('USAGE', `${path.dirname(out)} がありません`, { exit: EXIT.USAGE });
+  } else {
+    fs.mkdirSync(path.dirname(out), { recursive: true, mode: 0o700 });
+  }
   const ms = parseDuration(values.timeout, '--timeout');
   const r = await ctlRequest(s.sock, 'shot', { path: out, maxWidth: values['max-width'] ? Number(values['max-width']) : 0, node: values.node, timeoutMs: ms }, ms + 5000);
   return { data: r, text: r.path };
@@ -365,9 +387,9 @@ async function gui(args) {
     return { data: { lease: l, queue: q }, text: lines.join('\n') };
   }
   if (sub === 'extend') {
-    const { positionals } = parse(rest, {}, true);
+    const { values, positionals } = parse(rest, {}, true);
     if (!positionals[0]) throw new GodraError('USAGE', 'gui extend <時間>', { exit: EXIT.USAGE });
-    const proj = findProject();
+    const proj = target(values);
     const l = extendLease(proj.id, parseDur(positionals[0], '時間'));
     return { data: l, text: `想定 ${duration(l.expectedMs)}、奪えるのは ${duration(l.stealableAt - l.startedAt)} 以降` };
   }
@@ -375,31 +397,66 @@ async function gui(args) {
 }
 
 // ログは godot.log を直接読む。セッションが終わったあとも読める。
+const LOG_WINDOW = 8 * 1024 * 1024; // 長いセッションでも、読むのは末尾の 8 MiB まで
+
+function readFrom(file, start) {
+  const fd = fs.openSync(file, 'r');
+  try {
+    const size = fs.fstatSync(fd).size;
+    const from = Math.min(start, size);
+    const buf = Buffer.alloc(size - from);
+    fs.readSync(fd, buf, 0, buf.length, from);
+    return { text: buf.toString('utf8'), size };
+  } finally {
+    fs.closeSync(fd);
+  }
+}
+
+const errorLines = (lines) => {
+  const out = [];
+  let on = false;
+  for (const l of lines) {
+    if (/^(ERROR|SCRIPT ERROR|WARNING|USER ERROR|USER WARNING)/.test(l)) { on = true; out.push(l); }
+    else if (on && /^\s+at:/.test(l)) out.push(l);
+    else on = false;
+  }
+  return out;
+};
+
 async function logs(args) {
   const { values } = parse(args, {
-    n: { type: 'string', short: 'n', default: '50' }, since: { type: 'string' }, errors: { type: 'boolean' },
+    n: { type: 'string', short: 'n', default: '50' }, since: { type: 'string' }, errors: { type: 'boolean' }, follow: { type: 'boolean', short: 'f' },
   });
   const proj = target(values);
   const file = path.join(sessionDir(proj.id), 'godot.log');
   if (!fs.existsSync(file)) throw new GodraError('NO_SESSION', `${proj.name} のログがありません`, { exit: EXIT.NO_SESSION, hint: 'godra start' });
-  const buf = fs.readFileSync(file);
-  const start = values.since ? Math.min(Number(values.since), buf.length) : 0;
-  let lines = buf.subarray(start).toString('utf8').split('\n');
+  const size0 = fs.statSync(file).size;
+  const start = values.since !== undefined ? Number(values.since) : Math.max(0, size0 - LOG_WINDOW);
+  const { text, size } = readFrom(file, Number.isFinite(start) ? start : 0);
+  let lines = text.split('\n');
   if (lines.at(-1) === '') lines.pop();
-  if (values.errors) {
-    const out = [];
-    let on = false;
-    for (const l of lines) {
-      if (/^(ERROR|SCRIPT ERROR|WARNING|USER ERROR|USER WARNING)/.test(l)) { on = true; out.push(l); }
-      else if (on && /^\s+at:/.test(l)) out.push(l);
-      else on = false;
-    }
-    lines = out;
-  }
+  if (values.errors) lines = errorLines(lines);
   const n = Number(values.n);
   const cut = lines.length > n ? lines.slice(-n) : lines;
-  const mark = buf.length;
-  return { data: { lines: cut, mark }, text: `${cut.join('\n')}${cut.length ? '\n' : ''}# mark=${mark}` };
+  if (!values.follow) return { data: { lines: cut, mark: size }, text: `${cut.join('\n')}${cut.length ? '\n' : ''}# mark=${size}` };
+
+  if (process.argv.includes('--json') || process.env.GODRA_FORMAT === 'json') throw new GodraError('USAGE', '-f は --json と一緒に使えません', { exit: EXIT.USAGE });
+  if (cut.length) process.stdout.write(`${cut.join('\n')}\n`);
+  let mark = size;
+  let carry = '';
+  for (;;) {
+    await new Promise((r) => setTimeout(r, 200));
+    const r = readFrom(file, mark);
+    mark += Buffer.byteLength(r.text);
+    carry += r.text;
+    const parts = carry.split('\n');
+    carry = parts.pop();
+    const out = values.errors ? errorLines(parts) : parts;
+    if (out.length) process.stdout.write(`${out.join('\n')}\n`);
+    const live = readSession(proj.id);
+    if (r.text === '' && !(live && isAlive(live.pid))) break; // セッションが終わり、読み切った
+  }
+  return {};
 }
 
 async function doctor(args) {

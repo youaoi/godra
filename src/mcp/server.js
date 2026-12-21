@@ -8,66 +8,73 @@ import { packageRoot } from '../core/paths.js';
 const str = (description) => ({ type: 'string', description });
 const num = (description) => ({ type: 'number', description });
 const bool = (description) => ({ type: 'boolean', description });
+// 値は --name=値 の形で渡す（'-' で始まる値がオプションに誤読されない）。位置引数は pos() で包み、'--' の後ろに回す。
+const f = (name, v) => `--${name}=${v}`;
+const pos = (v) => ({ pos: String(v) });
 const cwd = str('Godot プロジェクト（または worktree）のフォルダの絶対パス。省略時はこの MCP サーバの cwd');
 
 // 各 tool: 引数 → CLI の argv（と stdin）に変える
-const TOOLS = {
+export const TOOLS = {
   godra_start: {
     description: 'Godot を起動して ready まで待つ（既定は headless。--gui は貸出つき）',
     props: { scene: str('res://… のシーン'), gui: bool('GUI で起動'), scenario: str('GUI 貸出のシナリオ名'), expect: str('想定時間（例 3m）'), frozen: bool('凍結して起動'), restart: bool('起動中なら再起動'), mergeOverride: bool('既存の override.cfg を退避して追記'), noExec: bool('exec を無効にする'), ttl: str('無操作で自動停止（既定 30m、0 で無効）') },
-    argv: (a) => ['start', ...(a.scene ? ['--scene', a.scene] : []), ...(a.gui ? ['--gui'] : []), ...(a.scenario ? ['--scenario', a.scenario] : []), ...(a.expect ? ['--expect', a.expect] : []), ...(a.frozen ? ['--frozen'] : []), ...(a.restart ? ['--restart'] : []), ...(a.mergeOverride ? ['--merge-override'] : []), ...(a.noExec ? ['--no-exec'] : []), ...(a.ttl ? ['--ttl', a.ttl] : [])],
+    argv: (a) => ['start', ...(a.scene ? [f('scene', a.scene)] : []), ...(a.gui ? ['--gui'] : []), ...(a.scenario ? [f('scenario', a.scenario)] : []), ...(a.expect ? [f('expect', a.expect)] : []), ...(a.frozen ? ['--frozen'] : []), ...(a.restart ? ['--restart'] : []), ...(a.mergeOverride ? ['--merge-override'] : []), ...(a.noExec ? ['--no-exec'] : []), ...(a.ttl ? [f('ttl', a.ttl)] : [])],
   },
   godra_state: {
     description: 'ノードツリー・プロパティ・watch グループの状態を読む',
     props: { path: str('ノードのパス（例 /root/Main/Player）'), group: str('グループ名'), fields: str('カンマ区切りのプロパティ名'), depth: num('深さ'), max: num('最大件数') },
-    argv: (a) => ['state', ...(a.path ? [a.path] : []), ...(a.group ? ['--group', a.group] : []), ...(a.fields ? ['--fields', a.fields] : []), ...(a.depth !== undefined ? ['--depth', String(a.depth)] : []), ...(a.max !== undefined ? ['--max', String(a.max)] : [])],
+    argv: (a) => ['state', ...(a.path ? [pos(a.path)] : []), ...(a.group ? [f('group', a.group)] : []), ...(a.fields ? [f('fields', a.fields)] : []), ...(a.depth !== undefined ? [f('depth', a.depth)] : []), ...(a.max !== undefined ? [f('max', a.max)] : [])],
   },
   godra_find: {
     description: '名前のパターンでノードを探す',
     props: { pattern: str('グロブ（例 *Enemy*）'), type: str('ノード型'), max: num('最大件数') },
     required: ['pattern'],
-    argv: (a) => ['find', a.pattern, ...(a.type ? ['--type', a.type] : []), ...(a.max !== undefined ? ['--max', String(a.max)] : [])],
+    argv: (a) => ['find', pos(a.pattern), ...(a.type ? [f('type', a.type)] : []), ...(a.max !== undefined ? [f('max', a.max)] : [])],
   },
   godra_exec: {
     description: '実行中のゲームで GDScript の式または文を実行する（任意コード実行。信頼できる環境のみ）',
     props: { code: str('GDScript') },
     required: ['code'],
-    argv: () => ['exec', '-'],
+    argv: () => ['exec', pos('-')],
     stdin: (a) => a.code,
   },
   godra_logs: {
     description: 'Godot のログを読む',
     props: { n: num('末尾の行数'), since: str('前回の mark（バイト位置）'), errors: bool('エラーだけ') },
-    argv: (a) => ['logs', ...(a.n !== undefined ? ['-n', String(a.n)] : []), ...(a.since ? ['--since', a.since] : []), ...(a.errors ? ['--errors'] : [])],
+    argv: (a) => ['logs', ...(a.n !== undefined ? [f('n', a.n)] : []), ...(a.since ? [f('since', a.since)] : []), ...(a.errors ? ['--errors'] : [])],
   },
   godra_step: {
     description: '凍結中のゲームを進める（フレーム数・ミリ秒・条件）',
     props: { n: num('進めるフレーム数'), ms: str('ミリ秒で進める（例 500ms）'), until: str('この式が真になるまで'), maxMs: str('--until の上限（例 5s）'), report: { type: 'array', items: { type: 'string' }, description: '前後の値を報告する式' } },
-    argv: (a) => ['step', ...(a.n !== undefined ? [String(a.n)] : []), ...(a.ms ? ['--ms', a.ms] : []), ...(a.until ? ['--until', a.until] : []), ...(a.maxMs ? ['--max-ms', a.maxMs] : []), ...(a.report ?? []).flatMap((r) => ['--report', r])],
+    argv: (a) => ['step', ...(a.n !== undefined ? [pos(a.n)] : []), ...(a.ms ? [f('ms', a.ms)] : []), ...(a.until ? [f('until', a.until)] : []), ...(a.maxMs ? [f('max-ms', a.maxMs)] : []), ...(a.report ?? []).map((r) => f('report', r))],
   },
   godra_input: {
     description: '入力を送る（key / action / click / text）',
     props: { kind: { type: 'string', enum: ['key', 'action', 'click', 'text'] }, value: str('キー名・アクション名・x,y・文字列'), at: str('いつ（例 3f, 200ms）'), hold: str('押している長さ'), thenStep: str('送ったあとに進める量（例 5f）') },
     required: ['kind', 'value'],
-    argv: (a) => ['input', a.kind, a.value, ...(a.at ? ['--at', a.at] : []), ...(a.hold ? ['--hold', a.hold] : []), ...(a.thenStep ? ['--then-step', a.thenStep] : [])],
+    argv: (a) => ['input', pos(a.kind), pos(a.value), ...(a.at ? [f('at', a.at)] : []), ...(a.hold ? [f('hold', a.hold)] : []), ...(a.thenStep ? [f('then-step', a.thenStep)] : [])],
   },
   godra_freeze: { description: '時間を凍結する', props: {}, argv: () => ['freeze'] },
   godra_thaw: { description: '凍結を解いて進める', props: {}, argv: () => ['thaw'] },
   godra_shot: {
     description: 'スクリーンショットを撮る（GUI セッションのみ）。画像を返す',
     props: { maxWidth: num('縮小する最大幅'), node: str('Control ノードだけ切り出す') },
-    argv: (a, tmp) => ['shot', '-o', tmp, ...(a.maxWidth ? ['--max-width', String(a.maxWidth)] : []), ...(a.node ? ['--node', a.node] : [])],
+    argv: (a, tmp) => ['shot', f('o', tmp), ...(a.maxWidth ? [f('max-width', a.maxWidth)] : []), ...(a.node ? [f('node', a.node)] : [])],
     image: true,
   },
   godra_stop: { description: 'セッションを止める', props: { force: bool('強制終了') }, argv: (a) => ['stop', ...(a.force ? ['--force'] : [])] },
   godra_ps: { description: '起動中のセッションの一覧', props: {}, argv: () => ['ps'] },
   godra_doctor: { description: 'Godot・状態ディレクトリ・残骸の確認', props: {}, argv: () => ['doctor'] },
-  godra_gui_ls: { description: 'GUI の貸出状況', props: {}, argv: () => ['gui', 'ls'] },
+  godra_gui_ls: { description: 'GUI の貸出状況', props: {}, argv: () => ['gui', pos('ls')] },
 };
 
 function run(argv, { cwd: dir, stdin } = {}) {
   return new Promise((resolve) => {
-    const child = spawn(process.execPath, [path.join(packageRoot(), 'bin', 'godra.js'), ...argv, '--json'], {
+    const words = argv.filter((x) => typeof x === 'string');
+    const positionals = argv.filter((x) => typeof x !== 'string').map((x) => x.pos);
+    // コマンド名 → オプション → '--' → 位置引数 の順。値が '-' で始まっても、オプションとして読まれない
+    const full = [words[0], '--json', ...words.slice(1), ...(positionals.length ? ['--', ...positionals] : [])];
+    const child = spawn(process.execPath, [path.join(packageRoot(), 'bin', 'godra.js'), ...full], {
       cwd: dir || process.cwd(), stdio: ['pipe', 'pipe', 'pipe'],
     });
     let out = '', err = '';
@@ -79,20 +86,49 @@ function run(argv, { cwd: dir, stdin } = {}) {
   });
 }
 
+const bad = (text) => ({ isError: true, content: [{ type: 'text', text }] });
+
+// inputSchema に合うかを確かめる（型・enum・未知の引数・cwd）
+export function validate(t, args) {
+  const props = { ...t.props, cwd };
+  if (typeof args !== 'object' || args === null || Array.isArray(args)) return '引数はオブジェクトで渡してください';
+  for (const k of Object.keys(args)) if (!(k in props)) return `未知の引数: ${k}`;
+  for (const k of t.required ?? []) if (args[k] === undefined) return `引数 ${k} が必要です`;
+  for (const [k, v] of Object.entries(args)) {
+    const d = props[k];
+    if (d.type === 'array') {
+      if (!Array.isArray(v) || v.some((x) => typeof x !== 'string')) return `${k} は文字列の配列です`;
+    } else if (typeof v !== d.type || (d.type === 'number' && !Number.isFinite(v))) {
+      return `${k} は ${d.type} です`;
+    }
+    if (d.enum && !d.enum.includes(v)) return `${k} は ${d.enum.join(' | ')} のどれかです`;
+  }
+  if (args.cwd !== undefined && (!path.isAbsolute(args.cwd) || !fs.existsSync(args.cwd) || !fs.statSync(args.cwd).isDirectory())) return 'cwd は存在するフォルダの絶対パスで指定してください';
+  return null;
+}
+
 async function callTool(name, args = {}) {
   const t = TOOLS[name];
-  if (!t) return { isError: true, content: [{ type: 'text', text: `未知の tool: ${name}` }] };
-  for (const k of t.required ?? []) {
-    if (args[k] === undefined) return { isError: true, content: [{ type: 'text', text: `引数 ${k} が必要です` }] };
+  if (!t) return bad(`未知の tool: ${name}`);
+  const problem = validate(t, args);
+  if (problem) return bad(problem);
+  // 0700 の専用フォルダに、推測されにくい名前で作る
+  const tmpDir = t.image ? fs.mkdtempSync(path.join(fs.realpathSync(process.env.TMPDIR || '/tmp'), 'godra-shot-')) : null;
+  const tmp = tmpDir ? path.join(tmpDir, 'shot.png') : null;
+  let r;
+  try {
+    r = await run(t.argv(args, tmp), { cwd: args.cwd, stdin: t.stdin?.(args) });
+  } catch (e) {
+    if (tmpDir) fs.rmSync(tmpDir, { recursive: true, force: true });
+    throw e;
   }
-  const tmp = t.image ? path.join(process.env.TMPDIR || '/tmp', `godra-shot-${process.pid}-${Date.now()}.png`) : null;
-  const r = await run(t.argv(args, tmp), { cwd: args.cwd, stdin: t.stdin?.(args) });
   if (r.code !== 0) {
     let msg = r.err.trim() || r.out.trim();
     try {
       const j = JSON.parse(r.err.trim().split('\n').pop());
       msg = `${j.error.code}: ${j.error.message}${j.error.hint ? `\nhint: ${j.error.hint}` : ''}`;
     } catch { /* 文字列のまま */ }
+    if (tmpDir) fs.rmSync(tmpDir, { recursive: true, force: true });
     return { isError: true, content: [{ type: 'text', text: `exit ${r.code}\n${msg}` }] };
   }
   let result = r.out.trim();
@@ -100,8 +136,8 @@ async function callTool(name, args = {}) {
   const content = [{ type: 'text', text: result }];
   if (tmp && fs.existsSync(tmp)) {
     content.push({ type: 'image', data: fs.readFileSync(tmp).toString('base64'), mimeType: 'image/png' });
-    fs.rmSync(tmp, { force: true });
   }
+  if (tmpDir) fs.rmSync(tmpDir, { recursive: true, force: true });
   return { content };
 }
 

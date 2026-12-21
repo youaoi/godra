@@ -15,14 +15,20 @@ const MARKER = '; godra-managed';
 export function residue(proj) {
   const s = readSession(proj.id);
   if (s && isAlive(s.pid)) return [];
+  try {
+    // 起動の途中（session.json の前）でも、lock の持ち主が生きていれば残骸ではない
+    const holder = JSON.parse(fs.readFileSync(path.join(sessionDir(proj.id), 'lock'), 'utf8')).pid;
+    if (holder && isAlive(holder)) return [];
+  } catch { /* lock なし */ }
   const found = [];
   const ov = path.join(proj.dir, 'override.cfg');
   try {
-    if (fs.readFileSync(ov, 'utf8').startsWith(MARKER)) found.push(ov);
+    if (fs.lstatSync(ov).isFile() && fs.readFileSync(ov, 'utf8').startsWith(MARKER)) found.push(ov);
   } catch { /* 無い */ }
   const link = path.join(proj.dir, '.godra_bridge');
   try {
-    if (fs.lstatSync(link).isSymbolicLink()) found.push(link);
+    // godra の bridge ディレクトリを指す symlink だけ（他人のものは残骸と呼ばない）
+    if (fs.lstatSync(link).isSymbolicLink() && path.basename(fs.readlinkSync(link)) === 'bridge') found.push(link);
   } catch { /* 無い */ }
   return found;
 }

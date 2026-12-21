@@ -21,6 +21,11 @@ export function ctlRequest(sock, cmd, args = {}, timeoutMs = 15_000) {
       if (msg.ok) resolve(msg.result);
       else reject(new GodraError(msg.error.code, msg.error.message, { exit: msg.error.exit ?? EXIT.GAME, hint: msg.error.hint }));
     });
+    conn.on('close', () => {
+      // 返事を受け取る前に相手が閉じた = supervisor が死んだ
+      clearTimeout(timer);
+      reject(new GodraError('DEAD', `${cmd} の応答を受け取る前に supervisor が終了しました`, { exit: EXIT.DEAD, hint: 'godra ps / godra start' }));
+    });
     conn.on('error', (e) => {
       clearTimeout(timer);
       reject(new GodraError('DEAD', `supervisor に接続できません（${e.code ?? e.message}）`, { exit: EXIT.DEAD }));

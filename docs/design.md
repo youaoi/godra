@@ -272,6 +272,27 @@ GDScript の無限ループは、ゲームのメインスレッドを止めま�
 - **`godra mcp`**: stdio の MCP サーバです。各 tool は CLI を `--json` で呼ぶだけで、ロジックを持ちません（`src/mcp/server.js`）。tool ごとに `cwd`（プロジェクトの絶対パス）を取ります。`godra_shot` は PNG を画像として返します。
 - **強制終了の繰り返し**: supervisor / Godot / 両方を順に `kill -9` する開始〜終了を繰り返し、`override.cfg`・symlink・孤児の Godot・`git status` がすべて 0 であることを確かめます。既定は 30 回で、`GODRA_KILL_N=100` の 100 回でも通ることを確かめました。
 
+### 7.2 監査（neon）の指摘への対応
+
+neon（Gemini Neon）による独立監査の指摘は、次のとおり直し、`test/m5.test.mjs` で確かめています。
+
+- **`--no-exec`**: `step --until` / `--report` も式を評価するので、同じく拒否します（exit 4）。許可されているときは `exec.log` に残します。
+- **注入の安全**: `override.cfg` が symlink や通常でないファイルなら、プロジェクトの外を書き換えないよう exit 7 で拒否します。`.godra_bridge` が symlink でなければ、消さずに exit 7 です。書き込みと復元は一時ファイル + `rename` で行います。`clean` は godra の bridge を指す symlink だけを残骸と見ます。
+- **起動途中の強制終了**: `session.json` が無くても、`lock` の持ち主が死んでいれば `reapStale` が journal から戻します。`inject` も、残った journal を先に戻してから進むので、元の `override.cfg` を失いません。`lock` は中身を書いてから `link` で置くので、空の `lock` を他のプロセスが見ることはありません。
+- **`--hang-after 0`**: コマンドのタイムアウトで HUNG と判定しません（exit 5）。
+- **GUI の貸出**: ロックは PID を書き、持ち主が死んでいれば取り直します。起動途中の貸出は、借りた CLI が死ぬとすぐ空きます。奪われる側の実行中のコマンドは、最大 10 秒まで終わるのを待ちます。待機者がいるときに空いた場合の TypeError を直しました。`--wait` は、指定したときだけ待ちます（値を省くと 10 秒）。
+- **CLI**: `step --until` が満たされなければ exit 5。`logs -f` を実装し、ログは末尾の 8 MiB だけを読みます。`-s <id>` でも止まった理由を知らせます。`gui extend` は `-s` を見ます。`shot -o` は、親フォルダが無ければ作らずに exit 2 です。TTL で止まった時間は、シナリオの実績に入れません。メッセージの `HUNG: HUNG:` の重複を直しました。
+- **MCP**: 値は `--name=値`、位置引数は `--` の後ろで渡すので、フラグとして読まれません。型・enum・未知の引数・相対 `cwd` を検証し、`seq` は受けません。`godra_shot` は 0700 の専用フォルダを使います。
+- **ソケットと権限**: 状態ディレクトリは 0700。`/tmp` に逃がすソケットのフォルダは、所有者・権限・種別を確かめます。supervisor は、逆接続を 1 本だけにし、5 秒以内に認証しない接続を閉じ、`maxPayload` を 16 MiB にします。`ctl` は 1 本の接続の中で 1 件ずつ処理します。supervisor が死んだ後の Godot は SIGKILL で止めます。
+- **入力**: 終了時に、離していない入力（押しっぱなし）を離します。
+
+**対応しないもの（理由つき）**
+
+- 追跡されている `override.cfg` に `--merge-override` する間（hello まで）は、`git status` に `M override.cfg` が出ます。`info/exclude` は追跡中のファイルに効きません。ユーザーのファイルを書き換える以上の回避策が無いためです。
+- `SIGSTOP` などでプロセスごと止まったときの検知は、しません。スリープ復帰での誤判定を避けるためです。
+- Godot を `detached` で起動することは、しません。supervisor がすでに端末から切り離されており、その子の Godot も同じ扱いになるためです。
+- `godot.log` のローテーションは、しません。読む量を制限しました。
+
 ## 8. 判断が必要な点（推奨つき）
 
 1. **Node 側の WebSocket サーバー**: 依存を `ws` 1 つだけにします。推移的な依存が無く、自作すると framing の不具合を抱えるためです。CLI 側は `node:util` の `parseArgs` と `net` だけで足ります。

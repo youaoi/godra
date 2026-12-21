@@ -37,13 +37,18 @@ export function reapStale(id) {
   const dir = sessionDir(id);
   const s = readSession(id);
   if (!s) {
+    // session.json の前に supervisor が死んだとき。lock の持ち主が生きていなければ、注入したものを戻す
+    let holder = null;
+    try { holder = JSON.parse(fs.readFileSync(path.join(dir, 'lock'), 'utf8')).pid; } catch { /* 無い・壊れている */ }
+    if (holder && isAlive(holder)) return false;
+    retract(path.join(dir, 'journal.json'));
     fs.rmSync(path.join(dir, 'lock'), { force: true });
     return false;
   }
   if (isAlive(s.pid)) return false;
   if (isAlive(s.godotPid)) {
     try {
-      process.kill(s.godotPid, 'SIGTERM');
+      process.kill(s.godotPid, 'SIGKILL'); // supervisor がいないので、保存すべき状態は無い
     } catch {
       // 既に終わった
     }

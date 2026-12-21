@@ -7,38 +7,56 @@ const MARKER = '; godra-managed';
 const LINK = '.godra_bridge';
 
 // override.cfg と .godra_bridge の symlink を置く。置いた内容は journal に残す。
+const lstat = (f) => { try { return fs.lstatSync(f); } catch { return null; } };
+
+// 同じフォルダの一時ファイルに書いてから rename する（途中で止まっても中途半端な内容が残らない）
+function writeAtomic(file, data, mode = 0o644) {
+  const tmp = `${file}.godra-${process.pid}.tmp`;
+  fs.writeFileSync(tmp, data, { mode, flag: 'wx' });
+  fs.renameSync(tmp, file);
+}
+
 // mergeOverride: 既存の override.cfg（godra のものでない）を退避し、[autoload] に 1 行足したものを置く。
 export function inject({ projectDir, bridgeDir, sessionId, journalFile, mergeOverride = false }) {
   const overrideFile = path.join(projectDir, 'override.cfg');
   const linkFile = path.join(projectDir, LINK);
 
+  // 前回の異常終了で残った journal があれば、先に元へ戻す（元の override.cfg を失わないため）
+  if (fs.existsSync(journalFile)) retract(journalFile);
+
+  const conflict = (message, hint) => new GodraError('OVERRIDE_EXISTS', message, { exit: EXIT.CONFLICT, hint });
   let original = null; // 退避する元の内容
-  if (fs.existsSync(overrideFile)) {
+  const ost = lstat(overrideFile);
+  if (ost) {
+    if (!ost.isFile()) {
+      throw conflict('override.cfg が通常のファイルではありません（symlink など）', 'プロジェクトの外を書き換えないよう、godra は触りません。取り除いてください');
+    }
     const body = fs.readFileSync(overrideFile, 'utf8');
     if (!body.startsWith(MARKER)) {
       if (!mergeOverride) {
-        throw new GodraError('OVERRIDE_EXISTS', 'このプロジェクトには既に override.cfg があります', {
-          exit: EXIT.CONFLICT,
-          hint: '--merge-override で、元を退避して追記した状態で起動できます（終わると元に戻します）',
-        });
+        throw conflict('このプロジェクトには既に override.cfg があります', '--merge-override で、元を退避して追記した状態で起動できます（終わると元に戻します）');
       }
-      original = { body, mode: fs.statSync(overrideFile).mode & 0o777 };
+      original = { body, mode: ost.mode & 0o777 };
     } else {
       fs.rmSync(overrideFile); // 前回の残骸
     }
   }
-  fs.rmSync(linkFile, { force: true, recursive: false });
+  const lst = lstat(linkFile);
+  if (lst) {
+    if (!lst.isSymbolicLink()) throw conflict(`${LINK} が既にあります（symlink ではありません）`, `${LINK} を移動してください。godra は消しません`);
+    fs.rmSync(linkFile); // symlink の削除はリンク先に影響しない
+  }
 
   const backupFile = original ? `${journalFile}.override.orig` : undefined;
   const journal = { projectDir, overrideFile, linkFile, bridgeDir, sessionId, backupFile, backupMode: original?.mode, at: new Date().toISOString() };
-  if (original) fs.writeFileSync(backupFile, original.body, { mode: 0o600 });
   fs.writeFileSync(journalFile, JSON.stringify(journal, null, 2));
+  if (original) writeAtomic(backupFile, original.body, 0o600);
 
   ensureExcluded(projectDir);
   fs.symlinkSync(bridgeDir, linkFile, 'dir');
   const entry = `GodraBridge="*res://${LINK}/bridge.gd"`;
   const head = `${MARKER} id=${sessionId} pid=${process.pid}\n`;
-  fs.writeFileSync(overrideFile, head + (original ? mergeAutoload(original.body, entry) : `[autoload]\n\n${entry}\n`));
+  writeAtomic(overrideFile, head + (original ? mergeAutoload(original.body, entry) : `[autoload]\n\n${entry}\n`), original?.mode ?? 0o644);
   return journal;
 }
 
@@ -50,28 +68,25 @@ export function retract(journalFile) {
   } catch {
     return false;
   }
-  try {
-    const body = fs.readFileSync(journal.overrideFile, 'utf8');
-    if (body.startsWith(MARKER)) {
+  const ost = lstat(journal.overrideFile);
+  // 通常のファイルで、godra の印があるときだけ。symlink は辿らない
+  if (ost?.isFile() && fs.readFileSync(journal.overrideFile, 'utf8').startsWith(MARKER)) {
+    if (journal.backupFile && fs.existsSync(journal.backupFile)) {
+      writeAtomic(`${journal.overrideFile}.godra-restore`, fs.readFileSync(journal.backupFile), journal.backupMode ?? 0o644);
+      fs.renameSync(`${journal.overrideFile}.godra-restore`, journal.overrideFile);
+      fs.rmSync(journal.backupFile, { force: true });
+    } else {
       fs.rmSync(journal.overrideFile);
-      if (journal.backupFile) {
-        // 元の override.cfg を戻す。godra の印が無ければ、誰かが書き換えたので戻さずに退避を残す
-        fs.writeFileSync(journal.overrideFile, fs.readFileSync(journal.backupFile), { mode: journal.backupMode ?? 0o644 });
-        fs.rmSync(journal.backupFile, { force: true });
-      }
     }
-  } catch {
-    // すでに無い
   }
-  try {
-    const st = fs.lstatSync(journal.linkFile);
-    if (st.isSymbolicLink() && fs.readlinkSync(journal.linkFile) === journal.bridgeDir) fs.rmSync(journal.linkFile);
-  } catch {
-    // すでに無い
-  }
+  const lst = lstat(journal.linkFile);
+  if (lst?.isSymbolicLink() && fs.readlinkSync(journal.linkFile) === journal.bridgeDir) fs.rmSync(journal.linkFile);
   fs.rmSync(journalFile, { force: true });
   return true;
 }
+
+// .gitignore の記法で意味を持つ文字を、パスの中ではただの文字にする
+export const escapeGlob = (s) => s.replace(/([\\*?\[\]])/g, '\\$1').replace(/^([#!])/, '\\$1').replace(/ +$/, (m) => m.replace(/ /g, '\\ '));
 
 // git の共通 info/exclude に、このプロジェクト用の 2 行を一度だけ足す。
 function ensureExcluded(projectDir) {
@@ -83,7 +98,8 @@ function ensureExcluded(projectDir) {
   } catch {
     return; // git の外
   }
-  const lines = [`/${prefix}override.cfg`, `/${prefix}${LINK}`];
+  const esc = escapeGlob(prefix);
+  const lines = [`/${esc}override.cfg`, `/${esc}${LINK}`];
   let body = '';
   try {
     body = fs.readFileSync(exclude, 'utf8');

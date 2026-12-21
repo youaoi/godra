@@ -101,17 +101,21 @@ export async function supervise(p) {
     const hbPort = udp.address().port;
 
     // --- Godot からの逆接続を受ける WebSocket
-    wss = new WebSocketServer({ host: '127.0.0.1', port: 0 });
+    wss = new WebSocketServer({ host: '127.0.0.1', port: 0, maxPayload: 16 * 1024 * 1024 });
     await new Promise((r) => wss.once('listening', r));
     const port = wss.address().port;
 
     wss.on('connection', (ws) => {
       let authed = false;
+      // 逆接続は 1 本だけ。認証済みのあとに来たものと、5 秒以内に認証しないものは閉じる
+      if (bridge || wss.clients.size > 8) { ws.terminate(); return; }
+      const authTimer = setTimeout(() => { if (!authed) ws.terminate(); }, 5000);
+      ws.on('close', () => clearTimeout(authTimer));
       ws.on('message', (data) => {
         let msg;
         try { msg = JSON.parse(data.toString()); } catch { return; }
         if (!authed) {
-          if (msg.ev === 'hello' && msg.token === token) {
+          if (msg.ev === 'hello' && msg.token === token && !bridge) {
             authed = true;
             bridge = ws;
             retract(journalFile); // もう読み込み済み。置いたものはすぐ消す
@@ -133,6 +137,11 @@ export async function supervise(p) {
       ws.on('close', () => { if (ws === bridge) bridge = null; });
     });
 
+    const godotExited = () => new Promise((r) => {
+      if (godot.exitCode !== null || godot.signalCode !== null) return r();
+      godot.once('exit', r);
+    });
+
     const stalledMs = () => (hb.beatAt && Date.now() - hb.beatAt < 3000 ? Date.now() - hb.changedAt : 0);
 
     function bridgeRequest(cmd, args = {}, timeoutMs = 10_000) {
@@ -142,7 +151,7 @@ export async function supervise(p) {
         const id = nextId++;
         const timer = setTimeout(async () => {
           pending.delete(id);
-          if (stalledMs() >= Math.min(2000, timeoutMs / 2)) {
+          if (p.hangAfterMs > 0 && stalledMs() >= Math.min(2000, timeoutMs / 2, p.hangAfterMs)) {
             await declareHung();
             return reject(hungError());
           }
@@ -161,9 +170,9 @@ export async function supervise(p) {
       const stalled = Math.round(stalledMs() / 1000);
       let cpu = '?';
       try { cpu = execFileSync('ps', ['-o', '%cpu=', '-p', String(godot.pid)]).toString().trim(); } catch { /* 無視 */ }
-      hung = { message: 'HUNG: pending' };
+      hung = { message: 'pending' };
       shuttingDown = true;
-      const exited = new Promise((r) => godot.once('exit', r));
+      const exited = godotExited();
       try { process.kill(godot.pid, 'SIGSEGV'); } catch { /* 無視 */ }
       const killer = setTimeout(() => { try { godot.kill('SIGKILL'); } catch { /* 無視 */ } }, 3000);
       await exited;
@@ -171,10 +180,10 @@ export async function supervise(p) {
       const log = tail(logFile, 60);
       const where = /GDScript backtrace[^\n]*\n\s*\[0\]\s*(.+)/.exec(log)?.[1] ?? null;
       hung = {
-        message: `HUNG: メインスレッドが ${stalled} 秒以上止まっています（CPU ${cpu}%）${where ? ` at ${where}` : ''}`,
+        message: `メインスレッドが ${stalled} 秒以上止まっています（CPU ${cpu}%）${where ? ` at ${where}` : ''}`,
         where, stalled, cpu,
       };
-      fs.writeFileSync(path.join(sdir, 'hang-report.txt'), `${hung.message}\nlast command: ${JSON.stringify(lastCmd)}\nframes: ${hb.frames}\n\n--- godot.log (末尾)\n${log}\n`);
+      fs.writeFileSync(path.join(sdir, 'hang-report.txt'), `HUNG: ${hung.message}\nlast command: ${JSON.stringify(lastCmd)}\nframes: ${hb.frames}\n\n--- godot.log (末尾)\n${log}\n`);
       writeTombstone({ reason: 'HUNG', message: hung.message, hint: `レポート: ${path.join(sdir, 'hang-report.txt')}` });
       for (const [, w] of pending) { clearTimeout(w.timer); w.reject(hungError()); }
       pending.clear();
@@ -206,7 +215,7 @@ export async function supervise(p) {
         fail('DEAD', `Godot が起動中に終了しました（${signal ?? `code=${code}`}）`, EXIT.DEAD, `ログ: ${logFile}\n${tail(logFile, 8)}`);
       }
       if (!shuttingDown) {
-        writeTombstone({ reason: 'CRASHED', message: `CRASHED: Godot が予期せず終了しました（${signal ?? `code=${code}`}）`, hint: `ログ: ${logFile}` });
+        writeTombstone({ reason: 'CRASHED', message: `Godot が予期せず終了しました（${signal ?? `code=${code}`}）`, hint: `ログ: ${logFile}` });
         die(0);
       }
       if (hung) return; // declareHung が後片付けまで行う
@@ -223,7 +232,7 @@ export async function supervise(p) {
     async function shutdown() {
       if (shuttingDown) return;
       shuttingDown = true;
-      const exited = new Promise((r) => godot.once('exit', r));
+      const exited = godotExited();
       try { await bridgeRequest('quit', {}, 2000); } catch { /* 無視 */ }
       const t1 = setTimeout(() => godot.kill('SIGTERM'), 3000);
       const t2 = setTimeout(() => godot.kill('SIGKILL'), 6000);
@@ -247,7 +256,15 @@ export async function supervise(p) {
       find: async (a) => forward('find', a),
       freeze: async (a) => forward('freeze', a),
       thaw: async (a) => forward('thaw', a),
-      step: async (a) => forward('step', a),
+      step: async (a) => {
+        const code = [a.until, ...(a.reports ?? [])].filter(Boolean);
+        if (code.length) {
+          // until / report も GDScript の式として評価されるので、exec と同じ扱い（無効化と記録）にする
+          if (p.noExec) throw Object.assign(new Error('このセッションは --no-exec で起動されています（--until / --report は式を評価します）'), { code: 'EXEC_DISABLED', exit: EXIT.WRONG_MODE });
+          fs.appendFileSync(path.join(sdir, 'exec.log'), `${new Date().toISOString()} step ${JSON.stringify(code)}\n`);
+        }
+        return forward('step', a);
+      },
       input: async (a) => forward('input', a),
       exec: async (a) => {
         if (p.noExec) throw Object.assign(new Error('このセッションは --no-exec で起動されています'), { code: 'EXEC_DISABLED', exit: EXIT.WRONG_MODE });
@@ -260,20 +277,30 @@ export async function supervise(p) {
       },
       stop: async () => {
         recordOnExit = true;
-        setImmediate(() => shutdown().then(() => die(0)));
+        setImmediate(async () => {
+          // 実行中のコマンドが終わるのを待つ（上限 10 秒）。超えたら閉じる
+          for (let t = Date.now(); pending.size > 0 && Date.now() - t < 10_000;) await new Promise((r) => setTimeout(r, 50));
+          shutdown().then(() => die(0));
+        });
         return { stopping: true };
       },
     };
     ctl = net.createServer((conn) => {
       let buf = '';
-      conn.on('data', async (d) => {
+      let chain = Promise.resolve(); // 1 本の接続の中では、届いた順に 1 件ずつ処理する
+      conn.on('data', (d) => {
         buf += d;
         let i;
         while ((i = buf.indexOf('\n')) >= 0) {
           const line = buf.slice(0, i);
           buf = buf.slice(i + 1);
+          chain = chain.then(() => handleLine(line));
+        }
+      });
+      const handleLine = async (line) => {
+        {
           let req;
-          try { req = JSON.parse(line); } catch { continue; }
+          try { req = JSON.parse(line); } catch { return; }
           if (req.cmd !== 'ping') lastActivity = Date.now();
           try {
             const h = handlers[req.cmd];
@@ -283,13 +310,16 @@ export async function supervise(p) {
             conn.write(`${JSON.stringify({ id: req.id, ok: false, error: { code: e.code ?? 'ERROR', message: e.message, hint: e.hint, exit: e.exit } })}\n`);
           }
         }
-      });
+      };
       conn.on('error', () => {});
     });
     fs.rmSync(sock, { force: true });
     const oldMask = process.umask(0o177);
-    await new Promise((r) => ctl.listen(sock, r));
-    process.umask(oldMask);
+    try {
+      await new Promise((r, j) => { ctl.once('error', j); ctl.listen(sock, r); });
+    } finally {
+      process.umask(oldMask);
+    }
     fs.chmodSync(sock, 0o600);
 
     function onReady(msg) {
@@ -307,8 +337,7 @@ export async function supervise(p) {
           if (Date.now() - lastActivity < p.ttlMs) return;
           clearInterval(ttlTimer);
           writeTombstone({ reason: 'IDLE_TTL', message: `${Math.round(p.ttlMs / 1000)} 秒間、操作が無かったので自動で止めました`, hint: 'godra start（--ttl 0 で自動停止なし）' });
-          recordOnExit = true;
-          shutdown().then(() => die(0));
+          shutdown().then(() => die(0)); // 放置された時間はシナリオの実績にしない
         }, Math.min(1000, Math.max(100, p.ttlMs / 4)));
       }
       if (p.gui) markReady(p.id);
@@ -326,9 +355,14 @@ export async function supervise(p) {
 function acquireLock(lockFile) {
   for (let attempt = 0; attempt < 2; attempt++) {
     try {
-      const fd = fs.openSync(lockFile, 'wx', 0o600);
-      fs.writeSync(fd, JSON.stringify({ pid: process.pid, at: Date.now() }));
-      fs.closeSync(fd);
+      // 中身を書いた一時ファイルを link で置く（空の lock を他のプロセスに見せない）
+      const tmp = `${lockFile}.${process.pid}.tmp`;
+      fs.writeFileSync(tmp, JSON.stringify({ pid: process.pid, at: Date.now() }), { mode: 0o600 });
+      try {
+        fs.linkSync(tmp, lockFile);
+      } finally {
+        fs.rmSync(tmp, { force: true });
+      }
       return true;
     } catch (e) {
       if (e.code !== 'EEXIST') throw e;

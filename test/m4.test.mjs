@@ -98,7 +98,7 @@ test('doctor: 正常なら exit 0。残骸があると exit 1 で、clean が戻
   assert.equal(r.code, 0, r.out + r.err);
   assert.match(r.out, /godot/);
   fs.writeFileSync(path.join(A, 'override.cfg'), '; godra-managed id=dead pid=1\n[autoload]\n');
-  fs.symlinkSync('/nonexistent', path.join(A, '.godra_bridge'));
+  fs.symlinkSync(path.join(root, 'nowhere', 'bridge'), path.join(A, '.godra_bridge'));
   r = godra(['doctor']);
   assert.equal(r.code, 1);
   assert.match(r.out, /override\.cfg/);

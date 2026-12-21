@@ -36,7 +36,7 @@ function which(cmd) {
 
 // 隔離した HOME / XDG_DATA_HOME で Godot を動かすための環境変数
 export function isolatedEnv(home) {
-  fs.mkdirSync(home, { recursive: true });
+  fs.mkdirSync(home, { recursive: true, mode: 0o700 });
   return { ...process.env, HOME: home, XDG_DATA_HOME: path.join(home, '.local', 'share') };
 }
 

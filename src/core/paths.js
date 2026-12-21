@@ -4,7 +4,10 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 
 export function stateDir() {
-  return process.env.GODRA_HOME || path.join(os.homedir(), '.local', 'state', 'godra');
+  const d = process.env.GODRA_HOME || path.join(os.homedir(), '.local', 'state', 'godra');
+  // 中に exec.log などを置くので、自分だけが読める権限で作る
+  try { fs.mkdirSync(d, { recursive: true, mode: 0o700 }); } catch { /* 読み取りだけのコマンドでは無視 */ }
+  return d;
 }
 
 export function sessionDir(id) {
@@ -19,8 +22,14 @@ export function dataHome(id) {
 export function socketPath(id) {
   const preferred = path.join(sessionDir(id), 'ctl.sock');
   if (Buffer.byteLength(preferred) <= 100) return preferred;
-  const dir = path.join('/tmp', `godra-${process.getuid?.() ?? 'u'}`);
+  const uid = process.getuid?.();
+  const dir = path.join('/tmp', `godra-${uid ?? 'u'}`);
   fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+  // 共有の /tmp では、他人が先に作ったフォルダや symlink を使わない
+  const st = fs.lstatSync(dir);
+  if (!st.isDirectory() || (uid !== undefined && st.uid !== uid) || (st.mode & 0o077) !== 0) {
+    throw new Error(`${dir} が安全ではありません（所有者・権限・種別を確認してください）`);
+  }
   return path.join(dir, `${id}.sock`);
 }
 

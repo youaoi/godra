@@ -33,21 +33,35 @@ export function checkGrace(g) {
   return g;
 }
 
-// --- ファイルロック（短い読み書きの間だけ）
+// --- ファイルロック（短い読み書きの間だけ）。持ち主の PID を書き、死んでいれば奪う。
+const tryCreateLock = (lock) => {
+  const tmp = `${lock}.${process.pid}.tmp`;
+  fs.writeFileSync(tmp, String(process.pid), { mode: 0o600 });
+  try {
+    fs.linkSync(tmp, lock); // 中身が入った状態で現れる
+    return true;
+  } catch (e) {
+    if (e.code === 'EEXIST') return false;
+    throw e;
+  } finally {
+    fs.rmSync(tmp, { force: true });
+  }
+};
+
 function withLock(fn) {
   fs.mkdirSync(dir(), { recursive: true, mode: 0o700 });
   const lock = path.join(dir(), 'lock');
   const t0 = Date.now();
-  for (;;) {
-    try {
-      fs.closeSync(fs.openSync(lock, 'wx'));
-      break;
-    } catch (e) {
-      if (e.code !== 'EEXIST') throw e;
-      try { if (Date.now() - fs.statSync(lock).mtimeMs > 5000) fs.rmSync(lock, { force: true }); } catch { /* 無視 */ }
-      if (Date.now() - t0 > 8000) throw new GodraError('LOCK', 'GUI の貸出ロックを取れませんでした', { exit: EXIT.CONFLICT });
-      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 25);
+  while (!tryCreateLock(lock)) {
+    let holder = null;
+    try { holder = Number(fs.readFileSync(lock, 'utf8')); } catch { /* 消えた */ }
+    if (holder && !isAlive(holder)) {
+      // 持ち主が死んでいる。取り除くのは、まだ同じ持ち主のときだけ
+      try { if (Number(fs.readFileSync(lock, 'utf8')) === holder) fs.rmSync(lock, { force: true }); } catch { /* 競合に負けた */ }
+      continue;
     }
+    if (Date.now() - t0 > 8000) throw new GodraError('LOCK', 'GUI の貸出ロックを取れませんでした', { exit: EXIT.CONFLICT });
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 25);
   }
   try {
     return fn();
@@ -78,7 +92,9 @@ export function computeExpect({ scenario, declaredMs }) {
 
 const holderAlive = (l) => {
   const s = readSession(l.holder);
-  return (s && isAlive(s.pid)) || (l.pending && Date.now() - l.startedAt < 8 * 60_000);
+  if (s && isAlive(s.pid)) return true;
+  // 起動の途中は、借りた CLI が生きている間だけ有効（CLI が死んだら即座に空く）
+  return !!(l.pending && l.cliPid && isAlive(l.cliPid) && Date.now() - l.startedAt < 8 * 60_000);
 };
 
 function liveQueue() {
@@ -86,6 +102,10 @@ function liveQueue() {
 }
 
 function busyError(l, name) {
+  if (!l) {
+    // 空いた直後だが、先に待っている人がいる
+    return new GodraError('GUI_BUSY', '先に GUI を待っているプロセスがいます', { exit: EXIT.CONFLICT, hint: 'godra gui ls／--wait で待てます' });
+  }
   const elapsed = Date.now() - l.startedAt;
   const wait = Math.max(0, l.stealableAt - Date.now());
   const basis = `申告 ${l.declaredMs != null ? duration(l.declaredMs) : '—'}・実績 ${l.basisMs != null ? duration(l.basisMs) : '—'}`;
@@ -115,7 +135,7 @@ export async function acquire({ proj, scenario, expectMs, grace, waitMs }) {
         }
         const startedAt = Date.now();
         const next = {
-          holder: proj.id, name: proj.name, project: proj.dir, scenario: scenario ?? null, startedAt, pending: true,
+          holder: proj.id, cliPid: process.pid, name: proj.name, project: proj.dir, scenario: scenario ?? null, startedAt, pending: true,
           ...exp, grace, stealableAt: startedAt + exp.expectedMs * grace,
         };
         writeJson(leaseFile(), next);
@@ -139,14 +159,14 @@ export async function acquire({ proj, scenario, expectMs, grace, waitMs }) {
 async function takeOver(old, taker) {
   const s = readSession(old.holder);
   const elapsed = Date.now() - old.startedAt;
-  recordScenario(old.scenario, elapsed);
+  withLock(() => recordScenario(old.scenario, elapsed));
   if (s && isAlive(s.pid)) {
     // 実行中のコマンドが終わるのを待つ（上限 10 秒）。超えたら強制的に閉じる
     try { await stopSession({ id: old.holder }, s, false, 10_000); } catch { /* 強制終了にフォールバック済み */ }
   }
-  fs.mkdirSync(sessionDir(old.holder), { recursive: true });
+  fs.mkdirSync(sessionDir(old.holder), { recursive: true, mode: 0o700 });
   fs.writeFileSync(path.join(sessionDir(old.holder), 'last-exit.json'), JSON.stringify({
-    reason: 'LEASE_TAKEN', message: `LEASE_TAKEN: GUI の貸出が期限切れで、${taker.name} に引き継がれました`, hint: 'godra gui ls', at: new Date().toISOString(),
+    reason: 'LEASE_TAKEN', message: `GUI の貸出が期限切れで、${taker.name} に引き継がれました`, hint: 'godra gui ls', at: new Date().toISOString(),
   }));
 }
 

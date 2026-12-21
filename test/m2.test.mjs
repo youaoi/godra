@@ -52,13 +52,14 @@ test('step --ms は 60fps でフレームに換算される', () => {
   assert.equal(main('ticks'), before + 30);
 });
 
-test('step --until は、条件が満たされた時点で止まる。満たされなければ met=false', () => {
+test('step --until は、条件が満たされた時点で止まる。満たされなければ exit 5', () => {
   const before = main('ticks');
   const r = godra(['step', '--until', `root.get_node("Main").ticks >= ${before + 25}`, '--max-ms', '5s']);
   assert.match(r.out, /met=true/);
   assert.equal(main('ticks'), before + 25);
   const never = godra(['step', '--until', 'false', '--max-ms', '200ms']);
-  assert.match(never.out, /^\+12f .*met=false/);
+  assert.equal(never.code, 5);
+  assert.match(never.err, /満たされませんでした/);
 });
 
 test('step --report は前後の値を出す', () => {
