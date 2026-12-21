@@ -42,7 +42,7 @@ test('state: ノードのパス・fields・watch グループ', () => {
   const only = json(['state', '/root/Main', '--fields', 'hp']).node;
   assert.deepEqual(only.props, { hp: 3 });
   const tree = json(['state', '/root/Main', '--depth', '1']).node;
-  assert.deepEqual(tree.children.map((c) => c.path).sort(), ['/root/Main/Hud', '/root/Main/Player']);
+  assert.deepEqual(tree.children.map((c) => c.path).sort(), ['/root/Main/Bg', '/root/Main/Hud', '/root/Main/Player']);
   const w = json(['state']).watched;
   assert.equal(w[0].path, '/root/Main');
   assert.equal(w[0].state.hp, 3);

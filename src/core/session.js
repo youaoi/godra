@@ -2,6 +2,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { stateDir, sessionDir } from './paths.js';
 import { retract } from './inject.js';
+import { ctlRequest } from './ctl.js';
+import { GodraError, EXIT } from './errors.js';
 
 export function isAlive(pid) {
   if (!pid) return false;
@@ -68,3 +70,23 @@ export function listSessions() {
   }
   return out;
 }
+
+export async function stopSession(proj, s, force, gracefulMs = 5000) {
+  if (!force) {
+    try {
+      await ctlRequest(s.sock, 'stop', {}, gracefulMs);
+    } catch {
+      force = true;
+    }
+  }
+  if (force) {
+    for (const pid of [s.godotPid, s.pid]) {
+      try { process.kill(pid, 'SIGKILL'); } catch { /* 既に終わった */ }
+    }
+  }
+  const deadline = Date.now() + 15_000;
+  while (isAlive(s.pid) && Date.now() < deadline) await new Promise((r) => setTimeout(r, 100));
+  if (isAlive(s.pid)) throw new GodraError('TIMEOUT', 'セッションが 15 秒以内に終わりませんでした', { exit: EXIT.TIMEOUT, hint: 'godra stop --force' });
+  reapStale(proj.id);
+}
+

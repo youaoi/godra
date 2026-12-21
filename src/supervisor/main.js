@@ -11,6 +11,7 @@ import { dataHome, packageRoot, sessionDir, socketPath } from '../core/paths.js'
 import { findGodot, isolatedEnv, runImport } from '../core/godot.js';
 import { inject, retract } from '../core/inject.js';
 import { isAlive, readSession, writeSession } from '../core/session.js';
+import { markReady, release } from '../core/gui.js';
 
 export async function supervise(p) {
   const sdir = sessionDir(p.id);
@@ -49,12 +50,14 @@ export async function supervise(p) {
   let hung = null;
   let hangTimer = null;
   let lastCmd = null;
+  let recordOnExit = false; // 正常に stop されたときだけ、シナリオの実行時間を記録する
 
   const writeTombstone = (obj) => {
     try { fs.writeFileSync(path.join(sdir, 'last-exit.json'), JSON.stringify({ ...obj, at: new Date().toISOString() })); } catch { /* 無視 */ }
   };
   const cleanup = () => {
     clearInterval(hangTimer);
+    if (p.gui) { try { release(p.id, { record: recordOnExit }); } catch { /* 無視 */ } }
     try { udp?.close(); } catch { /* 無視 */ }
     try { ctl?.close(); } catch { /* 無視 */ }
     try { wss?.close(); } catch { /* 無視 */ }
@@ -179,7 +182,10 @@ export async function supervise(p) {
     // --- 注入して Godot を起動
     inject({ projectDir: p.projectDir, bridgeDir: path.join(packageRoot(), 'bridge'), sessionId: p.id, journalFile });
     const out = fs.openSync(logFile, 'w');
-    const args = ['--headless', ...(p.realtime ? [] : ['--fixed-fps', '60']), '--path', p.projectDir, ...(p.scene ? [p.scene] : []), ...(p.userArgs?.length ? ['--', ...p.userArgs] : [])];
+    const display = p.gui
+      ? ['--audio-driver', 'Dummy', ...(process.platform === 'darwin' ? ['--display-driver', 'macos'] : []), '--resolution', p.resolution || '960x540', '--position', '40,40']
+      : ['--headless'];
+    const args = [...display, ...(p.realtime ? [] : ['--fixed-fps', '60']), '--path', p.projectDir, ...(p.scene ? [p.scene] : []), ...(p.userArgs?.length ? ['--', ...p.userArgs] : [])];
     godot = spawn(godotPath, args, {
       env: { ...env, GODRA_URL: `ws://127.0.0.1:${port}`, GODRA_TOKEN: token, GODRA_SESSION: p.id, GODRA_HB_PORT: String(hbPort), GODRA_FIXED_FPS: p.realtime ? '0' : '60', GODRA_FROZEN: p.frozen ? '1' : '0' },
       stdio: ['ignore', out, out],
@@ -189,7 +195,7 @@ export async function supervise(p) {
     sock = socketPath(p.id);
     writeSession(p.id, {
       id: p.id, name: p.name, project: p.projectDir, pid: process.pid, godotPid: godot.pid,
-      mode: 'headless', status: 'starting', startedAt: new Date().toISOString(), sock, godot: godotPath,
+      mode: p.gui ? 'gui' : 'headless', status: 'starting', startedAt: new Date().toISOString(), sock, godot: godotPath,
     });
 
     godot.on('exit', (code, signal) => {
@@ -222,8 +228,8 @@ export async function supervise(p) {
       clearTimeout(t1);
       clearTimeout(t2);
     }
-    process.on('SIGTERM', () => shutdown().then(() => die(0)));
-    process.on('SIGINT', () => shutdown().then(() => die(0)));
+    process.on('SIGTERM', () => { recordOnExit = true; shutdown().then(() => die(0)); });
+    process.on('SIGINT', () => { recordOnExit = true; shutdown().then(() => die(0)); });
 
     // --- CLI からの要求
     const forward = (cmd, a = {}, timeoutMs) => {
@@ -245,7 +251,12 @@ export async function supervise(p) {
         fs.appendFileSync(path.join(sdir, 'exec.log'), `${new Date().toISOString()} ${JSON.stringify(a.code)}\n`);
         return forward('exec', { code: a.code }, a.timeoutMs);
       },
+      shot: async (a) => {
+        if (!p.gui) throw Object.assign(new Error('headless のセッションではスクリーンショットを撮れません'), { code: 'WRONG_MODE', exit: EXIT.WRONG_MODE, hint: 'godra start --gui --restart' });
+        return forward('shot', a);
+      },
       stop: async () => {
+        recordOnExit = true;
         setImmediate(() => shutdown().then(() => die(0)));
         return { stopping: true };
       },
@@ -286,6 +297,7 @@ export async function supervise(p) {
           if (!hung && stalledMs() >= p.hangAfterMs) declareHung();
         }, 500);
       }
+      if (p.gui) markReady(p.id);
       const s = writeSession(p.id, { status: 'ready', scene: msg.scene });
       finish({ ok: true, session: s });
     }

@@ -9,3 +9,8 @@ script = ExtResource("1")
 position = Vector2(10, 20)
 
 [node name="Hud" type="Node" parent="."]
+
+[node name="Bg" type="ColorRect" parent="."]
+offset_right = 100.0
+offset_bottom = 100.0
+color = Color(0.8, 0.1, 0.1, 1)

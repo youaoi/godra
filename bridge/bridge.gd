@@ -144,6 +144,8 @@ func _handle(text: String) -> void:
 			_start_step(id, args)
 		"input":
 			_queue_input(id, args)
+		"shot":
+			_shot(id, args)
 		"quit":
 			_send({"id": id, "ok": true, "result": {}})
 			get_tree().quit()
@@ -565,3 +567,31 @@ func _queue_input(id, args: Dictionary) -> void:
 				return _err(id, "INPUT_UNKNOWN", "不明な入力の種類: %s" % spec.get("kind", ""))
 	_queue.append_array(staged)
 	_send({"id": id, "ok": true, "result": {"queued": staged.size(), "frozen": get_tree().paused}})
+
+
+# ---------------------------------------------------------------- スクリーンショット（GUI のみ）
+
+func _shot(id, args: Dictionary) -> void:
+	if DisplayServer.get_name() == "headless":
+		return _err(id, "WRONG_MODE", "headless では撮れません", "godra start --gui --restart")
+	await RenderingServer.frame_post_draw
+	var img := get_viewport().get_texture().get_image()
+	var node_path := str(args.get("node", ""))
+	if node_path != "":
+		var n := get_tree().root.get_node_or_null(node_path)
+		if n == null:
+			return _err(id, "NODE_NOT_FOUND", "ノードが見つかりません: %s" % node_path)
+		if not (n is Control):
+			return _err(id, "NODE_NOT_SUPPORTED", "--node は Control のノードだけ対応しています: %s" % n.get_class())
+		var r := Rect2i(n.get_global_rect()).intersection(Rect2i(Vector2i.ZERO, img.get_size()))
+		if r.size.x < 1 or r.size.y < 1:
+			return _err(id, "NODE_OFFSCREEN", "ノードが画面の外にあります: %s" % node_path)
+		img = img.get_region(r)
+	var max_w := int(args.get("maxWidth", 0))
+	if max_w > 0 and img.get_width() > max_w:
+		img.resize(max_w, int(round(float(img.get_height()) * max_w / img.get_width())), Image.INTERPOLATE_LANCZOS)
+	var out := str(args.get("path", ""))
+	var err := img.save_png(out)
+	if err != OK:
+		return _err(id, "SAVE_FAILED", "PNG を保存できません: %s（%d）" % [out, err])
+	_send({"id": id, "ok": true, "result": {"path": out, "width": img.get_width(), "height": img.get_height()}})

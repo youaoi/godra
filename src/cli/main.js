@@ -6,20 +6,24 @@ import { spawn } from 'node:child_process';
 import { EXIT, GodraError } from '../core/errors.js';
 import { findProject } from '../core/project.js';
 import { sessionDir } from '../core/paths.js';
-import { isAlive, listSessions, reapStale, readSession } from '../core/session.js';
+import { isAlive, listSessions, reapStale, readSession, stopSession } from '../core/session.js';
 import { ctlRequest } from '../core/ctl.js';
 import { amber, blue, duration, emerald } from './format.js';
+import { acquire, checkGrace, config as guiConfig, currentLease, extend as extendLease, queueList, release as releaseLease } from '../core/gui.js';
+import { parseDuration as parseDur } from '../core/time.js';
 
 const HELP = `godra — エディタなしで、ワークツリーごとに Godot を動かして操作・観測する CLI
 
 使い方: godra <コマンド> [オプション]
 
-  start [--scene res://x.tscn] [--data isolated|shared|<dir>] [--fresh]
+  start [--gui [--scenario <名前>] [--expect 3m] [--grace 1.2] [--wait 30s] [--resolution WxH]] [--scene res://x.tscn] [--data isolated|shared|<dir>] [--fresh]
         [--import auto|always|never] [--godot <path>] [--timeout 60s] [--restart] [-- ゲームへの引数]
   state [nodepath] [--group g] [--fields a,b] [--depth N] [--max N]
   find <pattern> [--type T] [--max N]
   exec '<式>' | -f file.gd | -        実行中のゲームで GDScript を実行する
   logs [-n 50] [--since <mark>] [--errors]
+  shot [-o path] [--max-width 960] [--node path]     （--gui のセッションのみ）
+  gui ls | gui extend <時間>        GUI の貸出状況 / 延長
   freeze | thaw                      時間の凍結と再開（start --frozen で最初から凍結）
   step [N] [--ms M] [--until '<式>' --max-ms M] [--report '<式>']...
   input key <Key> | action <name> | click x,y | text "<str>" | seq <file|->
@@ -39,7 +43,7 @@ export async function main(argv) {
       return;
     }
     const [cmd, ...rest] = argv;
-    const commands = { start, state, find, exec, logs, freeze, thaw, step, input, stop, ps };
+    const commands = { start, state, find, exec, logs, freeze, thaw, step, input, shot, gui, stop, ps };
     if (!cmd || cmd === '--help' || cmd === '-h' || cmd === 'help') {
       process.stdout.write(HELP);
       return;
@@ -114,8 +118,12 @@ async function start(args) {
     'no-exec': { type: 'boolean' },
     frozen: { type: 'boolean' },
     realtime: { type: 'boolean' },
+    scenario: { type: 'string' },
+    expect: { type: 'string' },
+    grace: { type: 'string' },
+    wait: { type: 'string' },
+    resolution: { type: 'string' },
   });
-  if (values.gui) throw new GodraError('NOT_IMPLEMENTED', '--gui は M3 で対応します', { exit: EXIT.USAGE });
   if (!['auto', 'always', 'never'].includes(values.import)) throw new GodraError('USAGE', '--import は auto|always|never', { exit: EXIT.USAGE });
 
   const proj = findProject();
@@ -128,6 +136,24 @@ async function start(args) {
     await stopSession(proj, existing, false);
   }
 
+  let lease = null;
+  if (values.gui) {
+    const grace = checkGrace(values.grace !== undefined ? Number(values.grace) : guiConfig().grace);
+    lease = await acquire({
+      proj, scenario: values.scenario, grace,
+      expectMs: values.expect ? parseDur(values.expect, '--expect') : undefined,
+      waitMs: values.wait === undefined ? 10_000 : parseDur(values.wait, '--wait'),
+    });
+  }
+  try {
+    return await spawnAndWait(proj, values, userArgs, lease);
+  } catch (e) {
+    if (lease) releaseLease(proj.id);
+    throw e;
+  }
+}
+
+async function spawnAndWait(proj, values, userArgs, lease) {
   const nonce = crypto.randomBytes(6).toString('hex');
   const sdir = sessionDir(proj.id);
   fs.mkdirSync(sdir, { recursive: true, mode: 0o700 });
@@ -139,6 +165,8 @@ async function start(args) {
     noExec: !!values['no-exec'],
     frozen: !!values.frozen,
     realtime: !!values.realtime,
+    gui: !!values.gui,
+    resolution: values.resolution,
   };
   const log = fs.openSync(path.join(sdir, 'supervisor.log'), 'a');
   const child = spawn(process.execPath, [new URL('../../bin/godra.js', import.meta.url).pathname, '__supervise', JSON.stringify(params)], {
@@ -166,8 +194,8 @@ async function start(args) {
   if (!result.ok) throw new GodraError(result.error.code, result.error.message, { exit: result.error.exit ?? EXIT.GAME, hint: result.error.hint });
   const s = result.session;
   return {
-    data: { id: s.id, name: s.name, mode: s.mode, pid: s.godotPid, scene: s.scene },
-    text: `started ${blue(s.id)} ${emerald(s.name)} ${s.mode} pid=${s.godotPid}${s.scene ? ` ${s.scene}` : ''}`,
+    data: { id: s.id, name: s.name, mode: s.mode, pid: s.godotPid, scene: s.scene, ...(lease ? { lease: { scenario: lease.scenario, expectedMs: lease.expectedMs, stealableAt: lease.stealableAt } } : {}) },
+    text: `started ${blue(s.id)} ${emerald(s.name)} ${s.mode} pid=${s.godotPid}${s.scene ? ` ${s.scene}` : ''}${lease ? `\ngui lease: 想定 ${duration(lease.expectedMs)}、奪えるのは ${duration(lease.stealableAt - lease.startedAt)} 以降${lease.scenario ? `（${lease.scenario}）` : ''}` : ''}`,
   };
 }
 
@@ -301,6 +329,41 @@ async function input(args) {
   return { data: { ...q, step: r }, text: `queued ${q.queued} ev\n${stepText(r)}` };
 }
 
+async function shot(args) {
+  const { values } = parse(args, { o: { type: 'string', short: 'o' }, 'max-width': { type: 'string' }, node: { type: 'string' }, timeout: { type: 'string', default: '15s' } });
+  const proj = target(values);
+  const s = liveSession(proj);
+  const out = path.resolve(values.o ?? path.join(sessionDir(proj.id), 'shots', `${new Date().toISOString().replace(/[:.]/g, '-')}.png`));
+  fs.mkdirSync(path.dirname(out), { recursive: true });
+  const ms = parseDuration(values.timeout, '--timeout');
+  const r = await ctlRequest(s.sock, 'shot', { path: out, maxWidth: values['max-width'] ? Number(values['max-width']) : 0, node: values.node, timeoutMs: ms }, ms + 5000);
+  return { data: r, text: r.path };
+}
+
+async function gui(args) {
+  const [sub, ...rest] = args;
+  if (sub === 'ls') {
+    const l = currentLease();
+    const q = queueList();
+    const lines = [];
+    if (!l) lines.push('(GUI は空いています)');
+    else {
+      const elapsed = Date.now() - l.startedAt;
+      lines.push(`${emerald(l.name)} ${l.scenario ? `'${l.scenario}'` : '(シナリオ名なし)'} 経過 ${duration(elapsed)}／想定 ${duration(l.expectedMs)}／奪えるのは ${duration(l.stealableAt - l.startedAt)} 以降（${l.stealableAt > Date.now() ? `あと ${duration(l.stealableAt - Date.now())}` : amber('奪える')}）`);
+    }
+    for (const w of q) lines.push(`待ち: ${w.name}（${duration(Date.now() - w.since)}）`);
+    return { data: { lease: l, queue: q }, text: lines.join('\n') };
+  }
+  if (sub === 'extend') {
+    const { positionals } = parse(rest, {}, true);
+    if (!positionals[0]) throw new GodraError('USAGE', 'gui extend <時間>', { exit: EXIT.USAGE });
+    const proj = findProject();
+    const l = extendLease(proj.id, parseDur(positionals[0], '時間'));
+    return { data: l, text: `想定 ${duration(l.expectedMs)}、奪えるのは ${duration(l.stealableAt - l.startedAt)} 以降` };
+  }
+  throw new GodraError('USAGE', 'gui は ls | extend <時間> です', { exit: EXIT.USAGE });
+}
+
 // ログは godot.log を直接読む。セッションが終わったあとも読める。
 async function logs(args) {
   const { values } = parse(args, {
@@ -339,25 +402,6 @@ async function stop(args) {
   }
   await stopSession(proj, s, !!values.force);
   return { data: { id: proj.id, stopped: true }, text: `stopped ${blue(proj.id)} ${emerald(proj.name)}` };
-}
-
-async function stopSession(proj, s, force) {
-  if (!force) {
-    try {
-      await ctlRequest(s.sock, 'stop', {}, 5000);
-    } catch {
-      force = true;
-    }
-  }
-  if (force) {
-    for (const pid of [s.godotPid, s.pid]) {
-      try { process.kill(pid, 'SIGKILL'); } catch { /* 既に終わった */ }
-    }
-  }
-  const deadline = Date.now() + 15_000;
-  while (isAlive(s.pid) && Date.now() < deadline) await new Promise((r) => setTimeout(r, 100));
-  if (isAlive(s.pid)) throw new GodraError('TIMEOUT', 'セッションが 15 秒以内に終わりませんでした', { exit: EXIT.TIMEOUT, hint: 'godra stop --force' });
-  reapStale(proj.id);
 }
 
 async function ps(args) {
