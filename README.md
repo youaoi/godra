@@ -30,3 +30,5 @@ Status: Under active development (PoC in progress).
 ## License
 
 [MIT](LICENSE) © 2026 Yuki AOI
+
+The icon's central head silhouette is adapted from the Godot logo (CC BY 4.0, Andrea Calabrese).
