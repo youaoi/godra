@@ -16,7 +16,10 @@ const HELP = `godra — エディタなしで、ワークツリーごとに Godo
 
   start [--scene res://x.tscn] [--data isolated|shared|<dir>] [--fresh]
         [--import auto|always|never] [--godot <path>] [--timeout 60s] [--restart] [-- ゲームへの引数]
-  state       ゲームの状態を 1 行で出す
+  state [nodepath] [--group g] [--fields a,b] [--depth N] [--max N]
+  find <pattern> [--type T] [--max N]
+  exec '<式>' | -f file.gd | -        実行中のゲームで GDScript を実行する
+  logs [-n 50] [--since <mark>] [--errors]
   stop [--force]
   ps          起動中のセッションの一覧
 
@@ -32,7 +35,7 @@ export async function main(argv) {
       return;
     }
     const [cmd, ...rest] = argv;
-    const commands = { start, state, stop, ps };
+    const commands = { start, state, find, exec, logs, stop, ps };
     if (!cmd || cmd === '--help' || cmd === '-h' || cmd === 'help') {
       process.stdout.write(HELP);
       return;
@@ -75,10 +78,17 @@ function target(values) {
   return { id: live[0].id, name: live[0].name, dir: live[0].project };
 }
 
+// セッションが無いとき、直前に HUNG / CRASHED で終わっていたら、その理由を 1 回だけ返す
 function liveSession(proj) {
   reapStale(proj.id);
   const s = readSession(proj.id);
   if (!s || !isAlive(s.pid)) {
+    const tomb = path.join(sessionDir(proj.id), 'last-exit.json');
+    if (fs.existsSync(tomb)) {
+      const t = JSON.parse(fs.readFileSync(tomb, 'utf8'));
+      fs.rmSync(tomb, { force: true });
+      throw new GodraError(t.reason, t.message, { exit: EXIT.DEAD, hint: t.hint });
+    }
     throw new GodraError('NO_SESSION', `${proj.name} のセッションがありません`, { exit: EXIT.NO_SESSION, hint: 'godra start' });
   }
   return s;
@@ -96,6 +106,8 @@ async function start(args) {
     timeout: { type: 'string', default: '60s' },
     restart: { type: 'boolean' },
     gui: { type: 'boolean' },
+    'hang-after': { type: 'string', default: '10s' },
+    'no-exec': { type: 'boolean' },
   });
   if (values.gui) throw new GodraError('NOT_IMPLEMENTED', '--gui は M3 で対応します', { exit: EXIT.USAGE });
   if (!['auto', 'always', 'never'].includes(values.import)) throw new GodraError('USAGE', '--import は auto|always|never', { exit: EXIT.USAGE });
@@ -117,6 +129,8 @@ async function start(args) {
     id: proj.id, name: proj.name, projectDir: proj.dir, nonce, scene: values.scene, userArgs,
     data: values.data, fresh: !!values.fresh, importMode: values.import, godot: values.godot,
     timeoutMs: parseDuration(values.timeout, '--timeout'),
+    hangAfterMs: values['hang-after'] === '0' ? 0 : parseDuration(values['hang-after'], '--hang-after'),
+    noExec: !!values['no-exec'],
   };
   const log = fs.openSync(path.join(sdir, 'supervisor.log'), 'a');
   const child = spawn(process.execPath, [new URL('../../bin/godra.js', import.meta.url).pathname, '__supervise', JSON.stringify(params)], {
@@ -149,16 +163,88 @@ async function start(args) {
   };
 }
 
+const MAX_LINES = 20;
+const clip = (lines, flag = '--max') => (lines.length > MAX_LINES ? [...lines.slice(0, MAX_LINES), `…+${lines.length - MAX_LINES} more (${flag})`] : lines);
+const short = (v) => (typeof v === 'string' ? v : JSON.stringify(v));
+const propsLine = (props) => Object.entries(props ?? {}).map(([k, v]) => `${k}=${short(v)}`).join(' ');
+
+function flatten(info, indent, lines) {
+  lines.push(`${'  '.repeat(indent)}${info.path} ${blue(info.type)}${info.class ? ` (${info.class})` : ''} ${propsLine(info.props)}`.trimEnd());
+  for (const c of info.children ?? []) flatten(c, indent + 1, lines);
+  if (info.child_count) lines.push(`${'  '.repeat(indent + 1)}…${info.child_count} children (--depth)`);
+}
+
 async function state(args) {
-  const { values } = parse(args, {});
+  const { values, positionals } = parse(args, {
+    group: { type: 'string' }, fields: { type: 'string' }, depth: { type: 'string', default: '1' },
+    max: { type: 'string', default: '40' }, timeout: { type: 'string', default: '10s' },
+  }, true);
   const proj = target(values);
   const s = liveSession(proj);
-  const r = await ctlRequest(s.sock, 'state');
+  const r = await ctlRequest(s.sock, 'state', {
+    path: positionals[0], group: values.group, fields: values.fields ? values.fields.split(',') : [],
+    depth: Number(values.depth), max: Number(values.max), timeoutMs: parseDuration(values.timeout, '--timeout'),
+  }, parseDuration(values.timeout, '--timeout') + 5000);
   const scene = r.scene ? path.basename(r.scene) : '(no scene)';
-  return {
-    data: r,
-    text: `${emerald(scene)} f=${r.frames} t=${r.time.toFixed(2)}s ${r.paused ? 'frozen' : 'running'} nodes=${r.nodes}`,
-  };
+  const lines = [`${emerald(scene)} f=${r.frames} t=${r.time.toFixed(2)}s ${r.paused ? 'frozen' : 'running'} nodes=${r.nodes}`];
+  if (r.node) flatten(r.node, 0, lines);
+  for (const w of r.watched ?? r.group ?? []) lines.push(`${w.path} ${blue(w.type)} ${propsLine(w.state)}`.trimEnd());
+  return { data: r, text: clip(lines).join('\n') };
+}
+
+async function find(args) {
+  const { values, positionals } = parse(args, {
+    type: { type: 'string' }, max: { type: 'string', default: '20' }, timeout: { type: 'string', default: '10s' },
+  }, true);
+  const proj = target(values);
+  const s = liveSession(proj);
+  const r = await ctlRequest(s.sock, 'find', {
+    pattern: positionals[0] ?? '', type: values.type ?? '', max: Number(values.max), timeoutMs: parseDuration(values.timeout, '--timeout'),
+  }, parseDuration(values.timeout, '--timeout') + 5000);
+  const lines = r.matches.map((m) => `${m.path} ${blue(m.type)}`);
+  if (r.total > r.matches.length) lines.push(`…+${r.total - r.matches.length} more (--max)`);
+  return { data: r, text: lines.length ? lines.join('\n') : '(no match)' };
+}
+
+async function exec(args) {
+  const { values, positionals } = parse(args, { file: { type: 'string', short: 'f' }, timeout: { type: 'string', default: '10s' } }, true);
+  let code = positionals[0];
+  if (values.file) code = values.file === '-' ? fs.readFileSync(0, 'utf8') : fs.readFileSync(values.file, 'utf8');
+  else if (code === '-') code = fs.readFileSync(0, 'utf8');
+  if (!code?.trim()) throw new GodraError('USAGE', '実行する式がありません', { exit: EXIT.USAGE, hint: "godra exec '<式>' | -f file.gd | -" });
+  const proj = target(values);
+  const s = liveSession(proj);
+  const ms = parseDuration(values.timeout, '--timeout');
+  const r = await ctlRequest(s.sock, 'exec', { code, timeoutMs: ms }, ms + 8000);
+  return { data: r, text: r.value === null || r.value === undefined ? 'null' : short(r.value) };
+}
+
+// ログは godot.log を直接読む。セッションが終わったあとも読める。
+async function logs(args) {
+  const { values } = parse(args, {
+    n: { type: 'string', short: 'n', default: '50' }, since: { type: 'string' }, errors: { type: 'boolean' },
+  });
+  const proj = target(values);
+  const file = path.join(sessionDir(proj.id), 'godot.log');
+  if (!fs.existsSync(file)) throw new GodraError('NO_SESSION', `${proj.name} のログがありません`, { exit: EXIT.NO_SESSION, hint: 'godra start' });
+  const buf = fs.readFileSync(file);
+  const start = values.since ? Math.min(Number(values.since), buf.length) : 0;
+  let lines = buf.subarray(start).toString('utf8').split('\n');
+  if (lines.at(-1) === '') lines.pop();
+  if (values.errors) {
+    const out = [];
+    let on = false;
+    for (const l of lines) {
+      if (/^(ERROR|SCRIPT ERROR|WARNING|USER ERROR|USER WARNING)/.test(l)) { on = true; out.push(l); }
+      else if (on && /^\s+at:/.test(l)) out.push(l);
+      else on = false;
+    }
+    lines = out;
+  }
+  const n = Number(values.n);
+  const cut = lines.length > n ? lines.slice(-n) : lines;
+  const mark = buf.length;
+  return { data: { lines: cut, mark }, text: `${cut.join('\n')}${cut.length ? '\n' : ''}# mark=${mark}` };
 }
 
 async function stop(args) {

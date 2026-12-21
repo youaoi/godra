@@ -1,9 +1,10 @@
 // ワークツリーごとに 1 つ。Godot を子プロセスとして持ち、CLI（UNIX ソケット）と Godot（WebSocket）を仲立ちする。
 import fs from 'node:fs';
 import net from 'node:net';
+import dgram from 'node:dgram';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import { spawn } from 'node:child_process';
+import { spawn, execFileSync } from 'node:child_process';
 import { WebSocketServer } from 'ws';
 import { EXIT } from '../core/errors.js';
 import { dataHome, packageRoot, sessionDir, socketPath } from '../core/paths.js';
@@ -33,6 +34,7 @@ export async function supervise(p) {
     process.exit(0);
   }
 
+  fs.rmSync(path.join(sdir, 'last-exit.json'), { force: true });
   let godot = null;
   let bridge = null;
   let ready = false;
@@ -42,8 +44,18 @@ export async function supervise(p) {
   let sock = null;
   let nextId = 1;
   const pending = new Map();
+  let udp = null;
+  let hb = { frames: -1, changedAt: Date.now(), beatAt: 0 };
+  let hung = null;
+  let hangTimer = null;
+  let lastCmd = null;
 
+  const writeTombstone = (obj) => {
+    try { fs.writeFileSync(path.join(sdir, 'last-exit.json'), JSON.stringify({ ...obj, at: new Date().toISOString() })); } catch { /* 無視 */ }
+  };
   const cleanup = () => {
+    clearInterval(hangTimer);
+    try { udp?.close(); } catch { /* 無視 */ }
     try { ctl?.close(); } catch { /* 無視 */ }
     try { wss?.close(); } catch { /* 無視 */ }
     if (sock) fs.rmSync(sock, { force: true });
@@ -68,8 +80,21 @@ export async function supervise(p) {
       await runImport(godotPath, p.projectDir, p.data === 'shared' ? process.env : isolatedEnv(p.data === 'isolated' ? dataHome(p.id) : p.data), path.join(sdir, 'import.log'));
     }
 
-    // --- Godot からの逆接続を受ける WebSocket
+    // --- 生存・フレーム数の知らせ（別スレッドから UDP で届く）
     const token = crypto.randomBytes(16).toString('hex');
+    udp = dgram.createSocket('udp4');
+    udp.on('message', (buf) => {
+      let m;
+      try { m = JSON.parse(buf.toString()); } catch { return; }
+      if (m.t !== token) return;
+      const now = Date.now();
+      if (m.f !== hb.frames) hb = { frames: m.f, changedAt: now, beatAt: now };
+      else hb.beatAt = now;
+    });
+    await new Promise((r) => udp.bind(0, '127.0.0.1', r));
+    const hbPort = udp.address().port;
+
+    // --- Godot からの逆接続を受ける WebSocket
     wss = new WebSocketServer({ host: '127.0.0.1', port: 0 });
     await new Promise((r) => wss.once('listening', r));
     const port = wss.address().port;
@@ -102,12 +127,19 @@ export async function supervise(p) {
       ws.on('close', () => { if (ws === bridge) bridge = null; });
     });
 
+    const stalledMs = () => (hb.beatAt && Date.now() - hb.beatAt < 3000 ? Date.now() - hb.changedAt : 0);
+
     function bridgeRequest(cmd, args = {}, timeoutMs = 10_000) {
       return new Promise((resolve, reject) => {
+        if (hung) return reject(hungError());
         if (!bridge) return reject(Object.assign(new Error('ゲームに接続していません'), { code: 'DEAD', exit: EXIT.DEAD }));
         const id = nextId++;
-        const timer = setTimeout(() => {
+        const timer = setTimeout(async () => {
           pending.delete(id);
+          if (stalledMs() >= Math.min(2000, timeoutMs / 2)) {
+            await declareHung();
+            return reject(hungError());
+          }
           reject(Object.assign(new Error(`${cmd} が ${timeoutMs}ms 以内に返りませんでした`), { code: 'TIMEOUT', exit: EXIT.TIMEOUT }));
         }, timeoutMs);
         pending.set(id, { resolve, reject, timer });
@@ -115,12 +147,41 @@ export async function supervise(p) {
       });
     }
 
+    const hungError = () => Object.assign(new Error(hung.message), { code: 'HUNG', exit: EXIT.DEAD, hint: `レポート: ${path.join(sdir, 'hang-report.txt')}` });
+
+    // 固まりの確定: SIGSEGV で GDScript のバックトレースをログに出させ、3 秒待って終わっていなければ SIGKILL
+    async function declareHung() {
+      if (hung) return hung;
+      const stalled = Math.round(stalledMs() / 1000);
+      let cpu = '?';
+      try { cpu = execFileSync('ps', ['-o', '%cpu=', '-p', String(godot.pid)]).toString().trim(); } catch { /* 無視 */ }
+      hung = { message: 'HUNG: pending' };
+      shuttingDown = true;
+      const exited = new Promise((r) => godot.once('exit', r));
+      try { process.kill(godot.pid, 'SIGSEGV'); } catch { /* 無視 */ }
+      const killer = setTimeout(() => { try { godot.kill('SIGKILL'); } catch { /* 無視 */ } }, 3000);
+      await exited;
+      clearTimeout(killer);
+      const log = tail(logFile, 60);
+      const where = /GDScript backtrace[^\n]*\n\s*\[0\]\s*(.+)/.exec(log)?.[1] ?? null;
+      hung = {
+        message: `HUNG: メインスレッドが ${stalled} 秒以上止まっています（CPU ${cpu}%）${where ? ` at ${where}` : ''}`,
+        where, stalled, cpu,
+      };
+      fs.writeFileSync(path.join(sdir, 'hang-report.txt'), `${hung.message}\nlast command: ${JSON.stringify(lastCmd)}\nframes: ${hb.frames}\n\n--- godot.log (末尾)\n${log}\n`);
+      writeTombstone({ reason: 'HUNG', message: hung.message, hint: `レポート: ${path.join(sdir, 'hang-report.txt')}` });
+      for (const [, w] of pending) { clearTimeout(w.timer); w.reject(hungError()); }
+      pending.clear();
+      setTimeout(() => die(0), 500);
+      return hung;
+    }
+
     // --- 注入して Godot を起動
     inject({ projectDir: p.projectDir, bridgeDir: path.join(packageRoot(), 'bridge'), sessionId: p.id, journalFile });
     const out = fs.openSync(logFile, 'w');
     const args = ['--headless', '--path', p.projectDir, ...(p.scene ? [p.scene] : []), ...(p.userArgs?.length ? ['--', ...p.userArgs] : [])];
     godot = spawn(godotPath, args, {
-      env: { ...env, GODRA_URL: `ws://127.0.0.1:${port}`, GODRA_TOKEN: token, GODRA_SESSION: p.id },
+      env: { ...env, GODRA_URL: `ws://127.0.0.1:${port}`, GODRA_TOKEN: token, GODRA_SESSION: p.id, GODRA_HB_PORT: String(hbPort) },
       stdio: ['ignore', out, out],
     });
     fs.closeSync(out);
@@ -135,7 +196,11 @@ export async function supervise(p) {
       if (!ready && !finished) {
         fail('DEAD', `Godot が起動中に終了しました（${signal ?? `code=${code}`}）`, EXIT.DEAD, `ログ: ${logFile}\n${tail(logFile, 8)}`);
       }
-      if (!shuttingDown) die(0);
+      if (!shuttingDown) {
+        writeTombstone({ reason: 'CRASHED', message: `CRASHED: Godot が予期せず終了しました（${signal ?? `code=${code}`}）`, hint: `ログ: ${logFile}` });
+        die(0);
+      }
+      if (hung) return; // declareHung が後片付けまで行う
     });
 
     const startTimer = setTimeout(() => {
@@ -161,10 +226,21 @@ export async function supervise(p) {
     process.on('SIGINT', () => shutdown().then(() => die(0)));
 
     // --- CLI からの要求
+    const forward = (cmd, a = {}, timeoutMs) => {
+      const { timeoutMs: tm, ...rest } = a;
+      lastCmd = { cmd, args: rest };
+      return bridgeRequest(cmd, rest, timeoutMs ?? tm ?? 10_000);
+    };
     const handlers = {
       ping: async () => ({ pong: true }),
       info: async () => readSession(p.id),
-      state: async () => bridgeRequest('state'),
+      state: async (a) => forward('state', a),
+      find: async (a) => forward('find', a),
+      exec: async (a) => {
+        if (p.noExec) throw Object.assign(new Error('このセッションは --no-exec で起動されています'), { code: 'EXEC_DISABLED', exit: EXIT.WRONG_MODE });
+        fs.appendFileSync(path.join(sdir, 'exec.log'), `${new Date().toISOString()} ${JSON.stringify(a.code)}\n`);
+        return forward('exec', { code: a.code }, a.timeoutMs);
+      },
       stop: async () => {
         setImmediate(() => shutdown().then(() => die(0)));
         return { stopping: true };
@@ -201,6 +277,11 @@ export async function supervise(p) {
       if (ready) return;
       ready = true;
       clearTimeout(startTimer);
+      if (p.hangAfterMs > 0) {
+        hangTimer = setInterval(() => {
+          if (!hung && stalledMs() >= p.hangAfterMs) declareHung();
+        }, 500);
+      }
       const s = writeSession(p.id, { status: 'ready', scene: msg.scene });
       finish({ ok: true, session: s });
     }

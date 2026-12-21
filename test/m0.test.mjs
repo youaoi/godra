@@ -47,7 +47,7 @@ test('start → state → ps → stop。実行中も後も git status が汚れ�
 
   r = godra(['state']);
   assert.equal(r.code, 0, r.err);
-  assert.match(r.out, /^main\.tscn f=\d+ t=[\d.]+s running nodes=\d+$/);
+  assert.match(r.out.split('\n')[0], /^main\.tscn f=\d+ t=[\d.]+s running nodes=\d+$/);
   const j = JSON.parse(godra(['state', '--json']).out);
   assert.equal(j.ok, true);
   assert.equal(j.result.scene, 'res://main.tscn');
