@@ -1,0 +1,273 @@
+# godra 設計書（v0・2026-12-21）
+
+godra は、エディタなしで Git ワークツリーごとに Godot 4.7 のゲームを起動し、AI エージェントが操作・観測するための CLI です。
+
+## 1. 決定事項
+
+- 上流の godot-mcp（addon・npm）に依存しません。MCP 化はせず、まず CLI にします。後から、同じソケットと JSON を使う薄い MCP 層を載せます。
+- `project.godot` と、リポジトリの追跡ファイルを変更しません。ブリッジは、起動時だけ置く `override.cfg` の `[autoload]` で差し込みます。
+- 普段は `--headless` で動かします。スクリーンショットなど見た目の確認のときだけ、`--display-driver macos` の GUI で起動します。
+- ワークツリーは cwd から自動で判別します。複数のワークツリーを並列に動かせます。
+- 色は Abyss Slate / Godot Blue / Venom Emerald / Torch Amber です（README 参照）。
+
+## 2. 推奨構成
+
+- CLI と Godot の間に、ワークツリーごとの小さな supervisor を置きます。全ワークツリー共通の常駐デーモンは置きません。
+- supervisor は Godot を子プロセスとして持ちます。Godot が終わると supervisor も終わります。
+- CLI と supervisor は、0600 の UNIX ソケットで、1 行 1 件の JSON（NDJSON）をやりとりします。
+- Godot から supervisor へは、127.0.0.1 の一時ポートへの WebSocket 逆接続で、ワンタイムトークンで確かめます。
+- `override.cfg` と `.godra_bridge` の symlink は、ブリッジから hello が届いた時点で消します。置いている時間は数秒です。
+
+```text
+godra (CLI, その都度終了)
+   │ UNIX ソケット (0600, NDJSON)
+   ▼
+supervisor（ワークツリーごと・detached）
+   │ WebSocket 127.0.0.1:<一時ポート> + ワンタイムトークン（逆接続）
+   ▼
+Godot（--headless / --gui）── autoload: bridge.gd
+```
+
+## 3. アーキテクチャ
+
+### 3.1 分担
+
+| 部品 | 役割 |
+| :--- | :--- |
+| `bin/godra.js` | 引数の解釈、ソケット接続、結果の整形だけ。その都度終わる |
+| `godra __supervise <id>` | Godot の起動・監視、ログ保存、注入と引き上げ、2 つのサーバー、アイドル TTL |
+| `bridge/bridge.gd` | ゲームの中で命令を実行する autoload（1 ファイル、`class_name` なし） |
+
+### 3.2 掃除
+
+- CLI からの要求が `--ttl`（既定 30 分）来なければ、supervisor が自分で stop します。
+- supervisor が SIGKILL されたときは、ブリッジが WebSocket の切断に気づいて `get_tree().quit()` します。孤児プロセスは残りません。
+- 死んだセッションは、`ps` と `start` のたびに pid を調べて片付けます。
+
+### 3.3 セッション
+
+- ID: `sha1(realpath(プロジェクトdir))` の先頭 8 桁。表示名はワークツリー dir の basename です。
+- 判別: cwd から `git rev-parse --show-toplevel` までの間で、`project.godot` を上へ探します。`-s <id|名前>` で別のワークツリーも指定できます。
+- 置き場: `$GODRA_HOME`、なければ `~/.local/state/godra/`。
+  - `sessions/<id>/`: `session.json`、`lock`、`ctl.sock`、`godot.log`、`exec.log`、`shots/`
+  - `data/<id>/home/`: 分離した HOME（ワークツリーごと、次回へ引き継ぐ）
+- macOS のソケットパスは 104 バイトまでなので、超えるときは `/tmp/godra-<uid>/` に逃がします。
+- ポートとトークンは、環境変数 `GODRA_PORT` / `GODRA_TOKEN` で渡します（引数にすると `ps` に見えるため）。
+
+## 4. コマンド体系
+
+| コマンド | 内容 |
+| :--- | :--- |
+| `gui ls` / `gui extend <時間>` | GUI の貸出状況の一覧 / 延長の申請（6.1） |
+| `start [--gui] [--scenario <名前>] [--expect <時間>] [--wait [<時間>]] [--frozen] [--scene res://…] [--realtime] [--data isolated\|shared\|<dir>] [--fresh] [--import auto\|always\|never] [--godot <path>] [--timeout 60s] [--no-exec] [--merge-override] [--restart] [-- user args]` | ready（メインシーンがあり 1 フレーム済み）になってから返す |
+| `stop [--all] [--force]` / `ps [--all]` | 終了 / 一覧（id・名前・mode・frozen・frame・経過時間） |
+| `state [nodepath] [--group g] [--fields a,b] [--depth 1] [--max 40]` | 状態の取得 |
+| `find <pattern> [--type T] [--max 20]` | ノードのパスを 1 行 1 件で出す |
+| `freeze` / `thaw` | 時間の凍結と再開 |
+| `step [N] [--ms M] [--until '<式>' --max-ms M] [--report '<式>'…]` | 時間を進める |
+| `input key <Key> [--hold 3f]` / `input action <name> [--hold]` / `input click x,y [--button]` / `input text "<str>"` / `input seq <file\|->` | 入力の注入。共通: `[--at Nf] [--then-step N]` |
+| `shot [-o path] [--max-width 960] [--node path]` | PNG のパスを 1 行で出す（GUI のみ） |
+| `logs [-n 50] [--since <mark>] [--errors] [-f]` | ログ。最後に再開用の mark を出す |
+| `exec '<式>' \| -f file.gd \| -` | 戻り値を 1 行で出す。実行時エラーは stderr へ |
+| `doctor` / `clean` | Godot のパス・版・exclude・残骸の確認 / journal から元に戻す |
+
+出力の規則:
+
+- 人間向けの出力は 20 行まで。超えたら `…+N more (--max)` と出します。
+- `--json`（または `GODRA_FORMAT=json`）では、1 行で `{"ok":true,"result":…}` を出します。
+- エラーは stderr に `godra: <CODE>: <msg> (hint: …)` の形で出します。
+- 色は TTY のときだけ付け、`NO_COLOR` を守ります。Godot Blue = id・見出し、Venom Emerald = ワークツリー名・ok、Torch Amber = 警告・エラー。
+
+終了コード:
+
+| コード | 意味 |
+| :--- | :--- |
+| 0 | 成功 |
+| 1 | ゲーム側のエラー（exec の例外、ノードが無い） |
+| 2 | 使い方の誤り |
+| 3 | セッションが無い |
+| 4 | 今のモードでは使えない（headless で `shot`） |
+| 5 | タイムアウト、または `until` が満たされない |
+| 6 | Godot がクラッシュした、または切断された |
+| 7 | 競合（二重起動、GUI の枠が埋まっている、既存の `override.cfg`） |
+
+## 5. ブリッジのプロトコル
+
+### 5.1 形式（WebSocket のテキストフレーム）
+
+- 要求: `{"id":7,"cmd":"step","args":{…}}`
+- 応答: `{"id":7,"ok":true,"result":{…}}` または `{"id":7,"ok":false,"error":{"code":"NODE_NOT_FOUND","message":"…","hint":"…"}}`
+- 通知: `{"ev":"hello","token":…,"proto":1,"godot":"4.7.stable","headless":true}`、`{"ev":"ready","scene":…}`、`{"ev":"log",…}`、`{"ev":"exit"}`
+- hello のトークンが合わなければ、即切断します。
+- 画像はフレームで送りません。ブリッジが `shots/` に PNG を保存し、パスだけを返します。
+
+### 5.2 時間（**実機では未検証。M2 で数値として固める**）
+
+- 既定で `--fixed-fps 60` を付けて起動します（`--realtime` のときは付けません）。1 フレーム = 1/60 秒 = 物理 1 tick です。
+- 凍結は `get_tree().paused = true` で行い、ブリッジは `PROCESS_MODE_ALWAYS` にします。
+- `step N` は、paused を解いて `SceneTree.physics_frame` で数え、N+1 回目の頭でまた paused にします。物理が process より先に回るので、両方が N 回ずつ進みます。
+- 凍結中は、CPU を食い続けないよう `Engine.max_fps` を下げます（例: 10）。
+- `Engine.time_scale` は使いません。ゲーム自身がポーズに使うことがあるためです。
+
+### 5.3 入力（未検証）
+
+- 凍結中の `input` はキューに積み、`queued 2 ev (use step)` と返します。
+- `@f` に予約した入力は、フレーム f−1 の最後（`process_priority` 最大）で `Input.parse_input_event` します。フレーム f の頭の flush で、ゲームに届きます。
+- hold は f+hold フレームで up を出します。窓が閉じたときと `_exit_tree` で、押されたままのキーをすべて離します。
+
+### 5.4 state
+
+- 既定は、シーン・frame・ゲーム時間・frozen・fps・ノード数の 1 行に、公開されたノードの状態を加えます。
+- 公開の仕組みは opt-in です。`godra_watch` グループと `func _godra_state() -> Dictionary` を使います。`--group mcp_watch` を付ければ、既存の資産にも使えます。
+- パスを指定したときは、スクリプト変数と主な組み込みプロパティ（position・visible・text など）を、depth・max で切って返します。
+
+## 6. 起動と後始末の安全性
+
+1. lock を取ります。`open wx` で pid と開始時刻を書きます。二重起動は exit 7 で、`--restart` を案内します。
+2. 必要なら import します。`.godot/` が無いとき、または `always` のときは、注入の前に `--headless --import` を走らせます。
+3. journal を書きます。
+4. 注入します。`override.cfg`（先頭に `; godra-managed id=… pid=…`）と、`.godra_bridge` → `<pkg>/bridge/` の symlink です。
+5. Godot を spawn します（detached、プロセスグループごと）。
+6. hello を受けたら、すぐ引き上げます。
+
+- **既存の `override.cfg`**: 既定では拒否して exit 7 です。`--merge-override` のときは、元を session dir に退避し、`[autoload]` に追記したもので起動して、引き上げ時に戻します。
+- **`git status` を汚さない**: `git rev-parse --git-path info/exclude` が返す共通の exclude に、`# godra` ブロックとして `/<subdir>/override.cfg` と `/.godra_bridge` を一度だけ足します。ワークツリーの gitdir 側の exclude は git に読まれないためです。
+- **クラッシュからの戻し方**: 次の `start`・`ps`・`doctor` が journal を見ます。marker が一致したときだけ削除や復元をし、他人のファイルには触りません。
+- **HOME の分離**: 既定は `isolated` です。`HOME` と `XDG_DATA_HOME` を `data/<id>/home` に向けます。`--fresh` で消し、`--data shared` で本来の場所を使います。
+
+### 6.1 GUI の貸出（lease）
+
+GUI は同時に 1 つしか使えないので、借りる側に「何をどのくらい使うか」を申告させます。待つ側は、順番と見込みを知れます。
+
+**借り方**
+
+- `start --gui --scenario <名前>`: シナリオ名で借ります。実行時間を記録し、次回以降の想定に使います。
+- `start --gui --expect <時間>`: 想定時間を申告します（例: `3m`）。
+- 両方を指定できます。`--scenario` だけでも、`--expect` だけでも借りられます。
+- `--grace <倍率>`: 奪われるまでの猶予の倍率を指定します（既定 1.2、範囲 1.0〜3.0）。既定は、環境変数 `GODRA_GUI_GRACE` か `~/.local/state/godra/config.json` でも変えられます。
+- `--wait [<時間>]`: 枠が埋まっているとき、その時間だけ待ちます（既定 10 秒）。待っても取れなければ exit 7 を返します。
+
+**想定時間と、奪えるようになる時刻**
+
+申告した想定時間と、実績の時間は、どちらも想定時間として扱います。**大きいほうを、そのシナリオの想定時間にします。** 正確に申告した人が、実績が長いことで奪われたり、申告を短く見積もった人が、すぐ奪われたりしないようにするためです。
+
+| 申告（`--expect`） | 実績（記録） | 想定時間 |
+| :--- | :--- | :--- |
+| あり | あり | 大きいほう |
+| あり | なし（初回） | 申告 |
+| なし | あり | 実績 |
+| なし | なし | 既定値（5 分。`GODRA_GUI_DEFAULT_EXPECT` か `config.json` で変更） |
+
+- 想定時間の下限は 30 秒、上限は 60 分です。
+- **奪えるようになる時刻 = 貸出の開始 + 想定時間 × 猶予の倍率**（既定 1.2）。
+- 猶予の倍率は、借りた側が申告した値を、貸出の記録に残します。奪う側が変えることはできません。
+- 「実績」は、そのシナリオ名の、直近の実行時間です（下の「記録」）。
+
+**記録**
+
+- シナリオ名つきの貸出が終わったとき（`stop`、`shot` 完了での返却、他のプロセスに奪われたとき）に、実際に GUI を使った時間を記録します。
+- 奪われたときは、奪われた時点までの経過時間を記録します。奪えるのは「想定時間 × 倍率」を過ぎたあとなので、次回の想定時間は、その分だけ伸びます。奪われるたびに、想定時間は倍率ぶん（既定 1.2 倍）ずつ伸びていきます。
+- **記録しないもの**: ゲームの失敗、クラッシュ、フリーズ・無限ループの検知で強制終了した実行（6.2）。失敗や固まりで、想定時間が縮んだり、延々と伸びたりするのを防ぐためです。
+- 記録は `<state>/scenarios.json` に、`{ "<名前>": { "last_ms": …, "runs": …, "updated": … } }` の形で残します。
+- シナリオ名は、ワークツリーをまたいで共通です。同じ名前なら、同じ作業とみなします。
+
+**奪えるとき・奪えないとき**
+
+- 奪えるようになる時刻を過ぎても、借りたい人が来なければ、そのまま使い続けられます。何も止めません。
+- 奪えるようになる時刻を過ぎたあとに、別のプロセスが `start --gui` で借りようとしたら、その場で奪えます（待たせません）。奪われた側の GUI は閉じられ、ゲームの状態は消えます。
+- その時刻の前は、奪えません。`--wait` で待っていた人は、その時刻が来た時点で自動的に引き継ぎます。
+- 借りている側が固まっていると検知されたとき（6.2）は、その時刻の前でも奪えます。
+- 奪われた側は、次のコマンドで exit 6 と「貸出が期限切れで、<名前> に引き継がれた」というメッセージを受け取ります。
+- 借りている側は、`godra gui extend <時間>` で、申告した想定時間を延ばせます。奪えるようになる時刻も、それに合わせて後ろへずれます。奪われる前なら、時刻を過ぎたあとでも通ります。
+- 実行中のコマンド（`shot` の撮影、`step` の最中など）は、途中で止めません。そのコマンドが終わった直後に引き継ぎます（上限 10 秒。超えたら強制的に閉じます）。
+
+**待つ側への表示**（exit 7 のメッセージ）
+
+```text
+godra: GUI_BUSY: coord-4 が 'title-shot' で使用中
+  経過 1:48／想定 3:00（申告 2:30・実績 3:00）／奪えるのは 3:36 以降（あと 1:48）
+  待つ: godra start --gui --scenario <名前> --wait 120s
+```
+
+- 待っている人は、`<state>/gui-queue.json` に順番どおり並びます。待機中に落ちた人は、pid を見て外します。
+- 貸出の状況は、`godra gui ls` で見られます（貸出中の人・経過・想定・奪えるようになる時刻・待ちの人）。
+
+**注意点**
+
+- 貸出を奪うと、借りていた側のゲームの状態は消えます（プロセスごと終わります）。
+- 実績は、直近 1 回の実行時間です。たまたま短く終わった次回は、申告のほうが大きければ、申告が想定時間になります。
+- `--expect` や `--grace` に大きい値を入れて、枠を握り続けることは、想定時間の上限（60 分）と、倍率の上限（3.0）で抑えます。最大でも 3 時間です。
+
+## 6.2 フリーズ・無限ループの検知
+
+GDScript の無限ループは、ゲームのメインスレッドを止めます。ブリッジの autoload もメインスレッドで動くので、ブリッジは何も返せなくなります。そのため、**ブリッジの外から、あるいはメインスレッドとは別のスレッドから**見張ります。
+
+**実機で確かめたこと**（Godot 4.7、使い捨てプロジェクト。`_process` の中の `while true` で試しました）
+
+- メインスレッドが無限ループに入っても、ブリッジが別スレッドで動かす WebSocketPeer は、200ms ごとに heartbeat を送り続けられました。heartbeat に載せた `Engine.get_process_frames()` は、ループに入ったフレーム（40）で止まったままでした。
+- そのとき `ps` では、CPU が約 97%、状態が `R`（実行中）でした。デッドロックなら CPU が 0% 付近になるはずです。
+- `kill -SEGV` で止めると、Godot のクラッシュハンドラが **GDScript のバックトレース**（`_process (res://main.gd:7)`）をログに出しました。無限ループの場所が、行番号まで分かります。
+- `kill -ABRT` では、何も出さずに終了しました（バックトレースなし）。
+
+**検知の方法**
+
+| 状態 | heartbeat | フレーム数 | CPU | 判定 |
+| :--- | :--- | :--- | :--- | :--- |
+| 正常 | 届く | 進む | — | OK |
+| 無限ループ、重すぎる処理 | 届く | **止まっている** | 高い | `HUNG`（busy） |
+| デッドロック、I/O 待ち | 届く | **止まっている** | 低い | `HUNG`（blocked） |
+| プロセス全体が止まった、クラッシュ | **届かない** | — | — | `DEAD` |
+
+- supervisor が、heartbeat のフレーム数と時刻を見ます。フレーム数が `--hang-after`（既定 10 秒）進まなければ、`HUNG` と判定します。凍結中（`paused`）でもフレームは進むので、凍結を固まりと取り違えません。
+- 長い処理（シーン読み込みなど）は、一時的にフレームが止まります。そのため既定は短くしすぎず、`start --hang-after <時間>` で変えられます。`start` の最中（ready まで）は、別に `--timeout`（既定 60 秒）で見ます。
+- すべてのコマンド（`exec`、`step`、`state` など）に、実時間のタイムアウトがあります（既定 10 秒、`--timeout` で変更）。`step --until` は、ゲーム内時間の上限（`--max-ms`）に加えて、実時間でも打ち切ります。
+
+**検知したとき**
+
+1. 診断を取ります。`kill -SEGV` を送り、GDScript のバックトレースを `godot.log` に出させます。ログの末尾と、最後に受けたコマンド、フレーム数、CPU を、`sessions/<id>/hang-report.txt` に保存します。
+2. 少し待って（3 秒）、まだ生きていれば `SIGKILL` で終わらせます。
+3. 実行中のコマンドと、次のコマンドには、exit 6 と `HUNG: メインスレッドが <N> 秒止まっています（busy, CPU 97%）at res://main.gd:7` を返します。
+4. GUI の貸出は、すぐ解放します。この実行は、シナリオの実行時間に記録しません（6.1）。
+
+**できないこと**
+
+- GDScript の無限ループを、途中で安全に止めて、ゲームの状態を残すことはできません。止めるには、プロセスごと終わらせるしかありません。`exec` で固まったら、そのゲームの状態は消えます。
+- 重い処理か無限ループかを、完全には区別できません。区別できるのは「`--hang-after` の間、1 フレームも進まなかった」ことだけです。
+- バックトレースの行番号は、`SIGSEGV` で止めたときの 1 回だけの試行で出ています。headless では確認できましたが、GUI（窓つき）の場合は M3 で確かめます。
+
+## 7. マイルストーン
+
+| 段階 | 内容 | 「できた」と言える検証 |
+| :--- | :--- | :--- |
+| **M0** | `start` → `state` → `stop`、`ps` | 前後で `git status --porcelain` が空のまま／2 つのワークツリーの同時起動で ID とポートが別／supervisor を `kill -9` して 2 秒以内に Godot も終わる／二重起動は exit 7 |
+| **M1** | `find`、`state` のパス・グループ指定、`logs`、`exec`、`--json`、終了コード | **未検証の `exec`（Expression と `GDScript.new` + `reload`）と `OS.add_logger` を確かめる**／コンパイルエラーが行番号つきで返る／実行時エラーが logs に出る／`exec` や `_process` に `while true` を入れても、`--hang-after` の経過後に `HUNG` と判定されて exit 6／`hang-report.txt` に GDScript の行番号が出る／固まった実行の時間が記録されない（6.2） |
+| **M2** | `freeze`・`thaw`・`step`・`until`・`input` | **未検証の凍結・ステップ・入力注入を確かめる**（`test/fixtures/counter/` を使う）／`step 10` で `_process` と `_physics_process` がちょうど +10／`@3` の入力をフレーム 3 で見る／凍結中の CPU が 5% 未満 |
+| **M3** | `--gui`、`shot`、GUI の貸出（6.1） | **未検証の `viewport.get_texture()` を確かめる**（`frame_post_draw` の後に取得）／凍結中でも黒でない PNG／2 つ目の `--gui` は exit 7 でメッセージに残り時間が出る／`--scenario` つきの正常終了で記録され、想定時間が「申告と実績の大きいほう」になる（申告 > 実績、申告 < 実績の両方）／失敗した実行は記録されない／奪われた実行は、奪われた時点までの時間が記録される／「想定時間 × 倍率」の前は奪えず、過ぎたあとは別のプロセスの `start --gui` が奪える／`--grace` と `GODRA_GUI_GRACE` で倍率が変わり、範囲外（1.0 未満・3.0 超）は exit 2／実行中の `shot` は途中で止まらず、終わった直後に引き継がれる／奪われた側が exit 6 を受け取る |
+| **M4** | `--merge-override`、`doctor`、`clean`、TTL、`godra mcp`（薄い stdio 層） | 強制終了を 100 回繰り返しても残骸が 0 |
+
+実機で確認済みなのは、次の点です（Godot 4.7、使い捨てプロジェクト）。
+
+- symlink と `override.cfg` の `[autoload]` で、`--headless` でも autoload が読まれ、メインシーンの `_ready` より前に動く。
+- `--` 以降の引数と環境変数が、ゲーム側で読める。
+- GDScript の WebSocketPeer から、ループバックの Node 側へ接続して、文字を送れる。
+- `HOME` を変えると `user://` の置き場が分かれる。
+- 初回の `--headless --import` が通る。
+
+## 8. 判断が必要な点（推奨つき）
+
+1. **Node 側の WebSocket サーバー**: 依存を `ws` 1 つだけにします。推移的な依存が無く、自作すると framing の不具合を抱えるためです。CLI 側は `node:util` の `parseArgs` と `net` だけで足ります。
+2. **`exec` の安全**: 既定で有効にします。守りは、トークン、0600 のソケット、`exec.log` への全記録、`start --no-exec` です。同じユーザーのローカルのデバッグ用途で、止める意味が薄いためです。
+3. **GUI の排他**: 同時に 1 つまでです（`GODRA_MAX_GUI` で変更）。GUI は「貸出（lease）」として借り、シナリオ名か想定時間を申告します（6.1 参照）。headless 中の `shot` は exit 4 にして、`start --gui --restart` を案内します。自動で再起動すると状態が消えて、エージェントを混乱させるためです。
+4. **ステップ境界の正確さ**（paused を切り替える時刻と、入力が flush される時刻）: M2 の fixture で数値として固め、ずれたら仕様（「何フレーム目に見えるか」）の側を直します。5.2・5.3 は推論で、実機では確かめていません。
+5. **実装言語**: Node で決定しました（2026-12-22）。ブリッジのプロトコルと `bridge.gd` は言語に依存しないので、設計が固まってから CLI と supervisor だけ Rust に移すこともできます。
+6. **対応 OS とファイル構成**: macOS と Linux を先に出します。Windows は、パス層（named pipe と junction）だけ抽象化しておきます。
+
+```text
+bin/godra.js
+src/cli/        commands, format
+src/core/       project, session, inject, godot
+src/supervisor/ main.js
+bridge/         bridge.gd
+test/fixtures/  counter/
+docs/design.md
+```
