@@ -1,0 +1,28 @@
+{
+  "name": "godra",
+  "version": "0.0.1",
+  "description": "GODot worktree hydRA debugger — editor-less, worktree-aware runtime CLI for Godot 4.",
+  "type": "module",
+  "license": "MIT",
+  "engines": {
+    "node": ">=20"
+  },
+  "keywords": [
+    "godot",
+    "godot4",
+    "cli",
+    "debugger",
+    "worktree",
+    "headless",
+    "playtest",
+    "ai-agent"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/youaoi/godra.git"
+  },
+  "homepage": "https://github.com/youaoi/godra#readme",
+  "bugs": {
+    "url": "https://github.com/youaoi/godra/issues"
+  }
+}

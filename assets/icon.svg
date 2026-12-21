@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#2d7bd6"/>
+      <stop offset="100%" stop-color="#13335c"/>
+    </linearGradient>
+    <g id="hydra-head">
+      <path d="M -8.4 -3.6 L -8.6 -8.8 L -4.8 -6.6 L -2.9 -6.6 L -2.2 -9.4 H 2.2 L 2.9 -6.6 L 4.8 -6.6 L 8.6 -8.8 L 8.4 -3.6 L 10.6 -2.6 L 10.6 1.4 L 8.9 2.4 C 8.4 5.5 6.8 7.5 4.4 8.2 H -4.4 C -6.8 7.5 -8.4 5.5 -8.9 2.4 L -10.6 1.4 L -10.6 -2.6 Z"/>
+      <circle cx="-4.0" cy="0.6" r="2.25" fill="#163c6b"/>
+      <circle cx="4.0" cy="0.6" r="2.25" fill="#163c6b"/>
+      <path d="M -4.2 5.1 H 4.2" stroke="#163c6b" stroke-width="1.3" stroke-linecap="round"/>
+    </g>
+  </defs>
+  <rect width="64" height="64" rx="14" fill="url(#bg)"/>
+  <path d="M 32 45.5 C 32 39 18.8 39.5 15.7 31.8" fill="none" stroke="#8ad9ff" stroke-width="3.6" stroke-linecap="round"/>
+  <path d="M 32 45.5 C 32 39 45.2 39.5 48.3 31.8" fill="none" stroke="#8ad9ff" stroke-width="3.6" stroke-linecap="round"/>
+  <path d="M 32 48.5 V 25.2" fill="none" stroke="#ffffff" stroke-width="3.8" stroke-linecap="round"/>
+  <circle cx="32" cy="52" r="4.3" fill="#ffffff"/>
+  <circle cx="32" cy="52" r="1.95" fill="#153762"/>
+  <use href="#hydra-head" fill="#8ad9ff" transform="translate(13.8 27.5) rotate(-24) scale(0.66)"/>
+  <use href="#hydra-head" fill="#8ad9ff" transform="translate(50.2 27.5) rotate(24) scale(0.66)"/>
+  <use href="#hydra-head" fill="#ffffff" transform="translate(32 18.2) scale(0.96)"/>
+</svg>
