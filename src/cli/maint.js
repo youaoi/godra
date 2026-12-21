@@ -1,0 +1,93 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { execFileSync } from 'node:child_process';
+import { findGodot } from '../core/godot.js';
+import { findProject } from '../core/project.js';
+import { stateDir, sessionDir } from '../core/paths.js';
+import { isAlive, listSessions, reapStale, readSession } from '../core/session.js';
+import { retract } from '../core/inject.js';
+import { GodraError } from '../core/errors.js';
+import { amber, emerald } from './format.js';
+
+const MARKER = '; godra-managed';
+
+// このプロジェクトに godra の残骸があるか。生きているセッションがあるときは残骸とは言わない。
+export function residue(proj) {
+  const s = readSession(proj.id);
+  if (s && isAlive(s.pid)) return [];
+  const found = [];
+  const ov = path.join(proj.dir, 'override.cfg');
+  try {
+    if (fs.readFileSync(ov, 'utf8').startsWith(MARKER)) found.push(ov);
+  } catch { /* 無い */ }
+  const link = path.join(proj.dir, '.godra_bridge');
+  try {
+    if (fs.lstatSync(link).isSymbolicLink()) found.push(link);
+  } catch { /* 無い */ }
+  return found;
+}
+
+export function doctor() {
+  const checks = [];
+  const add = (name, ok, detail, hint) => checks.push({ name, ok, detail, ...(hint && !ok ? { hint } : {}) });
+  add('node', Number(process.versions.node.split('.')[0]) >= 20, process.version, 'Node 20 以上が必要です');
+  try {
+    const g = findGodot();
+    let ver = '?';
+    try { ver = execFileSync(g, ['--version'], { stdio: ['ignore', 'pipe', 'ignore'], timeout: 15_000 }).toString().trim(); } catch { /* 版が読めない */ }
+    add('godot', /^4\./.test(ver), `${g} (${ver})`, 'Godot 4 が必要です（--godot / GODRA_GODOT）');
+  } catch (e) {
+    add('godot', false, e.message, e.hint);
+  }
+  const sd = stateDir();
+  let writable = true;
+  try { fs.mkdirSync(sd, { recursive: true, mode: 0o700 }); fs.accessSync(sd, fs.constants.W_OK); } catch { writable = false; }
+  add('state dir', writable, sd, '書き込めません（GODRA_HOME で変更できます）');
+  const live = listSessions();
+  add('sessions', true, `${live.length} 件起動中`);
+  let proj = null;
+  try { proj = findProject(); } catch { /* プロジェクトの外 */ }
+  if (proj) {
+    const left = residue(proj);
+    add('project residue', left.length === 0, left.length ? left.join(', ') : `${proj.name}: 残骸なし`, 'godra clean で戻せます');
+    const ov = path.join(proj.dir, 'override.cfg');
+    const foreign = fs.existsSync(ov) && !left.includes(ov) && !fs.readFileSync(ov, 'utf8').startsWith(MARKER);
+    add('override.cfg', true, foreign ? 'あなたの override.cfg があります（start には --merge-override が必要）' : '競合なし');
+  }
+  const ok = checks.every((c) => c.ok);
+  const text = checks.map((c) => `${c.ok ? emerald('ok  ') : amber('NG  ')}${c.name.padEnd(16)}${c.detail}${c.hint ? `\n    hint: ${c.hint}` : ''}`).join('\n');
+  return { data: { ok, checks }, text, ok };
+}
+
+// 止まったセッションの残骸を、journal に従って元に戻す。--all で止まったセッションのログなども消す。
+export function clean({ all = false } = {}) {
+  const removed = [];
+  const root = path.join(stateDir(), 'sessions');
+  let ids = [];
+  try { ids = fs.readdirSync(root); } catch { /* まだ無い */ }
+  for (const id of ids) {
+    const s = readSession(id);
+    if (s && isAlive(s.pid)) continue;
+    reapStale(id);
+    const journal = path.join(sessionDir(id), 'journal.json');
+    if (fs.existsSync(journal)) {
+      retract(journal);
+      removed.push(`journal ${id}`);
+    }
+    if (all) {
+      fs.rmSync(sessionDir(id), { recursive: true, force: true });
+      removed.push(`session ${id}`);
+    }
+  }
+  try {
+    const proj = findProject();
+    for (const f of residue(proj)) {
+      if (f.endsWith('override.cfg')) fs.rmSync(f);
+      else fs.rmSync(f, { force: true });
+      removed.push(f);
+    }
+  } catch (e) {
+    if (!(e instanceof GodraError)) throw e;
+  }
+  return { data: { removed }, text: removed.length ? removed.map((r) => `removed ${r}`).join('\n') : '(戻すものはありません)' };
+}

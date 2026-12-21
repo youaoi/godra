@@ -25,7 +25,33 @@
 
 ## Status
 
-Status: Under active development (PoC in progress).
+Status: Pre-release. All milestones in [docs/design.md](docs/design.md) (M0–M4) are implemented and tested on macOS with Godot 4.7; it has not been published yet.
+
+## Quick start
+
+```sh
+npm install
+cd path/to/your/godot/worktree
+godra start                       # headless, waits until the main scene is running
+godra state /root/Main --depth 2  # read nodes and properties
+godra exec 'get_tree().current_scene.name'
+godra freeze && godra step 10     # advance exactly 10 frames
+godra input key Space --then-step 5
+godra start --gui --scenario smoke --restart && godra shot -o out.png
+godra stop
+```
+
+Run `godra --help` for every command, and `godra doctor` if something looks wrong. `godra mcp` serves the same commands as a stdio MCP server.
+
+Nothing is left in your project: `override.cfg` and the bridge symlink exist only until the game says hello, and `git status` stays clean.
+
+## Safety
+
+`exec` runs arbitrary GDScript in your game. Sessions are reachable only through a `0600` UNIX socket and a one-time loopback token, and every `exec` is logged to `exec.log`. Use `--no-exec` to turn it off.
+
+## Tests
+
+`npm test` (opens real Godot processes; GUI tests open a window — set `GODRA_SKIP_GUI=1` to skip them).
 
 ## License
 

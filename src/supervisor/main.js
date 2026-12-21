@@ -50,6 +50,8 @@ export async function supervise(p) {
   let hung = null;
   let hangTimer = null;
   let lastCmd = null;
+  let lastActivity = Date.now();
+  let ttlTimer = null;
   let recordOnExit = false; // 正常に stop されたときだけ、シナリオの実行時間を記録する
 
   const writeTombstone = (obj) => {
@@ -57,6 +59,7 @@ export async function supervise(p) {
   };
   const cleanup = () => {
     clearInterval(hangTimer);
+    clearInterval(ttlTimer);
     if (p.gui) { try { release(p.id, { record: recordOnExit }); } catch { /* 無視 */ } }
     try { udp?.close(); } catch { /* 無視 */ }
     try { ctl?.close(); } catch { /* 無視 */ }
@@ -180,7 +183,7 @@ export async function supervise(p) {
     }
 
     // --- 注入して Godot を起動
-    inject({ projectDir: p.projectDir, bridgeDir: path.join(packageRoot(), 'bridge'), sessionId: p.id, journalFile });
+    inject({ projectDir: p.projectDir, bridgeDir: path.join(packageRoot(), 'bridge'), sessionId: p.id, journalFile, mergeOverride: !!p.mergeOverride });
     const out = fs.openSync(logFile, 'w');
     const display = p.gui
       ? ['--audio-driver', 'Dummy', ...(process.platform === 'darwin' ? ['--display-driver', 'macos'] : []), '--resolution', p.resolution || '960x540', '--position', '40,40']
@@ -271,6 +274,7 @@ export async function supervise(p) {
           buf = buf.slice(i + 1);
           let req;
           try { req = JSON.parse(line); } catch { continue; }
+          if (req.cmd !== 'ping') lastActivity = Date.now();
           try {
             const h = handlers[req.cmd];
             if (!h) throw Object.assign(new Error(`未対応のコマンド: ${req.cmd}`), { code: 'UNKNOWN_CMD', exit: EXIT.USAGE });
@@ -296,6 +300,16 @@ export async function supervise(p) {
         hangTimer = setInterval(() => {
           if (!hung && stalledMs() >= p.hangAfterMs) declareHung();
         }, 500);
+      }
+      lastActivity = Date.now();
+      if (p.ttlMs > 0) {
+        ttlTimer = setInterval(() => {
+          if (Date.now() - lastActivity < p.ttlMs) return;
+          clearInterval(ttlTimer);
+          writeTombstone({ reason: 'IDLE_TTL', message: `${Math.round(p.ttlMs / 1000)} 秒間、操作が無かったので自動で止めました`, hint: 'godra start（--ttl 0 で自動停止なし）' });
+          recordOnExit = true;
+          shutdown().then(() => die(0));
+        }, Math.min(1000, Math.max(100, p.ttlMs / 4)));
       }
       if (p.gui) markReady(p.id);
       const s = writeSession(p.id, { status: 'ready', scene: msg.scene });

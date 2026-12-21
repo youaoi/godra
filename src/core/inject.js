@@ -7,31 +7,38 @@ const MARKER = '; godra-managed';
 const LINK = '.godra_bridge';
 
 // override.cfg と .godra_bridge の symlink を置く。置いた内容は journal に残す。
-export function inject({ projectDir, bridgeDir, sessionId, journalFile }) {
+// mergeOverride: 既存の override.cfg（godra のものでない）を退避し、[autoload] に 1 行足したものを置く。
+export function inject({ projectDir, bridgeDir, sessionId, journalFile, mergeOverride = false }) {
   const overrideFile = path.join(projectDir, 'override.cfg');
   const linkFile = path.join(projectDir, LINK);
 
+  let original = null; // 退避する元の内容
   if (fs.existsSync(overrideFile)) {
     const body = fs.readFileSync(overrideFile, 'utf8');
     if (!body.startsWith(MARKER)) {
-      throw new GodraError('OVERRIDE_EXISTS', 'このプロジェクトには既に override.cfg があります', {
-        exit: EXIT.CONFLICT,
-        hint: '--merge-override で追記して起動できます（M4 で対応予定）',
-      });
+      if (!mergeOverride) {
+        throw new GodraError('OVERRIDE_EXISTS', 'このプロジェクトには既に override.cfg があります', {
+          exit: EXIT.CONFLICT,
+          hint: '--merge-override で、元を退避して追記した状態で起動できます（終わると元に戻します）',
+        });
+      }
+      original = { body, mode: fs.statSync(overrideFile).mode & 0o777 };
+    } else {
+      fs.rmSync(overrideFile); // 前回の残骸
     }
-    fs.rmSync(overrideFile); // 前回の残骸
   }
   fs.rmSync(linkFile, { force: true, recursive: false });
 
-  const journal = { projectDir, overrideFile, linkFile, bridgeDir, sessionId, at: new Date().toISOString() };
+  const backupFile = original ? `${journalFile}.override.orig` : undefined;
+  const journal = { projectDir, overrideFile, linkFile, bridgeDir, sessionId, backupFile, backupMode: original?.mode, at: new Date().toISOString() };
+  if (original) fs.writeFileSync(backupFile, original.body, { mode: 0o600 });
   fs.writeFileSync(journalFile, JSON.stringify(journal, null, 2));
 
   ensureExcluded(projectDir);
   fs.symlinkSync(bridgeDir, linkFile, 'dir');
-  fs.writeFileSync(
-    overrideFile,
-    `${MARKER} id=${sessionId} pid=${process.pid}\n[autoload]\n\nGodraBridge="*res://${LINK}/bridge.gd"\n`,
-  );
+  const entry = `GodraBridge="*res://${LINK}/bridge.gd"`;
+  const head = `${MARKER} id=${sessionId} pid=${process.pid}\n`;
+  fs.writeFileSync(overrideFile, head + (original ? mergeAutoload(original.body, entry) : `[autoload]\n\n${entry}\n`));
   return journal;
 }
 
@@ -45,7 +52,14 @@ export function retract(journalFile) {
   }
   try {
     const body = fs.readFileSync(journal.overrideFile, 'utf8');
-    if (body.startsWith(MARKER)) fs.rmSync(journal.overrideFile);
+    if (body.startsWith(MARKER)) {
+      fs.rmSync(journal.overrideFile);
+      if (journal.backupFile) {
+        // 元の override.cfg を戻す。godra の印が無ければ、誰かが書き換えたので戻さずに退避を残す
+        fs.writeFileSync(journal.overrideFile, fs.readFileSync(journal.backupFile), { mode: journal.backupMode ?? 0o644 });
+        fs.rmSync(journal.backupFile, { force: true });
+      }
+    }
   } catch {
     // すでに無い
   }
@@ -80,4 +94,15 @@ function ensureExcluded(projectDir) {
   if (missing.length === 0) return;
   const head = body.includes('# godra') ? '' : `${body && !body.endsWith('\n') ? '\n' : ''}# godra\n`;
   fs.appendFileSync(exclude, `${head}${missing.join('\n')}\n`);
+}
+
+// 既存の設定に [autoload] があればその直後に、無ければ末尾に、1 行足す。
+export function mergeAutoload(body, entry) {
+  const lines = body.split('\n');
+  const i = lines.findIndex((l) => l.trim() === '[autoload]');
+  if (i >= 0) {
+    lines.splice(i + 1, 0, entry);
+    return lines.join('\n');
+  }
+  return `${body}${body.endsWith('\n') ? '' : '\n'}\n[autoload]\n\n${entry}\n`;
 }

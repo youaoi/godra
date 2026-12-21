@@ -261,6 +261,17 @@ GDScript の無限ループは、ゲームのメインスレッドを止めま�
 - `HOME` を変えると `user://` の置き場が分かれる。
 - 初回の `--headless --import` が通る。
 
+### 7.1 実装で分かったこと（M3・M4）と、設計との差
+
+- **`shot`**: headless では `frame_post_draw` が来ないので、GUI のときだけ `await RenderingServer.frame_post_draw` の後に `viewport.get_texture()` を取ります。凍結中でも赤い四角の色が PNG で合うことを `test/m3.test.mjs` で確かめました。`--max-width` と `--node`（Control の切り出し）も同じテストの対象です。GUI（窓つき）でのハング検知のバックトレースは、実機での確認が残っています。
+- **GUI の貸出**: 申告と実績の大きいほうが想定時間、奪えるのは「想定 × 倍率」以降、奪われた側は exit 6 `LEASE_TAKEN`、正常終了と奪われた実行だけ記録、`gui extend`、`--wait` での自動引き継ぎ、倍率の範囲外は exit 2。いずれもテストで確かめています。固まった・落ちた貸出は、想定時間の前でも次の人が借りられます。
+- **設計との差**: GUI は常に 1 つだけです（`GODRA_MAX_GUI` は未対応）。待ち行列（`--wait`）は先着順で、公平性の保証は簡易です。`ps --all` は無く、`stop --all` は起動中のすべてのセッションを止めます。
+- **`--merge-override`**: 既存の `override.cfg` を session dir に退避し、`[autoload]` の直後（無ければ末尾）に 1 行足したものを置き、hello の直後に元へ戻します。戻すのは godra の印が残っているときだけで、誰かが書き換えていたら戻さずに退避を残します。supervisor を `kill -9` しても、次の `ps` / `clean` が journal から戻します。
+- **TTL**: `--ttl`（既定 30 分、`0` で無効）。ping 以外のコマンドで延びます。切れると自分で止まり、次のコマンドが exit 6 `IDLE_TTL` で理由を 1 回だけ知らせます。
+- **`doctor` / `clean`**: `doctor` は Node・Godot（4 系）・状態ディレクトリ・このプロジェクトの残骸を確認し、問題があれば exit 1。`clean` は journal に従って戻し、godra の印が無い `override.cfg` には触りません。`clean --all` は止まったセッションのログも消します。
+- **`godra mcp`**: stdio の MCP サーバです。各 tool は CLI を `--json` で呼ぶだけで、ロジックを持ちません（`src/mcp/server.js`）。tool ごとに `cwd`（プロジェクトの絶対パス）を取ります。`godra_shot` は PNG を画像として返します。
+- **強制終了の繰り返し**: supervisor / Godot / 両方を順に `kill -9` する開始〜終了を繰り返し、`override.cfg`・symlink・孤児の Godot・`git status` がすべて 0 であることを確かめます。既定は 30 回で、`GODRA_KILL_N=100` の 100 回でも通ることを確かめました。
+
 ## 8. 判断が必要な点（推奨つき）
 
 1. **Node 側の WebSocket サーバー**: 依存を `ws` 1 つだけにします。推移的な依存が無く、自作すると framing の不具合を抱えるためです。CLI 側は `node:util` の `parseArgs` と `net` だけで足ります。

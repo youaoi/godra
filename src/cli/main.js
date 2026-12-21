@@ -11,6 +11,7 @@ import { ctlRequest } from '../core/ctl.js';
 import { amber, blue, duration, emerald } from './format.js';
 import { acquire, checkGrace, config as guiConfig, currentLease, extend as extendLease, queueList, release as releaseLease } from '../core/gui.js';
 import { parseDuration as parseDur } from '../core/time.js';
+import { clean as cleanCmd, doctor as doctorCmd } from './maint.js';
 
 const HELP = `godra — エディタなしで、ワークツリーごとに Godot を動かして操作・観測する CLI
 
@@ -28,8 +29,13 @@ const HELP = `godra — エディタなしで、ワークツリーごとに Godo
   step [N] [--ms M] [--until '<式>' --max-ms M] [--report '<式>']...
   input key <Key> | action <name> | click x,y | text "<str>" | seq <file|->
         [--at 3f] [--hold 2f|200ms] [--button N] [--then-step N]
-  stop [--force]
+  stop [--force] [--all]
   ps          起動中のセッションの一覧
+  doctor      Godot・状態ディレクトリ・残骸の確認（問題があれば exit 1）
+  clean [--all]   止まったセッションの残骸を journal から元に戻す（--all でログも消す）
+  mcp         stdio の MCP サーバとして動く（各コマンドを tool として公開）
+
+start の追加: [--merge-override] 既存の override.cfg を退避して追記し、終わったら戻す／[--ttl 30m] 操作が無ければ自動で止める（0 で無効）
 
 共通: --json（1 行の JSON）、-s <id|名前>（別のワークツリーを指す）
 `;
@@ -43,7 +49,7 @@ export async function main(argv) {
       return;
     }
     const [cmd, ...rest] = argv;
-    const commands = { start, state, find, exec, logs, freeze, thaw, step, input, shot, gui, stop, ps };
+    const commands = { start, state, find, exec, logs, freeze, thaw, step, input, shot, gui, stop, ps, doctor, clean, mcp };
     if (!cmd || cmd === '--help' || cmd === '-h' || cmd === 'help') {
       process.stdout.write(HELP);
       return;
@@ -123,6 +129,8 @@ async function start(args) {
     grace: { type: 'string' },
     wait: { type: 'string' },
     resolution: { type: 'string' },
+    'merge-override': { type: 'boolean' },
+    ttl: { type: 'string', default: '30m' },
   });
   if (!['auto', 'always', 'never'].includes(values.import)) throw new GodraError('USAGE', '--import は auto|always|never', { exit: EXIT.USAGE });
 
@@ -167,6 +175,8 @@ async function spawnAndWait(proj, values, userArgs, lease) {
     realtime: !!values.realtime,
     gui: !!values.gui,
     resolution: values.resolution,
+    mergeOverride: !!values['merge-override'],
+    ttlMs: values.ttl === '0' ? 0 : parseDur(values.ttl, '--ttl'),
   };
   const log = fs.openSync(path.join(sdir, 'supervisor.log'), 'a');
   const child = spawn(process.execPath, [new URL('../../bin/godra.js', import.meta.url).pathname, '__supervise', JSON.stringify(params)], {
@@ -392,8 +402,35 @@ async function logs(args) {
   return { data: { lines: cut, mark }, text: `${cut.join('\n')}${cut.length ? '\n' : ''}# mark=${mark}` };
 }
 
+async function doctor(args) {
+  parse(args, {});
+  const r = doctorCmd();
+  if (!r.ok) {
+    process.stdout.write(`${r.text}\n`);
+    throw new GodraError('DOCTOR_FAILED', '問題が見つかりました', { exit: EXIT.GAME });
+  }
+  return r;
+}
+
+async function clean(args) {
+  const { values } = parse(args, { all: { type: 'boolean' } });
+  return cleanCmd({ all: !!values.all });
+}
+
+async function mcp(args) {
+  parse(args, {});
+  const { serve } = await import('../mcp/server.js');
+  await serve();
+  return {};
+}
+
 async function stop(args) {
-  const { values } = parse(args, { force: { type: 'boolean' } });
+  const { values } = parse(args, { force: { type: 'boolean' }, all: { type: 'boolean' } });
+  if (values.all) {
+    const rows = listSessions();
+    for (const s of rows) await stopSession({ id: s.id, name: s.name, dir: s.project }, s, !!values.force);
+    return { data: { stopped: rows.map((s) => s.id) }, text: rows.length ? `stopped ${rows.map((s) => s.id).join(' ')}` : '(no sessions)' };
+  }
   const proj = target(values);
   reapStale(proj.id);
   const s = readSession(proj.id);
