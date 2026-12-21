@@ -179,9 +179,9 @@ export async function supervise(p) {
     // --- 注入して Godot を起動
     inject({ projectDir: p.projectDir, bridgeDir: path.join(packageRoot(), 'bridge'), sessionId: p.id, journalFile });
     const out = fs.openSync(logFile, 'w');
-    const args = ['--headless', '--path', p.projectDir, ...(p.scene ? [p.scene] : []), ...(p.userArgs?.length ? ['--', ...p.userArgs] : [])];
+    const args = ['--headless', ...(p.realtime ? [] : ['--fixed-fps', '60']), '--path', p.projectDir, ...(p.scene ? [p.scene] : []), ...(p.userArgs?.length ? ['--', ...p.userArgs] : [])];
     godot = spawn(godotPath, args, {
-      env: { ...env, GODRA_URL: `ws://127.0.0.1:${port}`, GODRA_TOKEN: token, GODRA_SESSION: p.id, GODRA_HB_PORT: String(hbPort) },
+      env: { ...env, GODRA_URL: `ws://127.0.0.1:${port}`, GODRA_TOKEN: token, GODRA_SESSION: p.id, GODRA_HB_PORT: String(hbPort), GODRA_FIXED_FPS: p.realtime ? '0' : '60', GODRA_FROZEN: p.frozen ? '1' : '0' },
       stdio: ['ignore', out, out],
     });
     fs.closeSync(out);
@@ -236,6 +236,10 @@ export async function supervise(p) {
       info: async () => readSession(p.id),
       state: async (a) => forward('state', a),
       find: async (a) => forward('find', a),
+      freeze: async (a) => forward('freeze', a),
+      thaw: async (a) => forward('thaw', a),
+      step: async (a) => forward('step', a),
+      input: async (a) => forward('input', a),
       exec: async (a) => {
         if (p.noExec) throw Object.assign(new Error('このセッションは --no-exec で起動されています'), { code: 'EXEC_DISABLED', exit: EXIT.WRONG_MODE });
         fs.appendFileSync(path.join(sdir, 'exec.log'), `${new Date().toISOString()} ${JSON.stringify(a.code)}\n`);

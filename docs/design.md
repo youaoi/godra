@@ -101,7 +101,7 @@ Godot（--headless / --gui）── autoload: bridge.gd
 - hello のトークンが合わなければ、即切断します。
 - 画像はフレームで送りません。ブリッジが `shots/` に PNG を保存し、パスだけを返します。
 
-### 5.2 時間（**実機では未検証。M2 で数値として固める**）
+### 5.2 時間（M2 の実装で確認済み。下の「実装で分かったこと」を参照）
 
 - 既定で `--fixed-fps 60` を付けて起動します（`--realtime` のときは付けません）。1 フレーム = 1/60 秒 = 物理 1 tick です。
 - 凍結は `get_tree().paused = true` で行い、ブリッジは `PROCESS_MODE_ALWAYS` にします。
@@ -109,11 +109,19 @@ Godot（--headless / --gui）── autoload: bridge.gd
 - 凍結中は、CPU を食い続けないよう `Engine.max_fps` を下げます（例: 10）。
 - `Engine.time_scale` は使いません。ゲーム自身がポーズに使うことがあるためです。
 
-### 5.3 入力（未検証）
+### 5.3 入力（M2 で確認済み）
 
 - 凍結中の `input` はキューに積み、`queued 2 ev (use step)` と返します。
 - `@f` に予約した入力は、フレーム f−1 の最後（`process_priority` 最大）で `Input.parse_input_event` します。フレーム f の頭の flush で、ゲームに届きます。
 - hold は f+hold フレームで up を出します。窓が閉じたときと `_exit_tree` で、押されたままのキーをすべて離します。
+
+### 5.2.1 実装で分かったこと（M2）
+
+- **`RenderingServer.frame_post_draw` は headless では発火しません**（描画しないため）。`step` の数え方には使えません。
+- 代わりに、ブリッジ（autoload）の `_process` を使います。autoload はゲームのノードより先に process されるので、「ゲームの `_process` が走る直前」に毎フレーム呼ばれます。ここで凍結を解いたり戻したりして、`step N` が `_process` を N 回、`_physics_process` を N 回進めるようにしました（`--fixed-fps 60` と物理の tick が同じ 60 のとき）。
+- **`--fixed-fps` を付けると `Engine.max_fps` は効きません。** 凍結中に CPU を食い続けるので、ブリッジの `_process` の末尾で `OS.delay_msec(90)` して抑えています（凍結中の CPU は 30% 未満）。
+- 入力は、step の途中の「イテレーションの間」で `Input.parse_input_event` します。`Input.use_accumulated_input = false` にしてあるので、`_input` にもその場で届きます。`--at Nf` は、step の開始から数えて N フレーム目に届きます。
+- `Ctrl+S` のようなキーは、`OS.find_keycode_from_string` が修飾キーつきで返すので、修飾キーのフラグに直して注入します。
 
 ### 5.4 state
 

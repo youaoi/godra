@@ -20,6 +20,10 @@ const HELP = `godra — エディタなしで、ワークツリーごとに Godo
   find <pattern> [--type T] [--max N]
   exec '<式>' | -f file.gd | -        実行中のゲームで GDScript を実行する
   logs [-n 50] [--since <mark>] [--errors]
+  freeze | thaw                      時間の凍結と再開（start --frozen で最初から凍結）
+  step [N] [--ms M] [--until '<式>' --max-ms M] [--report '<式>']...
+  input key <Key> | action <name> | click x,y | text "<str>" | seq <file|->
+        [--at 3f] [--hold 2f|200ms] [--button N] [--then-step N]
   stop [--force]
   ps          起動中のセッションの一覧
 
@@ -35,7 +39,7 @@ export async function main(argv) {
       return;
     }
     const [cmd, ...rest] = argv;
-    const commands = { start, state, find, exec, logs, stop, ps };
+    const commands = { start, state, find, exec, logs, freeze, thaw, step, input, stop, ps };
     if (!cmd || cmd === '--help' || cmd === '-h' || cmd === 'help') {
       process.stdout.write(HELP);
       return;
@@ -108,6 +112,8 @@ async function start(args) {
     gui: { type: 'boolean' },
     'hang-after': { type: 'string', default: '10s' },
     'no-exec': { type: 'boolean' },
+    frozen: { type: 'boolean' },
+    realtime: { type: 'boolean' },
   });
   if (values.gui) throw new GodraError('NOT_IMPLEMENTED', '--gui は M3 で対応します', { exit: EXIT.USAGE });
   if (!['auto', 'always', 'never'].includes(values.import)) throw new GodraError('USAGE', '--import は auto|always|never', { exit: EXIT.USAGE });
@@ -131,6 +137,8 @@ async function start(args) {
     timeoutMs: parseDuration(values.timeout, '--timeout'),
     hangAfterMs: values['hang-after'] === '0' ? 0 : parseDuration(values['hang-after'], '--hang-after'),
     noExec: !!values['no-exec'],
+    frozen: !!values.frozen,
+    realtime: !!values.realtime,
   };
   const log = fs.openSync(path.join(sdir, 'supervisor.log'), 'a');
   const child = spawn(process.execPath, [new URL('../../bin/godra.js', import.meta.url).pathname, '__supervise', JSON.stringify(params)], {
@@ -217,6 +225,80 @@ async function exec(args) {
   const ms = parseDuration(values.timeout, '--timeout');
   const r = await ctlRequest(s.sock, 'exec', { code, timeoutMs: ms }, ms + 8000);
   return { data: r, text: r.value === null || r.value === undefined ? 'null' : short(r.value) };
+}
+
+// "3f"・"200ms"・"1s"・数字だけ（フレーム）→ {f} か {ms}
+function parseWhen(s, flag, plainIsFrames = true) {
+  const m = /^(\d+(?:\.\d+)?)(f|ms|s|m)?$/.exec(String(s));
+  if (!m) throw new GodraError('USAGE', `${flag} の値が読めません: ${s}`, { exit: EXIT.USAGE, hint: '例: 3f, 200ms, 1s' });
+  const unit = m[2] ?? (plainIsFrames ? 'f' : 'ms');
+  if (unit === 'f') return { f: Math.round(Number(m[1])) };
+  return { ms: Math.round(Number(m[1]) * { ms: 1, s: 1000, m: 60_000 }[unit]) };
+}
+
+async function simple(cmd, args, fmt) {
+  const { values } = parse(args, { timeout: { type: 'string', default: '10s' } });
+  const s = liveSession(target(values));
+  const ms = parseDuration(values.timeout, '--timeout');
+  const r = await ctlRequest(s.sock, cmd, { timeoutMs: ms }, ms + 5000);
+  return { data: r, text: fmt(r) };
+}
+const freeze = (args) => simple('freeze', args, () => 'frozen');
+const thaw = (args) => simple('thaw', args, () => 'running');
+
+async function step(args) {
+  const { values, positionals } = parse(args, {
+    ms: { type: 'string' }, until: { type: 'string' }, 'max-ms': { type: 'string', default: '10s' },
+    report: { type: 'string', multiple: true }, timeout: { type: 'string', default: '20s' },
+  }, true);
+  const s = liveSession(target(values));
+  const payload = { n: values.ms ? parseWhen(values.ms, '--ms', false) : parseWhen(positionals[0] ?? '1', 'N'), reports: values.report ?? [] };
+  if (values.until) { payload.until = values.until; payload.max = parseWhen(values['max-ms'], '--max-ms', false); }
+  const ms = parseDuration(values.timeout, '--timeout');
+  const r = await ctlRequest(s.sock, 'step', { ...payload, timeoutMs: ms }, ms + 5000);
+  return { data: r, text: stepText(r) };
+}
+
+function stepText(r) {
+  let line = `+${r.frames}f t=${r.time.toFixed(2)}s`;
+  if (r.met !== undefined) line += ` met=${r.met}`;
+  const reps = r.reports.map((x) => `${x.expr}: ${short(x.before)}→${short(x.after)}`);
+  return reps.length ? `${line}\n${reps.map((x) => `report: ${x}`).join('\n')}` : line;
+}
+
+async function input(args) {
+  const { values, positionals } = parse(args, {
+    at: { type: 'string' }, hold: { type: 'string' }, button: { type: 'string', default: '1' },
+    'then-step': { type: 'string' }, timeout: { type: 'string', default: '20s' },
+  }, true);
+  const [kind, ...rest] = positionals;
+  const when = { ...(values.at ? { at: parseWhen(values.at, '--at') } : {}), ...(values.hold ? { hold: parseWhen(values.hold, '--hold') } : {}) };
+  let events;
+  if (kind === 'key') events = [{ kind, key: rest[0], ...when }];
+  else if (kind === 'action') events = [{ kind, action: rest[0], ...when }];
+  else if (kind === 'text') events = [{ kind, text: rest.join(' '), ...when }];
+  else if (kind === 'click') {
+    const [x, y] = (rest[0] ?? '').split(',').map(Number);
+    if (!Number.isFinite(x) || !Number.isFinite(y)) throw new GodraError('USAGE', 'click は x,y で指定してください（例: click 120,80）', { exit: EXIT.USAGE });
+    events = [{ kind, x, y, button: Number(values.button), ...when }];
+  } else if (kind === 'seq') {
+    const file = rest[0];
+    const body = JSON.parse(file === '-' || !file ? fs.readFileSync(0, 'utf8') : fs.readFileSync(file, 'utf8'));
+    events = body.map((e) => ({ ...e, ...(e.at !== undefined ? { at: typeof e.at === 'object' ? e.at : parseWhen(e.at, 'at') } : {}), ...(e.hold !== undefined ? { hold: typeof e.hold === 'object' ? e.hold : parseWhen(e.hold, 'hold') } : {}) }));
+  } else {
+    throw new GodraError('USAGE', 'input は key | action | click | text | seq のどれかです', { exit: EXIT.USAGE, hint: 'godra --help' });
+  }
+  if (events.some((e) => (e.kind === 'key' && !e.key) || (e.kind === 'action' && !e.action))) {
+    throw new GodraError('USAGE', '入力の対象（キー名・アクション名）がありません', { exit: EXIT.USAGE });
+  }
+  const s = liveSession(target(values));
+  const ms = parseDuration(values.timeout, '--timeout');
+  const q = await ctlRequest(s.sock, 'input', { events, timeoutMs: ms }, ms + 5000);
+  if (!values['then-step']) {
+    return { data: q, text: q.frozen ? `queued ${q.queued} ev (use step)` : `queued ${q.queued} ev` };
+  }
+  const r = await ctlRequest(s.sock, 'step', { n: parseWhen(values['then-step'], '--then-step'), reports: [], timeoutMs: ms }, ms + 5000);
+  return { data: { ...q, step: r }, text: `queued ${q.queued} ev\n${stepText(r)}` };
 }
 
 // ログは godot.log を直接読む。セッションが終わったあとも読める。

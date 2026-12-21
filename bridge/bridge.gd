@@ -12,6 +12,11 @@ var _said_ready := false
 var _hb_thread: Thread
 var _hb_stop := false
 var _cap := _Cap.new()
+var _fps := 60                 # --fixed-fps の値。0 のときは実時間（ms 指定は使えない）
+var _clock := 0                # 凍結していない状態で回ったイテレーションの数
+var _queue: Array = []         # {at: int, ev: InputEvent}
+var _step: Dictionary = {}     # 実行中の step
+var _last_ran := false         # 直前の process が凍結されずに回ったか
 
 
 # exec のエラーを集めるロガー
@@ -37,6 +42,12 @@ func _enter_tree() -> void:
 		set_process(false)
 		return
 	process_mode = Node.PROCESS_MODE_ALWAYS
+	var fps_env := OS.get_environment("GODRA_FIXED_FPS")
+	_fps = int(fps_env) if fps_env != "" else 0
+	Input.use_accumulated_input = false
+	if OS.get_environment("GODRA_FROZEN") == "1":
+		get_tree().paused = true
+	_pace()
 	OS.add_logger(_cap)
 	_ws.connect_to_url(url)
 	var hb_port := OS.get_environment("GODRA_HB_PORT")
@@ -66,7 +77,11 @@ func _send(msg: Dictionary) -> void:
 
 
 func _process(_delta: float) -> void:
+	# ブリッジは autoload なので、毎フレーム、ゲームのノードより先に process される。
 	_ws.poll()
+	var completed := _last_ran  # 直前のフレームは、凍結されずにゲームが 1 回進んだ
+	if completed:
+		_clock += 1
 	match _ws.get_ready_state():
 		WebSocketPeer.STATE_OPEN:
 			if not _said_hello:
@@ -82,6 +97,12 @@ func _process(_delta: float) -> void:
 		WebSocketPeer.STATE_CLOSED:
 			# supervisor が居なくなったら、孤児にならないよう自分も終わる
 			get_tree().quit()
+	if _said_ready:
+		_drive(completed)
+	_last_ran = not get_tree().paused
+	# --fixed-fps のときは Engine.max_fps が効かない。凍結中に CPU を食い続けないよう、自分で待つ。
+	if get_tree().paused and _step.is_empty():
+		OS.delay_msec(90)
 
 
 func _handle(text: String) -> void:
@@ -105,6 +126,24 @@ func _handle(text: String) -> void:
 				_send({"id": id, "ok": false, "error": er["error"]})
 			else:
 				_send({"id": id, "ok": true, "result": er})
+		"freeze":
+			if not _step.is_empty():
+				_err(id, "STEP_BUSY", "step の実行中です")
+			else:
+				get_tree().paused = true
+				_pace()
+				_send({"id": id, "ok": true, "result": {"frozen": true}})
+		"thaw":
+			if not _step.is_empty():
+				_err(id, "STEP_BUSY", "step の実行中です")
+			else:
+				get_tree().paused = false
+				_pace()
+				_send({"id": id, "ok": true, "result": {"frozen": false}})
+		"step":
+			_start_step(id, args)
+		"input":
+			_queue_input(id, args)
 		"quit":
 			_send({"id": id, "ok": true, "result": {}})
 			get_tree().quit()
@@ -305,3 +344,224 @@ func _exec(code: String) -> Dictionary:
 	if not errors.is_empty():
 		return {"error": {"code": "RUNTIME_ERROR", "message": _fmt_errors(errors)}}
 	return {"value": _ser(value, 0)}
+
+
+func _err(id, code: String, message: String, hint: String = "") -> void:
+	_send({"id": id, "ok": false, "error": {"code": code, "message": message, "hint": hint}})
+
+
+# 実行中は 60fps、凍結中は 10fps、step 中は制限なし。固定 fps のときは実時間の待ちが無いので、自分で抑える。
+func _pace() -> void:
+	if not _step.is_empty():
+		Engine.max_fps = 0
+	elif get_tree().paused:
+		Engine.max_fps = 10
+	else:
+		Engine.max_fps = 60
+
+
+# ---------------------------------------------------------------- 時間とステップ
+
+func _to_frames(d, default_f: int) -> int:
+	if d == null:
+		return default_f
+	if d.has("f"):
+		return int(d["f"])
+	if _fps <= 0:
+		return -1
+	return maxi(1, int(round(float(d["ms"]) * _fps / 1000.0)))
+
+
+func _make_evaluator(code: String) -> Dictionary:
+	var c := _compile(code, true)
+	if not c["ok"]:
+		return {"error": _fmt_errors(c["errors"]) if not (c["errors"] as Array).is_empty() else "コンパイルできません"}
+	var obj = c["script"].new()
+	obj.tree = get_tree()
+	obj.root = get_tree().root
+	return {"obj": obj}
+
+
+func _eval(obj) -> Dictionary:
+	_cap.begin()
+	var v = obj.run()
+	var errors := _cap.end()
+	if not errors.is_empty():
+		return {"error": _fmt_errors(errors)}
+	return {"value": v}
+
+
+func _start_step(id, args: Dictionary) -> void:
+	if not _step.is_empty():
+		return _err(id, "STEP_BUSY", "別の step が実行中です")
+	if not get_tree().paused:
+		return _err(id, "NOT_FROZEN", "凍結していません", "godra freeze してから step してください")
+	var n := _to_frames(args.get("n"), 1)
+	if n < 1:
+		return _err(id, "NO_FIXED_FPS", "ms 指定には --fixed-fps（既定）が必要です", "--realtime を付けずに start してください")
+	var step := {"id": id, "n": n, "done": 0, "state": "arm", "reports": [], "met": null, "until": null}
+	if args.has("until") and str(args["until"]) != "":
+		var ev := _make_evaluator(str(args["until"]))
+		if ev.has("error"):
+			return _err(id, "COMPILE_ERROR", "--until: " + ev["error"])
+		step["until"] = ev["obj"]
+		var mx := _to_frames(args.get("max"), 600)
+		if mx < 1:
+			return _err(id, "NO_FIXED_FPS", "ms 指定には --fixed-fps（既定）が必要です")
+		step["n"] = mx
+		step["met"] = false
+	for code in args.get("reports", []):
+		var ev := _make_evaluator(str(code))
+		if ev.has("error"):
+			return _err(id, "COMPILE_ERROR", "--report: " + ev["error"])
+		var b := _eval(ev["obj"])
+		if b.has("error"):
+			return _err(id, "RUNTIME_ERROR", "--report: " + b["error"])
+		step["reports"].append({"expr": str(code), "obj": ev["obj"], "before": _ser(b["value"], 0)})
+	step["t0"] = _clock
+	_step = step
+	_pace()
+
+
+func _finish_step() -> void:
+	var s := _step
+	get_tree().paused = true
+	_step = {}
+	_pace()
+	var reports: Array = []
+	for r in s["reports"]:
+		var a := _eval(r["obj"])
+		reports.append({"expr": r["expr"], "before": r["before"], "after": _ser(a["value"], 0) if not a.has("error") else a["error"]})
+	var result := {"frames": s["done"], "time": Time.get_ticks_msec() / 1000.0, "reports": reports}
+	if s["until"] != null:
+		result["met"] = s["met"]
+	_send({"id": s["id"], "ok": true, "result": result})
+
+
+# step の状態機械。毎フレーム、ゲームのノードが process される直前に呼ばれる。
+# step N は、_process を N 回、_physics_process を N 回進める（--fixed-fps と物理の tick が同じ 60 のとき）。
+func _drive(completed: bool) -> void:
+	if _step.is_empty():
+		if not get_tree().paused:
+			_inject_due()
+		return
+	if _step["state"] == "arm":
+		_step["state"] = "run"
+		get_tree().paused = false
+		_pace()
+		_inject_due()
+		return
+	if not completed:
+		return
+	_step["done"] += 1
+	var finishing: bool = _step["done"] >= _step["n"]
+	if _step["until"] != null:
+		var r := _eval(_step["until"])
+		if r.has("error"):
+			var id = _step["id"]
+			get_tree().paused = true
+			_step = {}
+			_pace()
+			return _err(id, "RUNTIME_ERROR", "--until: " + r["error"])
+		if bool(r["value"]):
+			_step["met"] = true
+			finishing = true
+	if finishing:
+		return _finish_step()
+	_inject_due()
+
+
+# ---------------------------------------------------------------- 入力
+
+func _inject_due() -> void:
+	var rest: Array = []
+	for q in _queue:
+		if int(q["at"]) <= _clock:
+			Input.parse_input_event(q["ev"])
+		else:
+			rest.append(q)
+	_queue = rest
+
+
+func _key_event(name: String, pressed: bool) -> InputEventKey:
+	var code := OS.find_keycode_from_string(name)
+	if code == KEY_NONE:
+		return null
+	var ev := InputEventKey.new()
+	ev.keycode = code & KEY_CODE_MASK
+	ev.physical_keycode = code & KEY_CODE_MASK
+	ev.ctrl_pressed = (code & KEY_MASK_CTRL) != 0
+	ev.shift_pressed = (code & KEY_MASK_SHIFT) != 0
+	ev.alt_pressed = (code & KEY_MASK_ALT) != 0
+	ev.meta_pressed = (code & KEY_MASK_META) != 0
+	ev.pressed = pressed
+	return ev
+
+
+func _queue_input(id, args: Dictionary) -> void:
+	var staged: Array = []
+	for spec in args.get("events", []):
+		var at := _to_frames(spec.get("at"), 0)
+		var hold := _to_frames(spec.get("hold"), 1)
+		if at < 0 or hold < 0:
+			return _err(id, "NO_FIXED_FPS", "ms 指定には --fixed-fps（既定）が必要です")
+		var base := _clock + at
+		match str(spec.get("kind", "")):
+			"key":
+				var down := _key_event(str(spec.get("key", "")), true)
+				if down == null:
+					return _err(id, "KEY_UNKNOWN", "不明なキー: %s" % spec.get("key", ""), "例: Space, Enter, A, Ctrl+S, Left")
+				var up := _key_event(str(spec.get("key", "")), false)
+				staged.append({"at": base, "ev": down})
+				staged.append({"at": base + hold, "ev": up})
+			"action":
+				var name := str(spec.get("action", ""))
+				if not InputMap.has_action(name):
+					return _err(id, "ACTION_UNKNOWN", "不明なアクション: %s" % name, "InputMap にあるアクション名を指定してください")
+				var a1 := InputEventAction.new()
+				a1.action = name
+				a1.pressed = true
+				a1.strength = float(spec.get("strength", 1.0))
+				var a2 := InputEventAction.new()
+				a2.action = name
+				a2.pressed = false
+				staged.append({"at": base, "ev": a1})
+				staged.append({"at": base + hold, "ev": a2})
+			"click":
+				var pos := Vector2(float(spec.get("x", 0)), float(spec.get("y", 0)))
+				var btn := int(spec.get("button", 1))
+				var mv := InputEventMouseMotion.new()
+				mv.position = pos
+				mv.global_position = pos
+				var d := InputEventMouseButton.new()
+				d.position = pos
+				d.global_position = pos
+				d.button_index = btn
+				d.button_mask = 1 << (btn - 1)
+				d.pressed = true
+				var u := InputEventMouseButton.new()
+				u.position = pos
+				u.global_position = pos
+				u.button_index = btn
+				u.pressed = false
+				staged.append({"at": base, "ev": mv})
+				staged.append({"at": base, "ev": d})
+				staged.append({"at": base + hold, "ev": u})
+			"text":
+				var s := str(spec.get("text", ""))
+				for i in s.length():
+					var ch := s.substr(i, 1)
+					var k := InputEventKey.new()
+					k.unicode = ch.unicode_at(0)
+					k.keycode = OS.find_keycode_from_string(ch) & KEY_CODE_MASK
+					k.pressed = true
+					var k2 := InputEventKey.new()
+					k2.unicode = ch.unicode_at(0)
+					k2.keycode = k.keycode
+					k2.pressed = false
+					staged.append({"at": base + i * 2, "ev": k})
+					staged.append({"at": base + i * 2 + 1, "ev": k2})
+			_:
+				return _err(id, "INPUT_UNKNOWN", "不明な入力の種類: %s" % spec.get("kind", ""))
+	_queue.append_array(staged)
+	_send({"id": id, "ok": true, "result": {"queued": staged.size(), "frozen": get_tree().paused}})
