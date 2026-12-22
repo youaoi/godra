@@ -1,6 +1,6 @@
 {
   "name": "godra",
-  "version": "0.0.1",
+  "version": "0.1.0",
   "description": "GODot worktree hydRA debugger — editor-less, worktree-aware runtime CLI for Godot 4.",
   "type": "module",
   "license": "MIT",
@@ -33,12 +33,19 @@
     "src",
     "bridge",
     "docs",
-    "assets/icon.svg"
+    "assets/icon.svg",
+    "CHANGELOG.md",
+    "NOTICE"
   ],
   "scripts": {
-    "test": "node --test --test-concurrency=3 test/*.test.mjs"
+    "test": "node --test --test-concurrency=3 test/*.test.mjs",
+    "test:fast": "GODRA_SKIP_GUI=1 node --test --test-concurrency=3 test/*.test.mjs"
   },
   "dependencies": {
     "ws": "8.23.4"
-  }
+  },
+  "os": [
+    "darwin",
+    "linux"
+  ]
 }
