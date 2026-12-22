@@ -1,0 +1,10 @@
+{
+  "godra": 1,
+  "name": "fail-midway",
+  "start": ["--frozen"],
+  "steps": [
+    ["exec", "1 + 1"],
+    { "name": "存在しないノード", "argv": ["state", "/root/Missing"] },
+    ["exec", "\"この step は実行されない\""]
+  ]
+}

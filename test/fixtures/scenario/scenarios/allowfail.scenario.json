@@ -1,0 +1,9 @@
+{
+  "godra": 1,
+  "name": "allow-fail",
+  "start": ["--frozen"],
+  "steps": [
+    { "name": "失敗してよい", "argv": ["state", "/root/Missing"], "allowFail": true },
+    ["exec", "2 + 3"]
+  ]
+}

@@ -16,6 +16,7 @@ import { parseDuration as parseDur } from '../core/time.js';
 import { setting, intOf, SETTINGS } from '../core/config.js';
 import { checkScenario } from '../core/gui.js';
 import { clean as cleanCmd, doctor as doctorCmd } from './maint.js';
+import { recordAfter } from '../core/record.js';
 
 const HELP = `godra — エディタなしで、ワークツリーごとに Godot を動かして操作・観測する CLI
 
@@ -106,6 +107,7 @@ export async function main(argv) {
     }
     if (!commands[cmd]) throw new GodraError('USAGE', `不明なコマンド: ${cmd}`, { exit: EXIT.USAGE, hint: 'godra --help' });
     const result = await commands[cmd](rest);
+    recordAfter(cmd, rest); // record 中なら、成功したコマンドを記録する（失敗してもコマンドの結果には影響しない）
     if (wantJson) process.stdout.write(`${JSON.stringify({ ok: true, result: result.data })}\n`);
     else if (result.text) process.stdout.write(`${result.text}\n`);
   } catch (e) {
