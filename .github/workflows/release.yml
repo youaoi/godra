@@ -1,0 +1,33 @@
+name: release
+# v* タグを push すると、テストを通したうえで npm に公開する（来歴 provenance つき）。
+# 事前に、リポジトリの Secrets に NPM_TOKEN（npm の automation トークン）を登録しておくこと。
+on:
+  push:
+    tags: ['v*']
+permissions:
+  contents: write
+  id-token: write
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          registry-url: https://registry.npmjs.org
+      - uses: chickensoft-games/setup-godot@v2
+        with:
+          version: 4.5.1
+          use-dotnet: false
+      - run: npm ci
+      - run: git config --global user.email ci@example.com && git config --global user.name ci
+      - run: npm run test:fast
+      - name: タグと package.json の版が同じことを確かめる
+        run: test "v$(node -p "require('./package.json').version")" = "${GITHUB_REF_NAME}"
+      - run: npm publish --provenance --access public
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+      - run: gh release create "${GITHUB_REF_NAME}" --generate-notes
+        env:
+          GH_TOKEN: ${{ github.token }}

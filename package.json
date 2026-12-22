@@ -45,6 +45,9 @@
   "dependencies": {
     "ws": "8.23.4"
   },
+  "publishConfig": {
+    "access": "public"
+  },
   "os": [
     "darwin",
     "linux"

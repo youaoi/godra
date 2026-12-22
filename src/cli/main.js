@@ -7,7 +7,7 @@ import { spawn } from 'node:child_process';
 import { StringDecoder } from 'node:string_decoder';
 import { EXIT, GodraError } from '../core/errors.js';
 import { findProject } from '../core/project.js';
-import { sessionDir, stateDir } from '../core/paths.js';
+import { packageRoot, sessionDir, stateDir } from '../core/paths.js';
 import { isAlive, listSessions, reapStale, readSession, stopSession } from '../core/session.js';
 import { ctlRequest } from '../core/ctl.js';
 import { amber, blue, duration, emerald } from './format.js';
@@ -58,6 +58,10 @@ export async function main(argv) {
     const commands = { start, state, find, exec, logs, freeze, thaw, step, input, shot, gui, stop, ps, doctor, clean, mcp, config };
     if (!cmd || cmd === '--help' || cmd === '-h' || cmd === 'help') {
       process.stdout.write(HELP);
+      return;
+    }
+    if (cmd === '--version' || cmd === '-v') {
+      process.stdout.write(`${JSON.parse(fs.readFileSync(path.join(packageRoot(), 'package.json'), 'utf8')).version}\n`);
       return;
     }
     if (!commands[cmd]) throw new GodraError('USAGE', `不明なコマンド: ${cmd}`, { exit: EXIT.USAGE, hint: 'godra --help' });

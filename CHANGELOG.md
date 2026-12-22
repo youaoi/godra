@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.1.0 — unreleased
+## 0.1.0 — 2026-12-22 (planned)
 
 First feature-complete version (milestones M0–M4 in [docs/design.md](docs/design.md)).
 

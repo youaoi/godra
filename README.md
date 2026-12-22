@@ -6,6 +6,13 @@
 
 **English** | [日本語](README.ja.md)
 
+[![ci](https://github.com/youaoi/godra/actions/workflows/ci.yml/badge.svg)](https://github.com/youaoi/godra/actions/workflows/ci.yml)
+[![npm](https://img.shields.io/npm/v/godra?logo=npm)](https://www.npmjs.com/package/godra)
+[![release](https://img.shields.io/github/v/release/youaoi/godra?logo=github)](https://github.com/youaoi/godra/releases)
+[![license: MIT](https://img.shields.io/github/license/youaoi/godra)](LICENSE)
+[![node](https://img.shields.io/node/v/godra?logo=nodedotjs)](package.json)
+[![Godot 4.5+](https://img.shields.io/badge/Godot-4.5%2B-478CBF?logo=godotengine&logoColor=white)](https://godotengine.org)
+
 **GOD**ot worktree hyd**RA** debugger — editor-less, worktree-aware runtime debugger CLI for Godot 4.
 
 ## Concept
@@ -27,7 +34,7 @@
 
 ## Status
 
-Status: 0.1.0 (release candidate). All milestones in [docs/design.md](docs/design.md) (M0–M4) are implemented and tested on macOS with Godot 4.7; it has not been published to npm yet (until then use a clone and `npm link`).
+Status: 0.1.0 (release candidate). All milestones in [docs/design.md](docs/design.md) (M0–M4) are implemented and tested on macOS with Godot 4.7; it is about to be published to npm (until then use a clone and `npm link`).
 
 ## Quick start
 

@@ -6,6 +6,13 @@
 
 [English](README.md) | **日本語**
 
+[![ci](https://github.com/youaoi/godra/actions/workflows/ci.yml/badge.svg)](https://github.com/youaoi/godra/actions/workflows/ci.yml)
+[![npm](https://img.shields.io/npm/v/godra?logo=npm)](https://www.npmjs.com/package/godra)
+[![release](https://img.shields.io/github/v/release/youaoi/godra?logo=github)](https://github.com/youaoi/godra/releases)
+[![license: MIT](https://img.shields.io/github/license/youaoi/godra)](LICENSE)
+[![node](https://img.shields.io/node/v/godra?logo=nodedotjs)](package.json)
+[![Godot 4.5+](https://img.shields.io/badge/Godot-4.5%2B-478CBF?logo=godotengine&logoColor=white)](https://godotengine.org)
+
 **GOD**ot worktree hyd**RA** debugger — エディタを使わない、worktree 対応の Godot 4 向けランタイムデバッガ CLI です。
 
 ## コンセプト
