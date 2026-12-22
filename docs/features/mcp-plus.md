@@ -15,7 +15,7 @@ CLI の動きは変わりません（exec のサンドボックスは、MCP か�
 | `input`（**既定**） | `read` ＋ 起動・停止、時間の操作、入力、シナリオの実行と保存。**任意コードは実行できません**（MCP から起動したゲームは `--no-exec`） |
 | `exec` | `input` ＋ 任意の GDScript（`godra_exec`、`call`、`emit`、`step` の `until` など） |
 
-**既定を `input` にした理由**: 0.3 までの既定（`GODRA_MCP_ALLOW_EXEC` なし）が、ちょうどこの範囲だからです。`read` を既定にすると、設定なしで使っている人の `godra_start` が動かなくなります。任意コードが既定で無効なのは、これまでと同じです。
+**既定を `input` にした理由**: 0.2.0 までの既定（`GODRA_MCP_ALLOW_EXEC` なし）が、ちょうどこの範囲だからです。`read` を既定にすると、設定なしで使っている人の `godra_start` が動かなくなります。任意コードが既定で無効なのは、これまでと同じです。
 
 **以前の `GODRA_MCP_ALLOW_EXEC` との関係**（後方互換）。規則は「**両方あるときは、狭いほうが勝つ**」の 1 つだけです。
 
@@ -28,6 +28,7 @@ CLI の動きは変わりません（exec のサンドボックスは、MCP か�
 | `exec` | `0`（明示） | `input`（「exec を許さない」と明示されているので） |
 | 上の 3 つ以外の値 | — | MCP サーバを起動しない（exit 2）。タイプミスで、思ったより広い権限にならないように |
 
+- ほかのドキュメントで「`GODRA_MCP_ALLOW_EXEC=1` のときだけ」と書いているものは、`exec` の権限（`GODRA_MCP_PERMISSION=exec` でも同じ）が要る、という意味です。
 - tool 単位だけでなく、**引数・値の単位**でも効きます。たとえば `read` では、`godra_shot` は使えますが `update`（基準画像の上書き）と `diffOut` は使えず、`godra_snapshot` は `save` `ls` `show` だけで `rm` と `force` は使えません。`godra_expect` の `timeout` / `frames` も、凍結中のゲームを進めるので `input` からです。
 - 使えない tool・引数・値は、`tools/list` に出しません。それでも呼ばれたら、必要な段階を書いたエラーを返します（一覧の非表示に頼りません）。
 - **分類していない tool は `input` 扱い**です。あとから足した tool が、`read` で黙って使えることはありません。`read` で使わせたい tool は、定義に `perm: 'read'` と書きます（`src/core/mcpperm.js` の表に足しても同じ）。`gated: true` は、これまでどおり `exec` です。

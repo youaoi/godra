@@ -34,7 +34,7 @@
 
 ## Status
 
-Status: 0.1.0 (release candidate). All milestones in [docs/design.md](docs/design.md) (M0–M4) are implemented and tested on macOS with Godot 4.7; published to npm as `@youaoi/godra` (the command is still `godra`).
+Status: 0.3.0. All milestones in [docs/design.md](docs/design.md) (M0–M4) and the features described in [docs/features/](docs/features/) are implemented, developed and tested on macOS with Godot 4.7; published to npm as `@youaoi/godra` (the command is still `godra`).
 
 ## Quick start
 
@@ -91,11 +91,52 @@ godra test tests --jobs 2 --junit out/junit.xml --retries 1       # run every sc
 - Snapshots, `diff`, `ui`, `why` — [docs/features/snapshot.md](docs/features/snapshot.md)
 - Scenarios (`run`, `record`) — [docs/features/scenario.md](docs/features/scenario.md); `godra test` — [docs/features/test.md](docs/features/test.md); GitHub Action — [docs/ci.md](docs/ci.md)
 
+### Observe
+
+```sh
+godra watch /root/Main/Player.hp && godra signals --on /root/Main/Player --only died
+godra step 60 && godra watch --log && godra signals --log
+godra perf --watch 5s
+```
+
+`watch`, `signals`, `focus`, `scenes`, `timers` ([watch.md](docs/features/watch.md)) and `perf`, `physics`, `audio`, `userdir`, `loads` ([perf.md](docs/features/perf.md)).
+
+### Screens
+
+`crop`, `annotate`, `color`, `film`, `matrix` (sizes × locales × themes), `textcheck`, `demo`, `store` — [shotkit.md](docs/features/shotkit.md). Headless Godot cannot render, so anything that takes a picture needs `start --gui`; `textcheck` and `annotate --wireframe` work headless.
+
+### Time and determinism
+
+```sh
+godra start --frozen --rng-seed 42 --clock 2026-12-31T23:59:00
+godra save before && godra step 60 && godra restore before
+```
+
+`rng`, `clock`, `speed`, `determinism`, `save`, `restore`, `rewind`, `net` — [determinism.md](docs/features/determinism.md). `restore` and `rewind` restart the game and replay what godra did, then report whether the state matches; they are not exact memory snapshots.
+
+### Test support
+
+`unit` (runs GUT / gdUnit4 already in your project), `flaky`, `coverage` (function level), `crashes`, `minimize` — [testkit.md](docs/features/testkit.md). Sessions with isolated user data record input (including typed text) and errors to `events.jsonl`; set `GODRA_INPUT_LOG=0` to turn it off.
+
+### MCP
+
+`godra mcp` has three permission levels (`GODRA_MCP_PERMISSION=read|input|exec`, default `input`), an output budget (`godra_more`), resources, prompts and higher-level tools (`godra_act`, `godra_each`, `godra_ab`, `godra_save_scenario`) — [mcp-plus.md](docs/features/mcp-plus.md). `godra_shot` downscales to 1568 px wide and long results are trimmed at 24,000 characters by default.
+
+### Worktrees and parallel runs
+
+```sh
+godra worktree new feat/x --label task=42   # git worktree add, copy .godot/, start
+godra ps
+godra worktree rm feat/x
+```
+
+`ps`, labels, `start --share-cache`, `worktree new|rm`, session/CPU/memory limits and multiple GUI windows (`GODRA_MAX_GUI`) — [parallel.md](docs/features/parallel.md).
+
 ## Safety
 
-`exec` runs arbitrary GDScript in your game. Sessions are reachable only through a `0600` UNIX socket and a one-time loopback token, and every `exec` is logged to `exec.log`. Use `--no-exec` to turn it off.
+`exec` runs arbitrary GDScript in your game. Sessions are reachable only through a `0600` UNIX socket and a one-time loopback token, and every `exec` is logged to `exec.log`. Use `--no-exec` to turn it off; `run` and `test` accept it too, and it then covers every `start` and step of the scenario. It does not make an untrusted scenario safe ([scenario.md](docs/features/scenario.md)).
 
-Defaults are on the safe side, and each inconvenience can be switched off explicitly. For example, `godra mcp` does not expose `exec` unless `GODRA_MCP_ALLOW_EXEC=1`, an existing `override.cfg` needs `--merge-override`, and `shot -o` will not create folders unless `--mkdir`. Run `godra config` to list every setting (flag > environment > `config.json` > default).
+Defaults are on the safe side, and each inconvenience can be switched off explicitly. For example, `godra mcp` does not expose `exec` unless `GODRA_MCP_PERMISSION=exec` (or `GODRA_MCP_ALLOW_EXEC=1`), an existing `override.cfg` needs `--merge-override`, and `shot -o` will not create folders unless `--mkdir`. Run `godra config` to list every setting (flag > environment > `config.json` > default).
 
 ## Tests
 

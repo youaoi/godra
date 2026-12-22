@@ -6,7 +6,7 @@
 
 ```
 godra test [files|dirs|globs…] [--jobs N] [--junit out.xml] [--tap] [--json]
-           [--artifacts dir] [--retries N] [--bail] [--filter <グロブ>] [--timeout 10m]
+           [--artifacts dir] [--retries N] [--bail] [--filter <グロブ>] [--timeout 10m] [--no-exec]
 ```
 
 ## 何を実行するか
@@ -66,13 +66,15 @@ step の番号は、`runScenario` が返した `steps` の並びの位置（1 �
 
 同じプロジェクトでは、セッションはワークツリーごとに 1 つです。そのため、`--jobs` が 2 以上のときは、**シナリオごと**に次の作業場所を `$TMPDIR/godra-test-*/` に作ります。
 
-- プロジェクトの作業用コピー。`.git`、godra が置く `.godra_bridge` と `override.cfg`、`--artifacts` のフォルダは除きます。`.godot`（import のキャッシュ）は、コピーして使い回します（コピー先で import し直しません）。
+- プロジェクトの作業用コピー（macOS は APFS の clone）。`.git`、godra が置く `.godra_bridge` と `override.cfg`、`--artifacts` のフォルダは除きます。`.godot`（import のキャッシュ）は、コピーして使い回します（コピー先で import し直しません）。
 - 別の `GODRA_HOME`（状態ディレクトリ）。利用者の `config.json`（`exec.disable` などの安全側の設定）は引き継ぎます。
 
 元のプロジェクトには触りません（`git status` は変わりません）。作業場所は、シナリオが終わるたびに、残っているセッションを止めてから消します。失敗しても、Ctrl-C・`SIGTERM` で中断しても消します。
 シナリオのファイルがプロジェクトの中にあれば、コピーの中のものを実行します（相対パスの基準はシナリオのあるフォルダ）。外にあれば、その場所のものを使います。
 
 `--jobs 1`（既定）は、いまのプロジェクトでそのまま実行します。
+
+`--no-exec` の動きは、[scenario.md](scenario.md) の「`--no-exec`」を見てください。
 
 ## 失敗の成果物（`--artifacts`）
 
