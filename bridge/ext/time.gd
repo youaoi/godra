@@ -79,14 +79,15 @@ static func _autoload_seeds() -> bool:
 
 
 # 文字列とコメントを読み飛ばしながら、差し替える呼び出しだけを拾う
-static func _patch_regex() -> RegEx:
+static func _patch_regex(with_obj: bool = true) -> RegEx:
 	var parts := ["(?<skip>\"\"\"[\\s\\S]*?\"\"\"|'''[\\s\\S]*?'''|\"(?:\\\\.|[^\"\\\\\\n])*\"|'(?:\\\\.|[^'\\\\\\n])*'|#[^\\n]*)"]
 	if s_patch_clock:
 		parts.append("(?<![\\w.$%@])Time\\s*\\.\\s*(?<clock>get_(?:unix_time|datetime_dict|datetime_string|date_dict|date_string|time_dict|time_string|time_zone)_from_system)\\b")
 	if s_patch_rng:
 		parts.append("(?<![\\w.$%@])(?<rng>RandomNumberGenerator\\s*\\.\\s*new\\s*\\(\\s*\\))")
 		parts.append("(?<![\\w.$%@])(?<glob>randomize\\s*\\(\\s*\\))")
-		parts.append("(?<![\\w.$%@)\\]])(?!(?:super|self)\\b)(?<obj>[A-Za-z_]\\w*(?:\\.[A-Za-z_]\\w*)*)\\s*\\.\\s*randomize\\s*\\(\\s*\\)")
+		if with_obj:
+			parts.append("(?<![\\w.$%@)\\]])(?!(?:super|self)\\b)(?<obj>[A-Za-z_]\\w*(?:\\.[A-Za-z_]\\w*)*)\\s*\\.\\s*randomize\\s*\\(\\s*\\)")
 	return RegEx.create_from_string("|".join(parts))
 
 
@@ -106,7 +107,7 @@ static func _patch_source(src: String, re: RegEx) -> String:
 			if own_randomize:
 				continue
 			to = "%s.randomize_global()" % SHIM
-		elif s_patch_rng and m.get_string("obj") != "":
+		elif s_patch_rng and m.names.has("obj") and m.get_string("obj") != "":
 			to = "%s.rerandomize(%s)" % [SHIM, m.get_string("obj")]
 		else:
 			continue
@@ -117,6 +118,7 @@ static func _patch_source(src: String, re: RegEx) -> String:
 
 static func _patch_project() -> void:
 	var re := _patch_regex()
+	var re_safe := _patch_regex(false)
 	var editor_only := RegEx.create_from_string("(?m)^\\s*extends\\s+Editor")
 	for f in _gd_files("res://"):
 		var text := FileAccess.get_file_as_string(f)
@@ -127,8 +129,14 @@ static func _patch_project() -> void:
 			s_failed.append(f)
 			continue
 		var orig: String = (sc as GDScript).source_code
-		(sc as GDScript).source_code = _patch_source(orig, re)
-		if (sc as GDScript).reload(true) == OK:
+		# x.randomize() は、x が乱数生成器でない（自作クラスの同名のメソッド）とコンパイルできないことがある。そのときは、そこだけ残す
+		var done := false
+		for rx in [re, re_safe]:
+			(sc as GDScript).source_code = _patch_source(orig, rx)
+			if (sc as GDScript).reload(true) == OK:
+				done = true
+				break
+		if done:
 			s_patched.append(f)
 		else:
 			(sc as GDScript).source_code = orig
@@ -394,7 +402,7 @@ func on_pause(_br, v: bool) -> void:
 # 毎イテレーション、届いたコマンドの処理のあと、step の状態機械の前に呼ばれる
 func on_tick(b, completed: bool) -> void:
 	if completed and s_patch_clock:
-		s_wall += 1.0 / b._fps if b._fps > 0 else b.get_process_delta_time()
+		s_wall += 1.0 / b._fps if b._fps > 0 else b.get_process_delta_time() / maxf(Engine.time_scale, 0.0001)
 	if not _job.is_empty():
 		if str(_job.get("type", "")) == "trace":
 			_trace_tick(b, completed)
@@ -447,7 +455,7 @@ func _journal_dump(id, args: Dictionary) -> void:
 		pending.append(_pack({"at": q["at"], "ev": q["ev"], "vp": vp}))
 	var meta := {
 		"v": 1, "it": _b._it, "clock": _b._clock, "fps": _b._fps, "frozen0": _frozen0, "paused": _b.get_tree().paused, "hasExec": _has_exec,
-		"seed": s_boot_seed, "seedSource": s_boot_src, "clockAt": s_boot_clock, "scene": _b.get_tree().current_scene.scene_file_path if _b.get_tree().current_scene != null else "",
+		"seed": s_boot_seed, "seedSource": s_boot_src, "clockAt": s_boot_clock, "net": OS.get_environment("GODRA_NET") == "1", "scene": _b.get_tree().current_scene.scene_file_path if _b.get_tree().current_scene != null else "",
 		"entries": _tape.size(),
 	}
 	var full := meta.duplicate()

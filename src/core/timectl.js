@@ -1,5 +1,5 @@
 // 乱数の種と時計の指定を読み、起動へ渡す。起動時のユーザーデータと引数の控え（save / rewind 用）も、ここで残す。
-// ブリッジへは環境変数で渡す: GODRA_RNG_SEED / GODRA_RNG_SRC / GODRA_CLOCK_AT / GODRA_BOOT_JOB（bridge/ext/time.gd が読む）
+// ブリッジへは環境変数で渡す: GODRA_RNG_SEED / GODRA_RNG_SRC / GODRA_CLOCK_AT / GODRA_BOOT_JOB（bridge/ext/time.gd）、GODRA_NET（net.gd）
 import fs from 'node:fs';
 import path from 'node:path';
 import { dataHome, sessionDir, stateDir } from './paths.js';
@@ -50,6 +50,7 @@ export function applyStartFlags(values, env = process.env) {
   const internal = !!env.GODRA_BOOT_JOB; // restore / rewind / determinism からの起動
   const seed = values['rng-seed'] ?? (env.GODRA_RNG_SEED || undefined);
   if (seed !== undefined) env.GODRA_RNG_SEED = parseSeed(seed, values['rng-seed'] !== undefined ? '--rng-seed' : 'GODRA_RNG_SEED');
+  if (values.net) env.GODRA_NET = '1';
   if (!internal || values['rng-seed'] !== undefined) delete env.GODRA_RNG_SRC;
   const clock = values.clock ?? (env.GODRA_CLOCK || undefined);
   if (clock !== undefined) env.GODRA_CLOCK_AT = JSON.stringify(parseClock(clock, values.clock !== undefined ? '--clock' : 'GODRA_CLOCK'));

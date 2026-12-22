@@ -11,6 +11,8 @@ Glob="*res://glob.gd"
 [display]
 window/size/viewport_width=640
 window/size/viewport_height=360
+window/stretch/mode="canvas_items"
+window/stretch/aspect="expand"
 
 [rendering]
 renderer/rendering_method="gl_compatibility"

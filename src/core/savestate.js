@@ -138,6 +138,7 @@ export async function replay(proj, dir, meta, { stopClock = -1, noExec = false, 
     for (const k of ['GODRA_RNG_SEED', 'GODRA_RNG_SRC', 'GODRA_CLOCK', 'GODRA_CLOCK_AT']) delete env[k];
     if (meta.seed) Object.assign(env, { GODRA_RNG_SEED: meta.seed, GODRA_RNG_SRC: meta.seedSource });
     if (meta.clockAt) env.GODRA_CLOCK_AT = meta.clockAt;
+    if (meta.net) env.GODRA_NET = '1'; else delete env.GODRA_NET;
     const home = path.join(dir, 'home');
     const isolated = p.data === 'isolated';
     const args = ['start', '--restart', `--data=${p.data}`,

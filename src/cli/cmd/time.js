@@ -19,6 +19,7 @@ export const help = [
   '  save <名前> [--force] | --ls | --rm <名前>   いまの状態を、起動からの操作の記録として保存する',
   '  restore <名前> [--strict] [--allow-shared-data] [--no-exec]   起動し直して記録を再生し、保存時の状態と比べる（凍結で終わる。--strict は、違えば exit 1）',
   '  rewind <N フレーム|500ms> [--verify] [--strict] [--allow-shared-data] [--no-exec]   N フレーム前まで再生し直す。--verify は、先に「いま」まで再生して一致を確かめる',
+  '  net [set [--latency 100ms] [--jitter 20ms] [--loss 10%] | cut [--for 2s] | off | disconnect [--peer <id>]] [--path <node>]   高水準マルチプレイヤーへの遅延・欠落・遮断・切断。接続の前に入れる（start --net なら、あとからでもよい）',
 ];
 
 const usage = (m, hint) => new GodraError('USAGE', m, { exit: EXIT.USAGE, hint });
@@ -195,4 +196,36 @@ async function rewind(args) {
   return { data: { from: r.from, ...out.data }, text: out.text };
 }
 
-export const commands = { rng, clock, speed, determinism, save, restore, rewind };
+// "10%" か 0〜1
+function parseLoss(s) {
+  const m = /^(\d+(?:\.\d+)?)(%)?$/.exec(s);
+  const v = m ? Number(m[1]) / (m[2] ? 100 : 1) : NaN;
+  if (!(v >= 0 && v <= 1)) throw usage(`--loss が読めません: ${s}`, '例: 10%、0.1');
+  return v;
+}
+
+const NET_STATE = { off: '注入していません', wrapped: '注入できます', waiting: 'ゲームが接続するのを待っています', late: '接続が成立したあとなので注入できません' };
+
+async function net(args) {
+  const { values, positionals } = parse(args, { ...TIMEOUT, latency: { type: 'string' }, jitter: { type: 'string' }, loss: { type: 'string' }, for: { type: 'string' }, peer: { type: 'string' }, path: { type: 'string' } }, true);
+  const [sub = 'info'] = positionals;
+  if (positionals.length > 1 || !['info', 'set', 'cut', 'off', 'disconnect'].includes(sub)) throw usage('godra net [set | cut | off | disconnect]');
+  const allowed = { info: [], set: ['latency', 'jitter', 'loss'], cut: ['for'], off: [], disconnect: ['peer'] }[sub];
+  for (const k of ['latency', 'jitter', 'loss', 'for', 'peer']) if (values[k] !== undefined && !allowed.includes(k)) throw usage(`--${k} は godra net ${sub} では使えません`);
+  const p = { path: values.path ?? '' };
+  if (sub === 'set') {
+    if (!allowed.some((k) => values[k] !== undefined)) throw usage('godra net set には、--latency / --jitter / --loss のどれかが必要です');
+    if (values.latency !== undefined) p.latency = parseDuration(values.latency, '--latency');
+    if (values.jitter !== undefined) p.jitter = parseDuration(values.jitter, '--jitter');
+    if (values.loss !== undefined) p.loss = parseLoss(values.loss);
+  } else if (sub === 'cut') p.cutMs = values.for === undefined ? -1 : parseDuration(values.for, '--for');
+  else if (sub === 'off') Object.assign(p, { latency: 0, jitter: 0, loss: 0, cutMs: 0 });
+  else if (sub === 'disconnect' && values.peer !== undefined) p.peer = intOf(values.peer, '--peer', { min: 1 });
+  const { r } = await ask(values, { info: 'net_info', disconnect: 'net_disconnect' }[sub] ?? 'net_set', p);
+  const lines = [`${r.path || '既定のマルチプレイヤー'}: ${r.peer || '(接続なし)'} ${r.status}${r.id ? ` id=${r.id} peers=[${r.peers.join(',')}]` : ''}`, NET_STATE[r.state]];
+  if (r.latencyMs !== undefined) lines.push(`遅延 ${r.latencyMs}ms（片道） ゆらぎ ${r.jitterMs}ms 欠落 ${+(r.loss * 100).toFixed(2)}%${r.cut ? ' 遮断中' : ''}`);
+  if (r.packets) lines.push(`パケット 受信 ${r.packets.in} 送信 ${r.packets.out} 欠落 ${r.packets.dropped} 待ち ${r.packets.queued}`);
+  return { data: r, text: lines.join('\n') };
+}
+
+export const commands = { rng, clock, speed, determinism, save, restore, rewind, net };

@@ -53,7 +53,7 @@ const HELP = `godra — エディタなしで、ワークツリーごとに Godo
   mcp         stdio の MCP サーバとして動く（各コマンドを tool として公開）。exec 系は既定で無効（GODRA_MCP_ALLOW_EXEC=1 で有効）
 
 start の追加: [--allow-exec] [--no-steal | --steal] [--merge-override | --no-merge-override] 既存の override.cfg を退避して追記し、終わったら戻す／[--ttl 30m] 操作が無ければ自動で止める（0 で無効）
-start の追加: [--rng-seed N] 乱数の種を固定する（--seed はフォルダ。別物）／[--clock <ISO 日時|now>] 時計を偽装する（godra clock で動かす）。環境変数 GODRA_RNG_SEED / GODRA_CLOCK でも可
+start の追加: [--rng-seed N] 乱数の種を固定する（--seed はフォルダ。別物）／[--clock <ISO 日時|now>] 時計を偽装する（godra clock で動かす）／[--net] マルチプレイヤーの接続を最初から包む（godra net で遅延・欠落・切断を入れられる）。環境変数 GODRA_RNG_SEED / GODRA_CLOCK でも可
 
 共通: --json（1 行の JSON）、-s <id|名前>（別のワークツリーを指す）
 `;
@@ -213,6 +213,7 @@ async function start(args) {
     ttl: { type: 'string' },
     'rng-seed': { type: 'string' },
     clock: { type: 'string' },
+    net: { type: 'boolean' },
   });
   applyStartFlags(values);
   values.data ??= setting('data');
