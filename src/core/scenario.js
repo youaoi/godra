@@ -169,7 +169,7 @@ export async function runScenario(file, { cwd = process.cwd(), env = process.env
       const rec = { index: i, name: stepLabel(st), argv: st.argv, ok: r.code === 0, ...(st.allowFail ? { allowFail: true } : {}), ...r };
       result.steps.push(rec);
       if (!rec.ok && !st.allowFail) {
-        result.error = `step ${i}（${rec.name}）が失敗しました`;
+        result.error = `step ${i + 1}（${rec.name}）が失敗しました`;
         break;
       }
     }

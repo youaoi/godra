@@ -92,6 +92,7 @@ export const SCHEMA = {
 };
 export const KINDS = Object.keys(SCHEMA);
 const COMMON = ['at', 'hold'];
+const ANNOTATIONS = ['note']; // monkey が付ける注釈。検証は通すが、送らない
 
 // seq の 1 要素・MCP の 1 イベントを検証して、ブリッジに送る形にする
 export function normalizeEvent(e, where = 'seq') {
@@ -99,7 +100,7 @@ export function normalizeEvent(e, where = 'seq') {
   const schema = Object.hasOwn(SCHEMA, e.kind) ? SCHEMA[e.kind] : null;
   if (!schema) throw usage(`不明な入力の種類: ${JSON.stringify(e.kind)}`, `使える種類: ${KINDS.join(' | ')}`);
   for (const k of Object.keys(e)) {
-    if (k !== 'kind' && !COMMON.includes(k) && !Object.hasOwn(schema, k)) {
+    if (k !== 'kind' && !COMMON.includes(k) && !ANNOTATIONS.includes(k) && !Object.hasOwn(schema, k)) {
       throw usage(`${e.kind} に使えない項目です: ${k}`, `${e.kind} の項目: ${[...Object.keys(schema), ...COMMON].join(', ')}`);
     }
   }

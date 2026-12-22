@@ -177,7 +177,7 @@ test('godra test: 成功と失敗を 1 行ずつと失敗の詳細で出し、�
   assert.match(r.out, /^✓ plain {2}[\d.]+s$/m);
   // 失敗の詳細: 失敗した step の argv・終了コード・出力
   assert.match(r.out, /失敗の詳細/);
-  assert.match(r.out, /step 3「満たされない条件」: \["step","--until","false","--max-ms","200ms"\]/);
+  assert.match(r.out, /step 2「満たされない条件」: \["step","--until","false","--max-ms","200ms"\]/);
   assert.match(r.out, /exit code: 5/);
   assert.match(r.out, /TIMEOUT: --until が 200ms 以内に満たされませんでした/);
   assert.doesNotMatch(r.out, /ここには来ない/); // 失敗した step の後ろは実行しない
@@ -185,7 +185,7 @@ test('godra test: 成功と失敗を 1 行ずつと失敗の詳細で出し、�
   // 成果物: 失敗したシナリオのフォルダだけ
   assert.deepEqual(fs.readdirSync(art), ['scenarios__fail__boom']);
   const files = fs.readdirSync(path.join(art, 'scenarios__fail__boom')).sort();
-  assert.deepEqual(files, ['failure.txt', 'logs.txt', 'ps.txt', 'result.json']);
+  assert.deepEqual(files, ['failure.txt', 'logs-errors.txt', 'logs-tail.txt', 'ps.txt', 'result.json', 'state.txt']);
   assert.equal(JSON.parse(fs.readFileSync(path.join(art, 'scenarios__fail__boom', 'result.json'), 'utf8')).failedStep.code, 5);
   // JUnit（親フォルダは作る）
   const xml = fs.readFileSync(j, 'utf8');
@@ -314,7 +314,7 @@ test('--jobs 2: シナリオごとに別のコピー・別の GODRA_HOME で動�
   const f = json(['test', 'scenarios/fail', 'scenarios/ok', '--jobs', '2', '--artifacts', art]);
   assert.equal(f.code, 1);
   assert.deepEqual(f.data.results.map((x) => [x.name, x.ok]), [['boom', false], ['ok-a', true], ['ok-b', true]]);
-  assert.ok(fs.existsSync(path.join(art, 'scenarios__fail__boom', 'logs.txt')));
+  assert.ok(fs.existsSync(path.join(art, 'scenarios__fail__boom', 'logs-errors.txt')));
   assert.deepEqual(leftovers(), []);
   assert.equal(git('status', '--porcelain'), before);
 });
