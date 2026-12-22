@@ -104,7 +104,8 @@ test('start --share-cache: .godot を複製して、差分だけ import する�
   assert.equal(godra(['stop'], B).code, 0);
   const now = imported(B);
   assert.ok(now.extra, 'キャッシュに無い素材は import される');
-  for (const [name, mtime] of Object.entries(before)) assert.equal(now[name], mtime, `${name} は import し直していない`);
+  // Linux のコピーは mtime のミリ秒未満を丸めるので、1ms の差は許す（import し直したなら、秒単位で変わる）
+  for (const [name, mtime] of Object.entries(before)) assert.ok(Math.abs(now[name] - mtime) < 2, `${name} は import し直していない（${mtime} → ${now[name]}）`);
   assert.deepEqual(fs.readdirSync(B).filter((n) => n.startsWith('.godot.godra-')), []);
 
   // 既にあるときは、何もしない
