@@ -340,7 +340,7 @@ neon と Astra が使えなかったため、最終監査は Claude Fable 5.2 �
 
 **対応しないもの**: `m2` の凍結中 CPU のテストは、Linux では `ps %cpu` が起動からの平均になるため、遅い環境でゆらぐことがあります（CI は `GODRA_SKIP_GUI=1` の `test:fast`）。
 
-### 7.9 0.2.0 の追加（未リリース）
+### 7.9 0.2.0 の追加
 
 並列に 6 担当で作り、拡張点（`src/cli/cmd/*.js`、`src/mcp/tools/*.js`、`bridge/ext/*.gd` + `.json`）に差すだけで衝突しないようにした。共通の約束は `docs/dev/parallel-brief.md`、各機能は `docs/features/*.md`。
 
@@ -352,7 +352,7 @@ neon と Astra が使えなかったため、最終監査は Claude Fable 5.2 �
 - **`godra test` と Action**: `--jobs` はシナリオごとにプロジェクトのコピーと別の `GODRA_HOME` で並列に動かす。`action.yml` は未実機検証。
 - **統合で直したこと**: `monkey` が付ける `note` を `seq` の検証が拒否していた／step の番号を 1 始まりに揃えた／`test` の成果物名を実装に合わせた。
 
-### 7.8 0.1.2 のあと（未リリース）
+### 7.8 0.1.2 のあと（0.2.0 に含む）
 
 - **`click_node <path>`**: ノードの中心（`get_global_transform_with_canvas() * size/2`、画面座標）を、座標の換算つきで押す。位置は、送った時点のもの（`--at` で遅らせても変わらない）。ルートの Viewport に属さないノード（SubViewport 内）は `NOT_IN_ROOT_VIEWPORT`、`CanvasItem` でないものは `NOT_CLICKABLE`、見えないものは `NOT_VISIBLE`、無ければ `NODE_NOT_FOUND`。disabled や `mouse_filter=IGNORE` は、押す操作は送ったうえで警告する。
 - **`data export` の軽量化**: 既定で `shader_cache` / `vulkan` / `logs` を除く（作り直せるため）。`--full` で全部。実プロジェクトで 3.4 MB のうち 3.4 MB がシェーダキャッシュだった。
