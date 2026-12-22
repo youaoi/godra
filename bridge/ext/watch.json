@@ -1,0 +1,9 @@
+{
+  "commands": {
+    "watch": { "exec": false },
+    "signals": { "exec": false },
+    "focus": { "exec": false },
+    "scenes": { "exec": false },
+    "timers": { "exec": false }
+  }
+}
