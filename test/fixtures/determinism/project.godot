@@ -1,0 +1,16 @@
+config_version=5
+
+[application]
+config/name="determinism"
+run/main_scene="res://main.tscn"
+config/features=PackedStringArray("4.7")
+
+[autoload]
+Glob="*res://glob.gd"
+
+[display]
+window/size/viewport_width=640
+window/size/viewport_height=360
+
+[rendering]
+renderer/rendering_method="gl_compatibility"

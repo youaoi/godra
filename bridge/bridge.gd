@@ -19,6 +19,9 @@ var _step: Dictionary = {}     # 実行中の step
 var _ext: Array = []           # 拡張（bridge/ext/*.gd）
 var _ext_cmds: Dictionary = {} # コマンド名 → 拡張
 var _last_ran := false         # 直前の process が凍結されずに回ったか
+var _it := 0                   # 起動から数えたイテレーションの数（凍結中も含む）
+var _journal = null            # 操作の記録と再生（bridge/ext/time.gd）。on_event / on_command / on_pause / on_tick を持つ
+var _busy := false             # 再生中。凍結中でも待たずに回す
 
 
 # exec のエラーを集めるロガー
@@ -36,6 +39,15 @@ class _Cap extends Logger:
 	func end() -> Array:
 		mutex.lock(); capturing = false; var out := errors.duplicate(); mutex.unlock()
 		return out
+
+
+# メインシーンの生成（スクリプトのメンバーの初期化を含む）は _enter_tree より先に行われる。乱数の種と時計は、ここで準備する
+func _init() -> void:
+	if OS.get_environment("GODRA_URL") == "":
+		return
+	var sc = load((get_script() as Script).resource_path.get_base_dir() + "/ext/time.gd")
+	if sc is Script:
+		sc.boot()
 
 
 func _enter_tree() -> void:
@@ -108,6 +120,8 @@ func _hb_loop(port: int, token: String) -> void:
 
 
 func _send(msg: Dictionary) -> void:
+	if typeof(msg.get("id")) == TYPE_STRING and str(msg["id"]).begins_with("godra-replay"):
+		return  # 再生した操作の応答は、待っている相手がいない
 	var err := _ws.send_text(JSON.stringify(msg))
 	if err != OK:
 		push_error("godra: 応答を送れません（%d）" % err)
@@ -119,6 +133,7 @@ func _process(_delta: float) -> void:
 	var completed := _last_ran  # 直前のフレームは、凍結されずにゲームが 1 回進んだ
 	if completed:
 		_clock += 1
+	_it += 1
 	match _ws.get_ready_state():
 		WebSocketPeer.STATE_OPEN:
 			if not _said_hello:
@@ -134,6 +149,8 @@ func _process(_delta: float) -> void:
 		WebSocketPeer.STATE_CLOSED:
 			# supervisor が居なくなったら、孤児にならないよう自分も終わる
 			get_tree().quit()
+	if _journal != null:
+		_journal.on_tick(self, completed)
 	if _said_ready:
 		_drive(completed)
 		for o in _ext:
@@ -141,8 +158,15 @@ func _process(_delta: float) -> void:
 				o.on_frame(self, completed)
 	_last_ran = not get_tree().paused
 	# --fixed-fps のときは Engine.max_fps が効かない。凍結中に CPU を食い続けないよう、自分で待つ。
-	if get_tree().paused and _step.is_empty():
+	if get_tree().paused and _step.is_empty() and not _busy:
 		OS.delay_msec(90)
+
+
+# godra が時間を止める・動かすときは、必ずここを通す（再生のために記録する）
+func _set_paused(v: bool) -> void:
+	if _journal != null:
+		_journal.on_pause(self, v)
+	get_tree().paused = v
 
 
 func _handle(text: String) -> void:
@@ -151,6 +175,8 @@ func _handle(text: String) -> void:
 		return
 	var id = req["id"]
 	var args: Dictionary = req.get("args", {})
+	if _journal != null:
+		_journal.on_command(self, str(req.get("cmd", "")), args)
 	match str(req.get("cmd", "")):
 		"state":
 			var r := _state(args)
@@ -170,14 +196,14 @@ func _handle(text: String) -> void:
 			if not _step.is_empty():
 				_err(id, "STEP_BUSY", "step の実行中です")
 			else:
-				get_tree().paused = true
+				_set_paused(true)
 				_pace()
 				_send({"id": id, "ok": true, "result": {"frozen": true}})
 		"thaw":
 			if not _step.is_empty():
 				_err(id, "STEP_BUSY", "step の実行中です")
 			else:
-				get_tree().paused = false
+				_set_paused(false)
 				_pace()
 				_send({"id": id, "ok": true, "result": {"frozen": false}})
 		"step":
@@ -488,7 +514,7 @@ func _start_step(id, args: Dictionary) -> void:
 
 func _finish_step() -> void:
 	var s := _step
-	get_tree().paused = true
+	_set_paused(true)
 	_step = {}
 	_pace()
 	var reports: Array = []
@@ -510,7 +536,7 @@ func _drive(completed: bool) -> void:
 		return
 	if _step["state"] == "arm":
 		_step["state"] = "run"
-		get_tree().paused = false
+		_set_paused(false)
 		_pace()
 		_inject_due()
 		return
@@ -522,7 +548,7 @@ func _drive(completed: bool) -> void:
 		why = "STEP_INTERRUPTED"
 	if why != "":
 		var sid = _step["id"]
-		get_tree().paused = true
+		_set_paused(true)
 		_step = {}
 		_pace()
 		var msg := "step が期限内に終わりませんでした" if why == "STEP_TIMEOUT" else "step の途中で、ゲーム自身が pause しました"
@@ -535,7 +561,7 @@ func _drive(completed: bool) -> void:
 		var r := _eval(_step["until"])
 		if r.has("error"):
 			var id = _step["id"]
-			get_tree().paused = true
+			_set_paused(true)
 			_step = {}
 			_pace()
 			return _err(id, "RUNTIME_ERROR", "--until: " + r["error"])
@@ -572,6 +598,8 @@ func _inject_due() -> void:
 func _dispatch(q: Dictionary) -> void:
 	var ev: InputEvent = q["ev"]
 	var key := int(q.get("vp", 0))
+	if _journal != null:
+		_journal.on_event(self, q)
 	if ev is InputEventMouseMotion:
 		var mm := ev as InputEventMouseMotion
 		var last: Vector2 = _mouse_last.get(key, mm.position)
