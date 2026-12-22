@@ -22,6 +22,9 @@ var _last_ran := false         # 直前の process が凍結されずに回っ�
 var _it := 0                   # 起動から数えたイテレーションの数（凍結中も含む）
 var _journal = null            # 操作の記録と再生（bridge/ext/time.gd）。on_event / on_command / on_pause / on_tick を持つ
 var _busy := false             # 再生中。凍結中でも待たずに回す
+var _at_break := false         # デバッガで止まっている（bridge/ext/debug.gd が立てる。心拍の別スレッドも読む）
+var _handling = null           # いま処理している要求の id（exec の途中で止まったときに、すぐ返事をするため）
+var _rearm := false            # ステップ実行の続きを、このフレームの終わりから数え直す
 
 
 # exec のエラーを集めるロガー
@@ -114,7 +117,9 @@ func _hb_loop(port: int, token: String) -> void:
 	var udp := PacketPeerUDP.new()
 	udp.set_dest_address("127.0.0.1", port)
 	while not _hb_stop:
-		var msg := JSON.stringify({"t": token, "f": Engine.get_process_frames(), "ms": Time.get_ticks_msec()})
+		# デバッガで止まっている間はフレームが進まない。固まりと間違われないように、変わり続ける値を送る
+		var f := -Time.get_ticks_msec() if _at_break else Engine.get_process_frames()
+		var msg := JSON.stringify({"t": token, "f": f, "ms": Time.get_ticks_msec()})
 		udp.put_packet(msg.to_utf8_buffer())
 		OS.delay_msec(250)
 
@@ -127,6 +132,15 @@ func _send(msg: Dictionary) -> void:
 		push_error("godra: 応答を送れません（%d）" % err)
 
 
+func _say_hello() -> void:
+	if _said_hello:
+		return
+	_said_hello = true
+	_send({"ev": "hello", "token": OS.get_environment("GODRA_TOKEN"), "proto": PROTO,
+		"godot": Engine.get_version_info()["string"],
+		"headless": DisplayServer.get_name() == "headless"})
+
+
 func _process(_delta: float) -> void:
 	# ブリッジは autoload なので、毎フレーム、ゲームのノードより先に process される。
 	_ws.poll()
@@ -136,11 +150,7 @@ func _process(_delta: float) -> void:
 	_it += 1
 	match _ws.get_ready_state():
 		WebSocketPeer.STATE_OPEN:
-			if not _said_hello:
-				_said_hello = true
-				_send({"ev": "hello", "token": OS.get_environment("GODRA_TOKEN"), "proto": PROTO,
-					"godot": Engine.get_version_info()["string"],
-					"headless": DisplayServer.get_name() == "headless"})
+			_say_hello()
 			if not _said_ready and Engine.get_process_frames() >= 1 and get_tree().current_scene != null:
 				_said_ready = true
 				_send({"ev": "ready", "scene": get_tree().current_scene.scene_file_path})
@@ -160,6 +170,12 @@ func _process(_delta: float) -> void:
 	# --fixed-fps のときは Engine.max_fps が効かない。凍結中に CPU を食い続けないよう、自分で待つ。
 	if get_tree().paused and _step.is_empty() and not _busy:
 		OS.delay_msec(90)
+	if _rearm:
+		_rearm = false
+		if get_tree().paused and _step.is_empty():
+			EngineDebugger.send_message("godra:idle", [])  # 凍結中。ゲームの行は、もう動かない
+		else:
+			EngineDebugger.set_lines_left(1)  # この関数の最後に置く。次に動く行（ゲームのスクリプト）で止まる
 
 
 # godra が時間を止める・動かすときは、必ずここを通す（再生のために記録する）
@@ -174,6 +190,7 @@ func _handle(text: String) -> void:
 	if typeof(req) != TYPE_DICTIONARY or not req.has("id"):
 		return
 	var id = req["id"]
+	_handling = id
 	var args: Dictionary = req.get("args", {})
 	if _journal != null:
 		_journal.on_command(self, str(req.get("cmd", "")), args)
@@ -221,6 +238,7 @@ func _handle(text: String) -> void:
 				_ext_cmds[cname].handle(self, id, cname, args)
 			else:
 				_send({"id": id, "ok": false, "error": {"code": "UNKNOWN_CMD", "message": "未対応のコマンド: %s" % cname}})
+	_handling = null
 
 
 # ---------------------------------------------------------------- state

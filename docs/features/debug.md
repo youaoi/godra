@@ -37,6 +37,7 @@ supervisor ──起動──▶ 代わりの実行ファイル ──exec──
 - **ほかのコマンド**: hub が 50 ms ごとにブリッジを呼び、`state` `find` `stop` は停止中も使えます。それ以外（`exec` `step` `input` など）は、待たせずに `PAUSED_AT_BREAKPOINT` で断ります。`step` や `exec` の途中で止まったときも、そのコマンドはすぐ `PAUSED_AT_BREAKPOINT` で返ります（残りは、再開後に進みます）。
 - **居座らない**: 停止には上限（既定 10 分、`--max-pause`）があります。過ぎたら、ブレークポイントとエラー時の停止を **すべて外して** 再開します（外さないと、次のフレームでまた止まるため）。
 - 停止中に、ブリッジがゲームの getter を呼んで別のブレークポイントに当たらないよう、その間だけブレークポイントを無効にします。
+- メイン以外のスレッドで止まったときは、そのスレッドだけが止まり、ゲームは動き続けます。変わり続けている配列などの値は、届かないことがあります（「届かなかったもの」に出ます）。
 - godra 自身のスクリプト（ブリッジ、`exec` で渡したコード）の中では止まりません。
 
 ### 1.4 エラー時の停止
@@ -66,3 +67,41 @@ supervisor ──起動──▶ 代わりの実行ファイル ──exec──
 できないもの（再起動が要る）: `class_name` の追加・変更・削除、`project.godot`（autoload・入力の割り当て）、C# / GDExtension、`import` が要る素材（画像・音声・3D モデル）。
 
 読み込むスクリプトの内容は任意のコードなので、`reload` は `exec` と同じ扱いです。`--no-exec` のセッションでは拒否し（`EXEC_DISABLED`）、`exec.log` に記録します。
+
+## 2. 使い方
+
+```sh
+godra debug start --frozen --break res://player.gd:42   # デバッガつきで起動（ほかの引数は godra start と同じ）
+godra step 60                    # → PAUSED_AT_BREAKPOINT（止まるまで進む）
+godra locals                     # 止まった位置・スタック・変数
+godra stepover                   # 1 行。stepin は関数に入る、stepout は抜ける
+godra continue --wait 10s        # 再開して、次に止まるまで待つ
+godra break --clear              # 全部外す
+```
+
+| コマンド | 内容 |
+|---|---|
+| `debug start [--break <場所>]… [--break-on-error] [--max-pause 10m] [start の引数…]` | デバッガつきで起動する。`_ready` などの起動の途中でも止まれる |
+| `break <場所>… [--wait 10s]` | 止める場所を足す。`--wait` は、止まるまで待つ（止まらなければ exit 5）。場所は `res://x.gd:行` か、プロジェクトのフォルダからのパス |
+| `break --list` / `--clear [<場所>…]` / `--on-error` / `--no-on-error` / `--max-pause` | 一覧 / 外す / エラー時の停止の切り替え / 停止の上限（1s〜24h） |
+| `continue [--wait 10s]` / `continue --all` | 再開。`--all` は、**全セッション** のブレークポイントとエラー時の停止を外して再開する（`-s` で 1 つに絞れる） |
+| `stepover` `stepin` `stepout` `[--timeout 5s]` | 1 行進める。次の行に届かなければ、再開したことを知らせて終わる |
+| `locals [--frame N] [--globals]` | 変数。オブジェクトは `Node2D(/root/Main)` のように、ノードのパスや型で出す |
+| `reload [res://…]… [--restart-scene]` | 差し替える。省略すると、変わったもの全部。1 つでも失敗すれば exit 1（`RELOAD_FAILED`） |
+
+- エラー: `NO_DEBUGGER`（デバッガなしのセッション。exit 4）、`NOT_PAUSED`（止まっていない。exit 7）、`PAUSED_AT_BREAKPOINT`（止まっているので実行できない。exit 1）。
+- MCP の tool: `godra_debug_start` `godra_break` `godra_locals`（`read` の権限で使える）`godra_continue` `godra_stepover` `godra_stepin` `godra_stepout`。`godra_reload` は任意コードなので、`exec` の権限があるときだけ公開します。
+
+## 3. 制約と未対応
+
+- `godra start --break-on-error` という書き方は、まだ使えません（`godra debug start --break-on-error` を使います）。
+- 条件付きのブレークポイント、止まっている間の式の評価、変数の書き換え、値の監視（ウォッチ）はありません。
+- GDScript の `breakpoint` 文は、`--on-error` が有効なときだけ止まります（エンジンが、エラーと同じ扱いにしているため）。
+- `push_error` / `push_warning` とエンジン内部のエラーでは止まりません（スクリプトの実行時エラーと、失敗した `assert` が対象です）。
+- coverage と同時には使えません（どちらも、デバッガの接続を 1 本使います）。Windows、C# は対象外です。
+- デバッガをつなぐと `EngineDebugger.is_active()` が true になり、スクリプトの実行は少し遅くなります。
+- 長い値は切り詰めます（要素 50 個、文字列 1000 文字、4 段まで）。
+- `reload` は、ツリーにいないインスタンス（`RefCounted` や `Resource`、外してあるノード）の追加した変数を埋めません。ほかのスクリプトがコンパイル時に取り込んだ `const` / `enum` の値は、そのスクリプトも読み直すまで古いままのことがあります。
+- 追加した変数の初期値は、インスタンスを 1 つ仮に作って写します。`_init` を持つスクリプトでは副作用があるので作らず、`null` のままにします。
+- `reload` は操作の記録（`save` / `restore`）に残りません。`restore` は、いまのファイルの内容で最初から再生します。
+- `reload` の文法エラーは、`godot.log` に `x.godra-check1.gd` のような仮の名前で出ることがあります（適用前の確認のため）。
