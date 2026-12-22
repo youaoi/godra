@@ -1,0 +1,11 @@
+{
+  "commands": {
+    "wait_for": { "exec": false },
+    "wait_for_expr": { "exec": true },
+    "emit": { "exec": true },
+    "call": { "exec": true },
+    "type_into": { "exec": false },
+    "press": { "exec": false },
+    "monkey": { "exec": false }
+  }
+}
