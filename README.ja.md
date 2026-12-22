@@ -23,7 +23,7 @@
 
 ## ステータス
 
-0.1.0（リリース候補）です。[docs/design.md](docs/design.md) のマイルストーン M0〜M4 をすべて実装し、macOS と Godot 4.7 でテストしています。npm には未公開です（それまではクローンして `npm link` を使ってください）。
+0.1.0（リリース候補）です。[docs/design.md](docs/design.md) のマイルストーン M0〜M4 をすべて実装し、macOS と Godot 4.7 でテストしています。npm に `godra` として公開しています。
 
 ## クイックスタート
 

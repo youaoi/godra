@@ -34,7 +34,7 @@
 
 ## Status
 
-Status: 0.1.0 (release candidate). All milestones in [docs/design.md](docs/design.md) (M0–M4) are implemented and tested on macOS with Godot 4.7; it is about to be published to npm (until then use a clone and `npm link`).
+Status: 0.1.0 (release candidate). All milestones in [docs/design.md](docs/design.md) (M0–M4) are implemented and tested on macOS with Godot 4.7; published to npm as `godra`.
 
 ## Quick start
 
