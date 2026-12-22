@@ -1,0 +1,6 @@
+{
+  "commands": {
+    "expect": { "exec": true },
+    "expect_node": { "exec": false }
+  }
+}
