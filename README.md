@@ -7,10 +7,10 @@
 **English** | [日本語](README.ja.md)
 
 [![ci](https://github.com/youaoi/godra/actions/workflows/ci.yml/badge.svg)](https://github.com/youaoi/godra/actions/workflows/ci.yml)
-[![npm](https://img.shields.io/npm/v/godra?logo=npm)](https://www.npmjs.com/package/godra)
+[![npm](https://img.shields.io/npm/v/@youaoi/godra?logo=npm)](https://www.npmjs.com/package/@youaoi/godra)
 [![release](https://img.shields.io/github/v/release/youaoi/godra?logo=github)](https://github.com/youaoi/godra/releases)
 [![license: MIT](https://img.shields.io/github/license/youaoi/godra)](LICENSE)
-[![node](https://img.shields.io/node/v/godra?logo=nodedotjs)](package.json)
+[![node](https://img.shields.io/node/v/@youaoi/godra?logo=nodedotjs)](package.json)
 [![Godot 4.5+](https://img.shields.io/badge/Godot-4.5%2B-478CBF?logo=godotengine&logoColor=white)](https://godotengine.org)
 
 **GOD**ot worktree hyd**RA** debugger — editor-less, worktree-aware runtime debugger CLI for Godot 4.
@@ -34,13 +34,13 @@
 
 ## Status
 
-Status: 0.1.0 (release candidate). All milestones in [docs/design.md](docs/design.md) (M0–M4) are implemented and tested on macOS with Godot 4.7; published to npm as `godra`.
+Status: 0.1.0 (release candidate). All milestones in [docs/design.md](docs/design.md) (M0–M4) are implemented and tested on macOS with Godot 4.7; published to npm as `@youaoi/godra` (the command is still `godra`).
 
 ## Quick start
 
 ```sh
 # requires Node 20+ and Godot 4.5+
-npm install -g godra      # (or, from a clone: npm install && npm link)
+npm install -g @youaoi/godra      # (or, from a clone: npm install && npm link)
 cd path/to/your/godot/worktree
 godra start                       # headless, waits until the main scene is running
 godra state /root/Main --depth 2  # read nodes and properties

@@ -1,5 +1,5 @@
 {
-  "name": "godra",
+  "name": "@youaoi/godra",
   "version": "0.1.0",
   "description": "GODot worktree hydRA debugger — editor-less, worktree-aware runtime CLI for Godot 4.",
   "type": "module",

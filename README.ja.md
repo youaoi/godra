@@ -7,10 +7,10 @@
 [English](README.md) | **日本語**
 
 [![ci](https://github.com/youaoi/godra/actions/workflows/ci.yml/badge.svg)](https://github.com/youaoi/godra/actions/workflows/ci.yml)
-[![npm](https://img.shields.io/npm/v/godra?logo=npm)](https://www.npmjs.com/package/godra)
+[![npm](https://img.shields.io/npm/v/@youaoi/godra?logo=npm)](https://www.npmjs.com/package/@youaoi/godra)
 [![release](https://img.shields.io/github/v/release/youaoi/godra?logo=github)](https://github.com/youaoi/godra/releases)
 [![license: MIT](https://img.shields.io/github/license/youaoi/godra)](LICENSE)
-[![node](https://img.shields.io/node/v/godra?logo=nodedotjs)](package.json)
+[![node](https://img.shields.io/node/v/@youaoi/godra?logo=nodedotjs)](package.json)
 [![Godot 4.5+](https://img.shields.io/badge/Godot-4.5%2B-478CBF?logo=godotengine&logoColor=white)](https://godotengine.org)
 
 **GOD**ot worktree hyd**RA** debugger — エディタを使わない、worktree 対応の Godot 4 向けランタイムデバッガ CLI です。
@@ -23,13 +23,13 @@
 
 ## ステータス
 
-0.1.0（リリース候補）です。[docs/design.md](docs/design.md) のマイルストーン M0〜M4 をすべて実装し、macOS と Godot 4.7 でテストしています。npm に `godra` として公開しています。
+0.1.0（リリース候補）です。[docs/design.md](docs/design.md) のマイルストーン M0〜M4 をすべて実装し、macOS と Godot 4.7 でテストしています。npm に `@youaoi/godra` として公開しています（コマンド名は `godra` のままです）。
 
 ## クイックスタート
 
 ```sh
 # Node 20 以上と Godot 4.5 以上が必要です
-npm install -g godra      # （クローンからなら: npm install && npm link）
+npm install -g @youaoi/godra      # （クローンからなら: npm install && npm link）
 cd path/to/your/godot/worktree
 godra start                       # headless で起動し、メインシーンが動くまで待ちます
 godra state /root/Main --depth 2  # ノードとプロパティを読みます
