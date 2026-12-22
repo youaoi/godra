@@ -27,6 +27,10 @@ export const SETTINGS = {
   'gui.screen': { env: 'GODRA_GUI_SCREEN', type: 'string', default: '1920x1080', doc: 'ウィンドウを並べる画面の大きさ' },
   'worktree.dir': { env: 'GODRA_WORKTREE_DIR', type: 'string', default: '', doc: 'godra worktree new の置き場所（<dir>/<リポジトリ名>/<ブランチ>）。空なら <リポジトリの隣>/<名前>-worktrees/' },
   'mcp.allowExec': { env: 'GODRA_MCP_ALLOW_EXEC', type: 'bool', default: false, doc: 'MCP で exec / step の --until・--report を使えるようにする（既定は無効）' },
+  'mcp.permission': { env: 'GODRA_MCP_PERMISSION', type: 'string', default: '', doc: 'MCP の権限: read（見るだけ）| input（起動・入力まで）| exec（任意の GDScript まで）。空なら input（mcp.allowExec が有効なら exec）。両方あるときは狭いほう' },
+  'mcp.sandbox': { env: 'GODRA_MCP_SANDBOX', type: 'bool', default: false, doc: 'MCP の exec を、許可リスト方式の読み取り用の式だけにする（任意の GDScript を動かすほかの tool は無効）' },
+  'mcp.sandboxAllow': { env: 'GODRA_MCP_SANDBOX_ALLOW', type: 'string', default: '', doc: 'サンドボックスで追加で許すメソッド（カンマ区切りの <クラス>.<メソッド>）' },
+  'mcp.maxChars': { env: 'GODRA_MCP_MAX_CHARS', type: 'string', default: '24000', doc: 'MCP の 1 回の結果の上限の文字数（0 で無制限。続きは godra_more）' },
   'mcp.allowRelativeCwd': { env: 'GODRA_MCP_ALLOW_RELATIVE_CWD', type: 'bool', default: false, doc: 'MCP の cwd に相対パスを許す（MCP サーバの cwd 基準）' },
 };
 
