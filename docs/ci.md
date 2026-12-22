@@ -101,6 +101,17 @@ jobs:
 ランナーの CPU に合わせて決めてください（GitHub のホステッドランナーは、Linux で 4 コアが目安です）。コピーの分だけディスクを使うので、プロジェクトが大きいときは `jobs` を小さくします。
 詳しくは [docs/features/test.md](features/test.md) の「並列」を見てください。
 
+## 成果物のフォルダは `.gitignore` に足す
+
+手元（や、Action を使わないワークフロー）で `godra test` を動かすと、失敗したシナリオがあるときに、cwd の下に `./godra-artifacts` ができます（`--jobs 1` でも同じです。場所は `--artifacts` で変えられます）。
+コミットに混ざらないように、`.gitignore` に足してください。
+
+```gitignore
+godra-artifacts/
+```
+
+この Action の成果物は、ランナーの一時フォルダ（`runner.temp`）に書くので、リポジトリには増えません。
+
 ## キャッシュ（`.godot`）
 
 初回の `godra start` は、アセットの import で時間がかかります。import の結果は `.godot/` に入るので、キャッシュすると速くなります。

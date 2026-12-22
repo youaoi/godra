@@ -16,6 +16,7 @@ export const help = [
   '        シナリオを実行して、結果（1 シナリオ 1 行と、失敗の詳細）を出す。全部成功で 0、失敗があれば 1、実行できるシナリオが無ければ 2。',
   '        --jobs 2 以上は、シナリオごとにプロジェクトを一時フォルダへコピーして並列に動かす（元のプロジェクトは変わらない）。',
   '        --retries N は失敗したものだけ再実行（成功したらフレーキーの印）。--artifacts の既定は ./godra-artifacts（失敗のときだけ作る）。',
+  '        成果物のフォルダは cwd にできるので、.gitignore に godra-artifacts/ を足してください。',
   '        --json は { ok, total, passed, failed, flaky, skipped, durationMs, results }。--exit-zero は失敗でも 0 で終わる（MCP 用）',
 ];
 
