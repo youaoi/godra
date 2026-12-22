@@ -1,6 +1,7 @@
 name: release
 # v* タグを push すると、テストを通したうえで npm に公開する（来歴 provenance つき）。
-# 事前に、リポジトリの Secrets に NPM_TOKEN（npm の automation トークン）を登録しておくこと。
+# 認証は npm の信頼済みパブリッシング（OIDC）。トークンは使わない。
+# 事前に npmjs.com のパッケージ設定で、Trusted Publisher（youaoi/godra・release.yml）を登録しておくこと。
 on:
   push:
     tags: ['v*']
@@ -20,14 +21,13 @@ jobs:
         with:
           version: 4.5.1
           use-dotnet: false
+      - run: npm install -g npm@latest   # 信頼済みパブリッシングは npm 11.5.1 以上が必要
       - run: npm ci
       - run: git config --global user.email ci@example.com && git config --global user.name ci
       - run: npm run test:fast
       - name: タグと package.json の版が同じことを確かめる
         run: test "v$(node -p "require('./package.json').version")" = "${GITHUB_REF_NAME}"
       - run: npm publish --provenance --access public
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
       - run: gh release create "${GITHUB_REF_NAME}" --generate-notes
         env:
           GH_TOKEN: ${{ github.token }}
