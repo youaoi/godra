@@ -173,7 +173,7 @@ export async function supervise(arg) {
         const id = nextId++;
         const timer = setTimeout(async () => {
           pending.delete(id);
-          if (p.hangAfterMs > 0 && stalledMs() >= p.hangAfterMs) {
+          if (p.hangAfterMs > 0 && stalledMs() >= p.hangAfterMs - 500) { // 判定の周期（500ms）ぶん早める
             await declareHung();
             return reject(hungError());
           }

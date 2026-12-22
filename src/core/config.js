@@ -61,7 +61,7 @@ export function setting(key) {
 export function intOf(value, flag, { min = 0, max = Number.MAX_SAFE_INTEGER } = {}) {
   const n = typeof value === 'number' ? value : Number(String(value));
   if (String(value).trim() === '' || !Number.isInteger(n) || n < min || n > max) {
-    throw new GodraError('USAGE', `${flag} は ${min}〜${max === Number.MAX_SAFE_INTEGER ? '' : max} の整数で指定してください（指定: ${JSON.stringify(value)}）`, { exit: EXIT.USAGE });
+    throw new GodraError('USAGE', `${flag} は ${max === Number.MAX_SAFE_INTEGER ? `${min} 以上` : `${min}〜${max}`} の整数で指定してください（指定: ${JSON.stringify(value)}）`, { exit: EXIT.USAGE });
   }
   return n;
 }

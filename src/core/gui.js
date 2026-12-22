@@ -57,7 +57,8 @@ function withLock(fn) {
     // 持ち主が分からない（空・壊れた）ロックは 2 秒で、PID が使い回されて長く残るものは 30 秒で、取り直す
     if ((holder && (!isAlive(holder) || age > 30_000)) || (!holder && age > 2000)) { // 持ち主が死んでいる／PID が使い回されて長く残っている
       // 持ち主が死んでいる。取り除くのは、まだ同じ持ち主のときだけ
-      try { if (Number(fs.readFileSync(lock, 'utf8')) === holder || !holder) fs.rmSync(lock, { force: true }); } catch { /* 競合に負けた */ }
+      try { const now = Number(fs.readFileSync(lock, 'utf8')); if (holder ? now === holder : !now) fs.rmSync(lock, { force: true }); } // 消す直前にもう一度読み、持ち主が同じ（空のまま）のときだけ
+       catch { /* 競合に負けた */ }
       continue;
     }
     if (Date.now() - t0 > 8000) throw new GodraError('LOCK', 'GUI の貸出ロックを取れませんでした', { exit: EXIT.CONFLICT });
