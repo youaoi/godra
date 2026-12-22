@@ -1,0 +1,7 @@
+{
+  "commands": {
+    "tree_dump": { "exec": false },
+    "ui_list": { "exec": false },
+    "ui_why": { "exec": false }
+  }
+}

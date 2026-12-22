@@ -19,6 +19,7 @@ import { clean as cleanCmd, doctor as doctorCmd } from './maint.js';
 import { recordAfter } from '../core/record.js';
 import { KINDS, OPTION_DEFS, eventFromCli, normalizeEvent, protectNegatives } from '../core/input-kinds.js';
 import { readCompareOptions, finishCompare } from '../core/shotcompare.js';
+import { compareSnapshots, finishDiff } from '../core/snapdiff.js';
 
 const HELP = `godra — エディタなしで、ワークツリーごとに Godot を動かして操作・観測する CLI
 
@@ -27,7 +28,7 @@ const HELP = `godra — エディタなしで、ワークツリーごとに Godo
   start [--gui [--scenario <名前>] [--expect 3m] [--grace 1.2] [--wait 30s] [--resolution WxH]] [--scene res://x.tscn] [--data isolated|shared|<dir>] [--fresh] [--seed <dir>]
         [--import auto|always|never] [--godot <path>] [--timeout 60s] [--restart] [-- ゲームへの引数]
   data path | data export <dir> [--force] [--full]   隔離したユーザーデータ（user:// を含む HOME）の場所 / 取り出し。取り出したものは start --seed で入れられる（既定は shader_cache / vulkan / logs を除く軽量版）
-  state [nodepath] [--group g] [--fields a,b] [--depth N] [--max N]
+  state [nodepath] [--group g] [--fields a,b] [--depth N] [--max N] [--diff <スナップショット名> [--ignore <グロブ>]... [--only-props a,b] [--fail-on-diff]]
   find <pattern> [--type T] [--max N]
   exec '<式>' | -f file.gd | -        実行中のゲームで GDScript を実行する
   logs [-n 50] [--since <mark>] [--errors] [-f] [--all | --max-bytes N]
@@ -354,9 +355,26 @@ async function state(args) {
   const { values, positionals } = parse(args, {
     group: { type: 'string' }, fields: { type: 'string' }, depth: { type: 'string', default: '1' },
     max: { type: 'string', default: '40' }, timeout: { type: 'string', default: '10s' },
+    diff: { type: 'string' }, ignore: { type: 'string', multiple: true }, 'only-props': { type: 'string' }, 'fail-on-diff': { type: 'boolean' }, limit: { type: 'string', default: '100' },
   }, true);
   const proj = target(values);
   const s = liveSession(proj);
+  if (values.diff !== undefined) {
+    // 保存したスナップショットと、いまの状態の差分（範囲と深さは、明示しなければスナップショットに合わせる）
+    const given = args.filter((a) => a.startsWith('--depth') || a.startsWith('--max') || a.startsWith('--fields'));
+    const r = await compareSnapshots({
+      id: proj.id, a: values.diff, b: 'current', getSock: () => s.sock, ignore: values.ignore ?? [],
+      onlyProps: values['only-props'] ? values['only-props'].split(',').map((x) => x.trim()).filter(Boolean) : [],
+      cur: {
+        path: positionals[0] === '/' ? '/root' : positionals[0],
+        depth: given.some((a) => a.startsWith('--depth')) ? intOf(values.depth, '--depth', { min: 0, max: 128 }) : undefined,
+        max: given.some((a) => a.startsWith('--max')) ? intOf(values.max, '--max', { min: 1, max: 100_000 }) : undefined,
+        fields: values.fields ? values.fields.split(',') : undefined,
+        timeoutMs: parseDuration(values.timeout, '--timeout'),
+      },
+    });
+    return finishDiff(r, values);
+  }
   const r = await ctlRequest(s.sock, 'state', {
     path: positionals[0] === '/' ? '/root' : positionals[0], group: values.group, fields: values.fields ? values.fields.split(',') : [],
     depth: intOf(values.depth, '--depth', { min: 0, max: 64 }), max: intOf(values.max, '--max', { min: 1, max: 10000 }), timeoutMs: parseDuration(values.timeout, '--timeout'),
