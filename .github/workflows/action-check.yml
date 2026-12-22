@@ -1,0 +1,66 @@
+# action.yml を実ランナーで確かめる。手動でだけ走らせる（Actions の画面、または gh workflow run action-check）。
+# この checkout の action.yml を使うが、godra 本体は npm に公開済みの版（入力 godra-version）を入れる。
+name: action-check
+on:
+  workflow_dispatch:
+    inputs:
+      godra-version:
+        description: '@youaoi/godra の版'
+        default: 'latest'
+      godot-version:
+        description: 'Godot の版'
+        default: '4.5.1'
+
+permissions:
+  contents: read
+
+jobs:
+  action:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 成功するシナリオ
+        id: ok
+        uses: ./
+        with:
+          project-path: test/fixtures/verify
+          scenarios: scenarios/ui.scenario.json
+          godra-version: ${{ inputs.godra-version }}
+          godot-version: ${{ inputs.godot-version }}
+          artifact-name: action-check-ok-${{ matrix.os }}
+
+      - name: 失敗するシナリオを作る
+        run: echo '{"godra":1,"start":["--frozen"],"steps":[["expect","false"]]}' > test/fixtures/verify/scenarios/fail.scenario.json
+
+      - name: 失敗するシナリオ
+        id: ng
+        continue-on-error: true
+        uses: ./
+        with:
+          project-path: test/fixtures/verify
+          scenarios: scenarios/fail.scenario.json
+          jobs: 2
+          godra-version: ${{ inputs.godra-version }}
+          godot-version: ${{ inputs.godot-version }}
+          artifact-name: action-check-ng-${{ matrix.os }}
+
+      - name: 結果を確かめる
+        if: ${{ !cancelled() }}
+        shell: bash
+        env:
+          OK_OUTCOME: ${{ steps.ok.outcome }}
+          OK_JUNIT: ${{ steps.ok.outputs.junit-path }}
+          NG_OUTCOME: ${{ steps.ng.outcome }}
+          NG_JUNIT: ${{ steps.ng.outputs.junit-path }}
+          NG_ARTIFACTS: ${{ steps.ng.outputs.artifacts-path }}
+        run: |
+          test "$OK_OUTCOME" = success
+          test "$NG_OUTCOME" = failure
+          test -n "$OK_JUNIT"
+          grep -q 'failures="1"' "$NG_JUNIT"
+          test -f "$NG_ARTIFACTS/scenarios__fail/logs-tail.txt"

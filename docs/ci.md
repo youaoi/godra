@@ -3,7 +3,8 @@
 GitHub Actions では、リポジトリの根の `action.yml`（composite action）で、Godot の用意から `godra test`・結果のアップロードまでを 1 行で書けます。
 Linux のランナーでは GUI なしの headless だけで動かします（`godra start` の既定のままです）。
 
-> この Action は、実際の GitHub 上では、まだ動かして確かめていません。書式の検査と、ローカルでの `godra test` の動作は確かめています。
+> この Action は、実際の GitHub 上では、まだ動かして確かめていません。各 step のシェルは、ダミーの入力で手元の bash で確かめています（`test/m18.test.mjs`）。
+> 実ランナーでは、このリポジトリの `action-check` ワークフロー（手動実行）で確かめます（`gh workflow run action-check`）。
 
 ## 最小の例
 
