@@ -131,7 +131,7 @@ test('stop --all: 複数の worktree のセッションをまとめて止める'
 });
 
 test('godra mcp: initialize → tools/list → start → state → exec → stop', async () => {
-  const child = spawn(process.execPath, [BIN, 'mcp'], { cwd: root, env, stdio: ['pipe', 'pipe', 'inherit'] });
+  const child = spawn(process.execPath, [BIN, 'mcp'], { cwd: root, env: { ...env, GODRA_MCP_ALLOW_EXEC: '1' }, stdio: ['pipe', 'pipe', 'inherit'] });
   const pending = new Map();
   let buf = '';
   child.stdout.on('data', (d) => {

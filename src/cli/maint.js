@@ -57,7 +57,8 @@ export function doctor() {
     const left = residue(proj);
     add('project residue', left.length === 0, left.length ? left.join(', ') : `${proj.name}: 残骸なし`, 'godra clean で戻せます');
     const ov = path.join(proj.dir, 'override.cfg');
-    const foreign = fs.existsSync(ov) && !left.includes(ov) && !fs.readFileSync(ov, 'utf8').startsWith(MARKER);
+    let foreign = false;
+    try { const st = fs.lstatSync(ov); foreign = !left.includes(ov) && (!st.isFile() || !fs.readFileSync(ov, 'utf8').startsWith(MARKER)); } catch { /* 無い */ }
     add('override.cfg', true, foreign ? 'あなたの override.cfg があります（start には --merge-override が必要）' : '競合なし');
   }
   const ok = checks.every((c) => c.ok);

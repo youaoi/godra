@@ -49,6 +49,8 @@ Nothing is left in your project: `override.cfg` and the bridge symlink exist onl
 
 `exec` runs arbitrary GDScript in your game. Sessions are reachable only through a `0600` UNIX socket and a one-time loopback token, and every `exec` is logged to `exec.log`. Use `--no-exec` to turn it off.
 
+Defaults are on the safe side, and each inconvenience can be switched off explicitly. For example, `godra mcp` does not expose `exec` unless `GODRA_MCP_ALLOW_EXEC=1`, an existing `override.cfg` needs `--merge-override`, and `shot -o` will not create folders unless `--mkdir`. Run `godra config` to list every setting (flag > environment > `config.json` > default).
+
 ## Tests
 
 `npm test` (opens real Godot processes; GUI tests open a window — set `GODRA_SKIP_GUI=1` to skip them).

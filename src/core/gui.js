@@ -55,7 +55,9 @@ function withLock(fn) {
   while (!tryCreateLock(lock)) {
     let holder = null;
     try { holder = Number(fs.readFileSync(lock, 'utf8')); } catch { /* 消えた */ }
-    if (holder && !isAlive(holder)) {
+    let age = 0;
+    try { age = Date.now() - fs.statSync(lock).mtimeMs; } catch { /* 消えた */ }
+    if (holder && (!isAlive(holder) || age > 30_000)) { // 持ち主が死んでいる／PID が使い回されて長く残っている
       // 持ち主が死んでいる。取り除くのは、まだ同じ持ち主のときだけ
       try { if (Number(fs.readFileSync(lock, 'utf8')) === holder) fs.rmSync(lock, { force: true }); } catch { /* 競合に負けた */ }
       continue;
@@ -73,13 +75,19 @@ function withLock(fn) {
 const readJson = (f, d) => { try { return JSON.parse(fs.readFileSync(f, 'utf8')); } catch { return d; } };
 const writeJson = (f, v) => { const tmp = `${f}.${process.pid}.tmp`; fs.writeFileSync(tmp, JSON.stringify(v, null, 2)); fs.renameSync(tmp, f); };
 
-export const scenarios = () => readJson(scenariosFile(), {});
+export const SCENARIO_RE = /^[A-Za-z0-9][A-Za-z0-9._ -]{0,63}$/;
+export function checkScenario(name) {
+  if (name !== undefined && !SCENARIO_RE.test(name)) {
+    throw new GodraError('USAGE', `--scenario の名前が使えません: ${JSON.stringify(name)}`, { exit: EXIT.USAGE, hint: '英数字で始まり、英数字と . _ - 空白だけ、64 文字まで' });
+  }
+}
+export const scenarios = () => Object.assign(Object.create(null), readJson(scenariosFile(), {}));
 
 export function recordScenario(name, ms) {
   if (!name || !(ms > 0)) return;
   const all = scenarios();
   all[name] = { last_ms: Math.round(ms), runs: (all[name]?.runs ?? 0) + 1, updated: new Date().toISOString() };
-  writeJson(scenariosFile(), all);
+  writeJson(scenariosFile(), { ...all });
 }
 
 // 想定時間 = 申告と実績の大きいほう（どちらも無ければ既定値）。下限・上限で丸める。
@@ -98,7 +106,7 @@ const holderAlive = (l) => {
 };
 
 function liveQueue() {
-  return readJson(queueFile(), []).filter((w) => isAlive(w.pid)).sort((a, b) => a.since - b.since);
+  return readJson(queueFile(), []).filter((w) => isAlive(w.pid) && (!w.until || w.until > Date.now())).sort((a, b) => a.since - b.since);
 }
 
 function busyError(l, name) {
@@ -116,8 +124,8 @@ function busyError(l, name) {
 }
 
 // GUI を借りる。想定時間 × 倍率を過ぎていれば奪える。奪うときは、相手のゲームを止めてから返る。
-export async function acquire({ proj, scenario, expectMs, grace, waitMs }) {
-  const me = { pid: process.pid, name: proj.name, since: Date.now() };
+export async function acquire({ proj, scenario, expectMs, grace, waitMs, noSteal = false }) {
+  const me = { pid: process.pid, name: proj.name, since: Date.now(), until: Date.now() + waitMs + 5000 };
   const exp = computeExpect({ scenario, declaredMs: expectMs });
   const deadline = Date.now() + waitMs;
   let queued = false;
@@ -136,7 +144,7 @@ export async function acquire({ proj, scenario, expectMs, grace, waitMs }) {
         const startedAt = Date.now();
         const next = {
           holder: proj.id, cliPid: process.pid, name: proj.name, project: proj.dir, scenario: scenario ?? null, startedAt, pending: true,
-          ...exp, grace, stealableAt: startedAt + exp.expectedMs * grace,
+          ...exp, grace, noSteal, stealableAt: startedAt + (noSteal ? config().maxExpectMs * 3 : exp.expectedMs * grace),
         };
         writeJson(leaseFile(), next);
         writeJson(queueFile(), q.filter((w) => w.pid !== me.pid));
@@ -194,7 +202,7 @@ export function extend(id, ms) {
     const c = config();
     const declared = (l.declaredMs ?? l.expectedMs) + ms;
     const expectedMs = Math.min(c.maxExpectMs, Math.max(c.minExpectMs, Math.max(declared, l.basisMs ?? 0)));
-    const next = { ...l, declaredMs: declared, expectedMs, stealableAt: l.startedAt + expectedMs * l.grace };
+    const next = { ...l, declaredMs: declared, expectedMs, stealableAt: l.startedAt + (l.noSteal ? config().maxExpectMs * 3 : expectedMs * l.grace) };
     writeJson(leaseFile(), next);
     return next;
   });

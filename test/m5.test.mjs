@@ -92,6 +92,14 @@ test('注入のあと session.json の前に死んでも、ps が元の override
   fs.mkdirSync(sdir(A), { recursive: true });
   inject({ projectDir: A, bridgeDir: path.resolve('bridge'), sessionId: idOf(A), journalFile: path.join(sdir(A), 'journal.json'), mergeOverride: true });
   assert.notEqual(fs.readFileSync(ov, 'utf8'), original);
+  // 注入した本人が生きている間は触らない（起動の途中かもしれない）
+  godra(['ps']);
+  assert.notEqual(fs.readFileSync(ov, 'utf8'), original);
+  // 本人が死んだ（journal と印の pid を、存在しない pid に書き換える）
+  const jf = path.join(sdir(A), 'journal.json');
+  const j = JSON.parse(fs.readFileSync(jf, 'utf8'));
+  fs.writeFileSync(jf, JSON.stringify({ ...j, pid: 999999 }));
+  fs.writeFileSync(ov, fs.readFileSync(ov, 'utf8').replace(`pid=${j.pid}`, 'pid=999999'));
   godra(['ps']);
   assert.equal(fs.readFileSync(ov, 'utf8'), original);
   assert.equal(fs.existsSync(path.join(A, '.godra_bridge')), false);
@@ -230,12 +238,15 @@ test('GUI: 持ち主の死んだロックと、CLI が死んだ起動途中の�
 });
 
 test('GUI: --wait の値を省くと 10 秒待つ。省略しなければ待たない', { skip: skipGui }, () => {
-  assert.equal(godra(['start', '--gui', '--expect', '3s', '--grace', '1.0'], A).code, 0);
-  const t0 = Date.now();
+  assert.equal(godra(['start', '--gui', '--expect', '25s', '--grace', '1.0'], A).code, 0);
+  let t0 = Date.now();
   const none = godra(['start', '--gui'], B);
   assert.equal(none.code, 7);
-  assert.ok(Date.now() - t0 < 4000, '待ってしまった');
-  const bare = godra(['start', '--gui', '--wait'], B); // 値なし = 10 秒
-  assert.equal(bare.code, 0, bare.err);
-  assert.equal(godra(['stop'], B).code, 0);
+  assert.ok(Date.now() - t0 < 6000, '待ってしまった');
+  t0 = Date.now();
+  const bare = godra(['start', '--gui', '--wait'], B); // 値なし = 10 秒待って、取れなければ exit 7
+  const waited = Date.now() - t0;
+  assert.equal(bare.code, 7, bare.err);
+  assert.ok(waited >= 9000 && waited < 20_000, `待った時間: ${waited}ms`);
+  assert.equal(godra(['stop'], A).code, 0);
 });

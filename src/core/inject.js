@@ -12,8 +12,13 @@ const lstat = (f) => { try { return fs.lstatSync(f); } catch { return null; } };
 // 同じフォルダの一時ファイルに書いてから rename する（途中で止まっても中途半端な内容が残らない）
 function writeAtomic(file, data, mode = 0o644) {
   const tmp = `${file}.godra-${process.pid}.tmp`;
-  fs.writeFileSync(tmp, data, { mode, flag: 'wx' });
-  fs.renameSync(tmp, file);
+  try {
+    fs.writeFileSync(tmp, data, { mode, flag: 'wx' });
+    fs.renameSync(tmp, file);
+  } catch (e) {
+    fs.rmSync(tmp, { force: true });
+    throw e;
+  }
 }
 
 // mergeOverride: 既存の override.cfg（godra のものでない）を退避し、[autoload] に 1 行足したものを置く。
@@ -48,7 +53,7 @@ export function inject({ projectDir, bridgeDir, sessionId, journalFile, mergeOve
   }
 
   const backupFile = original ? `${journalFile}.override.orig` : undefined;
-  const journal = { projectDir, overrideFile, linkFile, bridgeDir, sessionId, backupFile, backupMode: original?.mode, at: new Date().toISOString() };
+  const journal = { projectDir, overrideFile, linkFile, bridgeDir, sessionId, pid: process.pid, backupFile, backupMode: original?.mode, at: new Date().toISOString() };
   fs.writeFileSync(journalFile, JSON.stringify(journal, null, 2));
   if (original) writeAtomic(backupFile, original.body, 0o600);
 
@@ -61,6 +66,7 @@ export function inject({ projectDir, bridgeDir, sessionId, journalFile, mergeOve
 }
 
 // journal を見て、godra が置いたものだけを消す。他人のファイルには触らない。
+// 置いた本人（journal の pid）と印の pid が一致するときだけ消す。別の起動が置き直したものは壊さない。
 export function retract(journalFile) {
   let journal;
   try {
@@ -69,15 +75,25 @@ export function retract(journalFile) {
     return false;
   }
   const ost = lstat(journal.overrideFile);
-  // 通常のファイルで、godra の印があるときだけ。symlink は辿らない
-  if (ost?.isFile() && fs.readFileSync(journal.overrideFile, 'utf8').startsWith(MARKER)) {
-    if (journal.backupFile && fs.existsSync(journal.backupFile)) {
-      writeAtomic(`${journal.overrideFile}.godra-restore`, fs.readFileSync(journal.backupFile), journal.backupMode ?? 0o644);
-      fs.renameSync(`${journal.overrideFile}.godra-restore`, journal.overrideFile);
-      fs.rmSync(journal.backupFile, { force: true });
-    } else {
-      fs.rmSync(journal.overrideFile);
+  if (ost?.isFile()) {
+    const body = fs.readFileSync(journal.overrideFile, 'utf8');
+    const mine = body.startsWith(MARKER) && (journal.pid === undefined || body.split('\n', 1)[0].includes(`pid=${journal.pid}`));
+    if (mine) {
+      if (journal.backupFile && fs.existsSync(journal.backupFile)) {
+        writeAtomic(journal.overrideFile, fs.readFileSync(journal.backupFile), journal.backupMode ?? 0o644);
+        fs.rmSync(journal.backupFile, { force: true });
+      } else {
+        fs.rmSync(journal.overrideFile);
+      }
+    } else if (body.startsWith(MARKER)) {
+      return false; // 別の起動のもの
     }
+  }
+  // journal が書き換わっていたら（別の起動が始まったら）、symlink と journal には触らない
+  try {
+    if (JSON.parse(fs.readFileSync(journalFile, 'utf8')).pid !== journal.pid) return false;
+  } catch {
+    return false;
   }
   const lst = lstat(journal.linkFile);
   if (lst?.isSymbolicLink() && fs.readlinkSync(journal.linkFile) === journal.bridgeDir) fs.rmSync(journal.linkFile);

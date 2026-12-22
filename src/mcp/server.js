@@ -4,6 +4,7 @@ import path from 'node:path';
 import readline from 'node:readline';
 import { spawn } from 'node:child_process';
 import { packageRoot } from '../core/paths.js';
+import { setting } from '../core/config.js';
 
 const str = (description) => ({ type: 'string', description });
 const num = (description) => ({ type: 'number', description });
@@ -14,11 +15,15 @@ const pos = (v) => ({ pos: String(v) });
 const cwd = str('Godot プロジェクト（または worktree）のフォルダの絶対パス。省略時はこの MCP サーバの cwd');
 
 // 各 tool: 引数 → CLI の argv（と stdin）に変える
+// MCP は、エージェント（LLM）が使う入口なので、任意コードの実行は既定で無効にする。
+// 使うときは GODRA_MCP_ALLOW_EXEC=1 か config.json の mcp.allowExec で、利用者が明示する。
+const allowExec = () => setting('mcp.allowExec');
+
 export const TOOLS = {
   godra_start: {
     description: 'Godot を起動して ready まで待つ（既定は headless。--gui は貸出つき）',
-    props: { scene: str('res://… のシーン'), gui: bool('GUI で起動'), scenario: str('GUI 貸出のシナリオ名'), expect: str('想定時間（例 3m）'), frozen: bool('凍結して起動'), restart: bool('起動中なら再起動'), mergeOverride: bool('既存の override.cfg を退避して追記'), noExec: bool('exec を無効にする'), ttl: str('無操作で自動停止（既定 30m、0 で無効）') },
-    argv: (a) => ['start', ...(a.scene ? [f('scene', a.scene)] : []), ...(a.gui ? ['--gui'] : []), ...(a.scenario ? [f('scenario', a.scenario)] : []), ...(a.expect ? [f('expect', a.expect)] : []), ...(a.frozen ? ['--frozen'] : []), ...(a.restart ? ['--restart'] : []), ...(a.mergeOverride ? ['--merge-override'] : []), ...(a.noExec ? ['--no-exec'] : []), ...(a.ttl ? [f('ttl', a.ttl)] : [])],
+    props: { scene: str('res://… のシーン'), gui: bool('GUI で起動'), scenario: str('GUI 貸出のシナリオ名'), expect: str('想定時間（例 3m）'), frozen: bool('凍結して起動'), restart: bool('起動中なら再起動'), mergeOverride: bool('既存の override.cfg を退避して追記'), ttl: str('無操作で自動停止（既定 30m、0 で無効）') },
+    argv: (a) => ['start', ...(a.scene ? [f('scene', a.scene)] : []), ...(a.gui ? ['--gui'] : []), ...(a.scenario ? [f('scenario', a.scenario)] : []), ...(a.expect ? [f('expect', a.expect)] : []), ...(a.frozen ? ['--frozen'] : []), ...(a.restart ? ['--restart'] : []), ...(a.mergeOverride ? ['--merge-override'] : []), ...(allowExec() ? [] : ['--no-exec']), ...(a.ttl ? [f('ttl', a.ttl)] : [])],
   },
   godra_state: {
     description: 'ノードツリー・プロパティ・watch グループの状態を読む',
@@ -32,6 +37,7 @@ export const TOOLS = {
     argv: (a) => ['find', pos(a.pattern), ...(a.type ? [f('type', a.type)] : []), ...(a.max !== undefined ? [f('max', a.max)] : [])],
   },
   godra_exec: {
+    gated: true,
     description: '実行中のゲームで GDScript の式または文を実行する（任意コード実行。信頼できる環境のみ）',
     props: { code: str('GDScript') },
     required: ['code'],
@@ -45,7 +51,7 @@ export const TOOLS = {
   },
   godra_step: {
     description: '凍結中のゲームを進める（フレーム数・ミリ秒・条件）',
-    props: { n: num('進めるフレーム数'), ms: str('ミリ秒で進める（例 500ms）'), until: str('この式が真になるまで'), maxMs: str('--until の上限（例 5s）'), report: { type: 'array', items: { type: 'string' }, description: '前後の値を報告する式' } },
+    props: { n: num('進めるフレーム数'), ms: str('ミリ秒で進める（例 500ms）'), until: { ...str('この式が真になるまで（GDScript の式。exec と同じ扱い）'), gated: true }, maxMs: str('--until の上限（例 5s）'), report: { type: 'array', items: { type: 'string' }, description: '前後の値を報告する式（GDScript の式。exec と同じ扱い）', gated: true } },
     argv: (a) => ['step', ...(a.n !== undefined ? [pos(a.n)] : []), ...(a.ms ? [f('ms', a.ms)] : []), ...(a.until ? [f('until', a.until)] : []), ...(a.maxMs ? [f('max-ms', a.maxMs)] : []), ...(a.report ?? []).map((r) => f('report', r))],
   },
   godra_input: {
@@ -53,6 +59,13 @@ export const TOOLS = {
     props: { kind: { type: 'string', enum: ['key', 'action', 'click', 'text'] }, value: str('キー名・アクション名・x,y・文字列'), at: str('いつ（例 3f, 200ms）'), hold: str('押している長さ'), thenStep: str('送ったあとに進める量（例 5f）') },
     required: ['kind', 'value'],
     argv: (a) => ['input', pos(a.kind), pos(a.value), ...(a.at ? [f('at', a.at)] : []), ...(a.hold ? [f('hold', a.hold)] : []), ...(a.thenStep ? [f('then-step', a.thenStep)] : [])],
+  },
+  godra_input_seq: {
+    description: '複数の入力をまとめて送る（イベントの配列。ファイルは読まない）',
+    props: { events: { type: 'array', items: 'object', description: '各要素は { kind: key|action|click|text, key|action|x,y|text, at, hold } のオブジェクト' }, thenStep: str('送ったあとに進める量（例 5f）') },
+    required: ['events'],
+    argv: (a) => ['input', pos('seq'), pos('-'), ...(a.thenStep ? [f('then-step', a.thenStep)] : [])],
+    stdin: (a) => JSON.stringify(a.events),
   },
   godra_freeze: { description: '時間を凍結する', props: {}, argv: () => ['freeze'] },
   godra_thaw: { description: '凍結を解いて進める', props: {}, argv: () => ['thaw'] },
@@ -88,28 +101,39 @@ function run(argv, { cwd: dir, stdin } = {}) {
 
 const bad = (text) => ({ isError: true, content: [{ type: 'text', text }] });
 
+// 公開するスキーマには、内部用の印（gated など）を出さない
+const schemaOf = (d) => ({ type: d.type, description: d.description, ...(d.enum ? { enum: d.enum } : {}), ...(d.type === 'array' ? { items: { type: d.items === 'object' ? 'object' : 'string' } } : {}) });
+
 // inputSchema に合うかを確かめる（型・enum・未知の引数・cwd）
 export function validate(t, args) {
   const props = { ...t.props, cwd };
   if (typeof args !== 'object' || args === null || Array.isArray(args)) return '引数はオブジェクトで渡してください';
-  for (const k of Object.keys(args)) if (!(k in props)) return `未知の引数: ${k}`;
+  for (const k of Object.keys(args)) if (!Object.hasOwn(props, k)) return `未知の引数: ${k}`;
   for (const k of t.required ?? []) if (args[k] === undefined) return `引数 ${k} が必要です`;
   for (const [k, v] of Object.entries(args)) {
     const d = props[k];
+    if (d.gated && !allowExec()) return `${k} は GDScript の式を評価するので、この MCP では無効です（GODRA_MCP_ALLOW_EXEC=1 または config.json の mcp.allowExec で有効にできます）`;
     if (d.type === 'array') {
-      if (!Array.isArray(v) || v.some((x) => typeof x !== 'string')) return `${k} は文字列の配列です`;
-    } else if (typeof v !== d.type || (d.type === 'number' && !Number.isFinite(v))) {
-      return `${k} は ${d.type} です`;
+      const ok = Array.isArray(v) && v.every((x) => (d.items === 'object' ? typeof x === 'object' && x !== null && !Array.isArray(x) : typeof x === 'string'));
+      if (!ok) return `${k} は ${d.items === 'object' ? 'オブジェクト' : '文字列'}の配列です`;
+    } else if (typeof v !== d.type || (d.type === 'number' && (!Number.isInteger(v) || v < 0))) {
+      return `${k} は ${d.type === 'number' ? '0 以上の整数' : d.type} です`;
     }
+    if (typeof v === 'string' && (v.includes('\0') || v.length > 100_000)) return `${k} の値が不正です`;
     if (d.enum && !d.enum.includes(v)) return `${k} は ${d.enum.join(' | ')} のどれかです`;
   }
-  if (args.cwd !== undefined && (!path.isAbsolute(args.cwd) || !fs.existsSync(args.cwd) || !fs.statSync(args.cwd).isDirectory())) return 'cwd は存在するフォルダの絶対パスで指定してください';
+  if (args.cwd !== undefined) {
+    if (!path.isAbsolute(args.cwd) && !setting('mcp.allowRelativeCwd')) return 'cwd は絶対パスで指定してください（相対パスを許すには GODRA_MCP_ALLOW_RELATIVE_CWD=1 または config.json の mcp.allowRelativeCwd）';
+    const abs = path.resolve(args.cwd);
+    if (!fs.existsSync(abs) || !fs.statSync(abs).isDirectory()) return 'cwd は存在するフォルダを指定してください';
+  }
   return null;
 }
 
 async function callTool(name, args = {}) {
-  const t = TOOLS[name];
+  const t = Object.hasOwn(TOOLS, name) ? TOOLS[name] : null;
   if (!t) return bad(`未知の tool: ${name}`);
+  if (t.gated && !allowExec()) return bad(`${name} は任意コードを実行するので、この MCP では無効です（GODRA_MCP_ALLOW_EXEC=1 または config.json の mcp.allowExec で有効にできます）`);
   const problem = validate(t, args);
   if (problem) return bad(problem);
   // 0700 の専用フォルダに、推測されにくい名前で作る
@@ -117,7 +141,7 @@ async function callTool(name, args = {}) {
   const tmp = tmpDir ? path.join(tmpDir, 'shot.png') : null;
   let r;
   try {
-    r = await run(t.argv(args, tmp), { cwd: args.cwd, stdin: t.stdin?.(args) });
+    r = await run(t.argv(args, tmp), { cwd: args.cwd ? path.resolve(args.cwd) : undefined, stdin: t.stdin?.(args) });
   } catch (e) {
     if (tmpDir) fs.rmSync(tmpDir, { recursive: true, force: true });
     throw e;
@@ -156,7 +180,7 @@ export async function serve() {
         } else if (method === 'ping') {
           send({ id, result: {} });
         } else if (method === 'tools/list') {
-          send({ id, result: { tools: Object.entries(TOOLS).map(([name, t]) => ({ name, description: t.description, inputSchema: { type: 'object', properties: { ...t.props, cwd }, ...(t.required ? { required: t.required } : {}) } })) } });
+          send({ id, result: { tools: Object.entries(TOOLS).filter(([, t]) => !t.gated || allowExec()).map(([name, t]) => [name, { ...t, props: Object.fromEntries(Object.entries(t.props).filter(([, d]) => !d.gated || allowExec())) }]).map(([name, t]) => ({ name, description: t.description, inputSchema: { type: 'object', additionalProperties: false, properties: Object.fromEntries(Object.entries({ ...t.props, cwd }).map(([k, d]) => [k, schemaOf(d)])), ...(t.required ? { required: t.required } : {}) } })) } });
         } else if (method === 'tools/call') {
           send({ id, result: await callTool(params?.name, params?.arguments) });
         } else if (id !== undefined) {

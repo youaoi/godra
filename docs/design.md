@@ -293,7 +293,41 @@ neon（Gemini Neon）による独立監査の指摘は、次のとおり直し�
 - Godot を `detached` で起動することは、しません。supervisor がすでに端末から切り離されており、その子の Godot も同じ扱いになるためです。
 - `godot.log` のローテーションは、しません。読む量を制限しました。
 
-## 8. 判断が必要な点（推奨つき）
+### 7.3 再監査（neon）の指摘への対応
+
+再監査で出た指摘も直し、`test/m6.test.mjs` で確かめています。
+
+- **`--scene`**: `-` で始まる値や、`.tscn` / `.scn` 以外は exit 2 にします（Godot のオプションに化けて、`--dump-extension-api` などが動くのを防ぎます）。
+- **MCP の `godra_gui_ls`**: `--json` と `--` が前に付いても、サブコマンドを取り出せるようにしました（`godra gui --json ls` も同じです）。`validate()` は `Object.hasOwn` で、`toString` などを未知の引数として扱います。
+- **`reapStale` と `retract`**: 注入した本人（journal の `pid`）が生きていれば触りません。印の `pid` と journal の `pid` が一致するときだけ消し、別の起動が置き直したものは壊しません。PID が使い回されていたときは、開始時刻（`godotStart`）が一致するときだけ Godot を止めます。
+- **`takeOver`**: 穏やかな停止が 15 秒で終わらなければ SIGKILL に切り替えます。停止を受けたあとの新しいコマンドは `DEAD`（exit 6）で拒否します。
+- **GUI の待ち行列とロック**: 待機者に期限を持たせ、30 秒以上残ったロックは PID が生きていても取り直します。シナリオ名は `^[A-Za-z0-9][A-Za-z0-9._ -]{0,63}$` に限ります（`__proto__` などを排除）。
+- **supervisor**: `shutdown` と `declareHung` は 1 つの Promise を共有します。接続が切れたら、待っているコマンドをすぐ `DEAD` にします（固まりの確定中・停止中を除く）。認証失敗は即切断し、トークンは `timingSafeEqual` で比べます。トークンは 256 bit です。UDP のエラーは無視します。`exec.log` は 0600 で、5 MiB を超えたら 1 世代だけ残して入れ替えます。
+- **`__supervise`**: パラメータを引数ではなく、0600 のファイルで渡します（`ps` に `userArgs` が見えません）。
+- **`logs`**: `-n 0` は空、`--since` と `-n` は非負の整数を検証し、`-f` は切り詰めと UTF-8 の分断に対応します。数値のオプション（`--depth`、`--max`、`--button`、`--max-width`）も検証します。
+- **`--godot`**: 明示した場合は、見つからなくても別の Godot に切り替えず exit 2 です。
+
+## 8. 設定: 安全側が既定、不便になるものは明示して外す
+
+方針は次のとおりです。**既定は安全な側に置く。それで不便になる場合は、利用者が明示した設定でだけ外せる。** 設定は、フラグ > 環境変数 > `<state>/config.json` > 既定値の順に決まります。`godra config` で、いまの値と変更したかを見られます。
+
+| 設定（config.json のキー / 環境変数） | 既定 | 外すとどうなるか |
+| :--- | :--- | :--- |
+| `exec.disable` / `GODRA_NO_EXEC` | 無効（exec は使える） | `true` にすると start の既定が `--no-exec` になる。1 回だけ外すには `start --allow-exec` |
+| `mcp.allowExec` / `GODRA_MCP_ALLOW_EXEC` | **無効** | MCP で `godra_exec` と、step の `until` / `report` が使える。無効のとき、MCP から起動したセッションは `--no-exec` |
+| `mcp.allowRelativeCwd` / `GODRA_MCP_ALLOW_RELATIVE_CWD` | 無効（絶対パスのみ） | MCP の `cwd` に相対パスを許す（MCP サーバの cwd 基準） |
+| `mergeOverride` / `GODRA_MERGE_OVERRIDE` | 無効（衝突は exit 7） | 既存の `override.cfg` を、毎回退避・追記して起動する |
+| `shot.mkdir` / `GODRA_SHOT_MKDIR` | 無効 | `shot -o` の親フォルダを作る（`--mkdir` でも可） |
+| `gui.noSteal` / `GODRA_GUI_NO_STEAL` | 無効（想定 × 倍率で奪える） | 想定時間の上限（60 分）の 3 倍まで奪われない（`--no-steal` でも可） |
+| `data` / `GODRA_DATA` | `isolated` | `start --data` の既定を変える |
+| `hangAfter` / `GODRA_HANG_AFTER` | `10s` | 固まりの判定時間。`0` で検知しない |
+| `ttl` / `GODRA_TTL` | `30m` | 無操作で止まるまで。`0` で止めない |
+| `logs.window` / `GODRA_LOG_WINDOW` | 8 MiB | `logs` が読む末尾の大きさ（`--all` で全体、`--max-bytes` でその 1 回だけ） |
+| （環境変数のみ）`GODRA_SOCK_DIR` | `/tmp/godra-<uid>` | 長いパスのときのソケットの置き場所（所有者・権限は検査する） |
+
+**既定を変えなかったもの**: CLI の `exec` は、これまでどおり既定で使えます（利用者が自分で打つコマンドで、`exec.log` に残るため）。MCP は、エージェントが使う入口なので、既定で無効にしました。MCP の `input seq` は、ファイルを読む代わりに、イベントの配列を直接渡す `godra_input_seq` を用意しました。そのため、ファイル読み込みを許す設定は用意していません。
+
+## 9. 判断が必要な点（推奨つき）
 
 1. **Node 側の WebSocket サーバー**: 依存を `ws` 1 つだけにします。推移的な依存が無く、自作すると framing の不具合を抱えるためです。CLI 側は `node:util` の `parseArgs` と `net` だけで足ります。
 2. **`exec` の安全**: 既定で有効にします。守りは、トークン、0600 のソケット、`exec.log` への全記録、`start --no-exec` です。同じユーザーのローカルのデバッグ用途で、止める意味が薄いためです。

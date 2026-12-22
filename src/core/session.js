@@ -4,6 +4,7 @@ import { stateDir, sessionDir } from './paths.js';
 import { retract } from './inject.js';
 import { ctlRequest } from './ctl.js';
 import { GodraError, EXIT } from './errors.js';
+import { startTimeOf } from './godot.js';
 
 export function isAlive(pid) {
   if (!pid) return false;
@@ -41,12 +42,18 @@ export function reapStale(id) {
     let holder = null;
     try { holder = JSON.parse(fs.readFileSync(path.join(dir, 'lock'), 'utf8')).pid; } catch { /* 無い・壊れている */ }
     if (holder && isAlive(holder)) return false;
+    // 注入した本人（journal の pid）が生きているなら、起動の途中なので触らない
+    try {
+      const jp = JSON.parse(fs.readFileSync(path.join(dir, 'journal.json'), 'utf8')).pid;
+      if (jp && isAlive(jp)) return false;
+    } catch { /* journal なし */ }
     retract(path.join(dir, 'journal.json'));
     fs.rmSync(path.join(dir, 'lock'), { force: true });
     return false;
   }
   if (isAlive(s.pid)) return false;
-  if (isAlive(s.godotPid)) {
+  // PID が別のプロセスに使い回されていたら殺さない（開始時刻が一致するときだけ）
+  if (isAlive(s.godotPid) && (!s.godotStart || startTimeOf(s.godotPid) === s.godotStart)) {
     try {
       process.kill(s.godotPid, 'SIGKILL'); // supervisor がいないので、保存すべき状態は無い
     } catch {
@@ -89,8 +96,16 @@ export async function stopSession(proj, s, force, gracefulMs = 5000) {
       try { process.kill(pid, 'SIGKILL'); } catch { /* 既に終わった */ }
     }
   }
-  const deadline = Date.now() + 15_000;
+  let deadline = Date.now() + 15_000;
   while (isAlive(s.pid) && Date.now() < deadline) await new Promise((r) => setTimeout(r, 100));
+  if (isAlive(s.pid) && !force) {
+    // 穏やかに止まらなかった。強制終了に切り替える
+    for (const pid of [s.godotPid, s.pid]) {
+      try { process.kill(pid, 'SIGKILL'); } catch { /* 既に終わった */ }
+    }
+    deadline = Date.now() + 5_000;
+    while (isAlive(s.pid) && Date.now() < deadline) await new Promise((r) => setTimeout(r, 100));
+  }
   if (isAlive(s.pid)) throw new GodraError('TIMEOUT', 'セッションが 15 秒以内に終わりませんでした', { exit: EXIT.TIMEOUT, hint: 'godra stop --force' });
   reapStale(proj.id);
 }

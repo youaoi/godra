@@ -4,16 +4,20 @@ import net from 'node:net';
 import dgram from 'node:dgram';
 import path from 'node:path';
 import crypto from 'node:crypto';
+import { StringDecoder } from 'node:string_decoder';
 import { spawn, execFileSync } from 'node:child_process';
 import { WebSocketServer } from 'ws';
 import { EXIT } from '../core/errors.js';
 import { dataHome, packageRoot, sessionDir, socketPath } from '../core/paths.js';
-import { findGodot, isolatedEnv, runImport } from '../core/godot.js';
+import { findGodot, isolatedEnv, runImport, startTimeOf } from '../core/godot.js';
 import { inject, retract } from '../core/inject.js';
 import { isAlive, readSession, writeSession } from '../core/session.js';
 import { markReady, release } from '../core/gui.js';
 
-export async function supervise(p) {
+export async function supervise(arg) {
+  // 引数は ps に見えるので、パラメータは 0600 のファイルで受け取って、読んだらすぐ消す
+  const p = typeof arg === 'string' ? JSON.parse(fs.readFileSync(arg, 'utf8')) : arg;
+  if (typeof arg === 'string') fs.rmSync(arg, { force: true });
   const sdir = sessionDir(p.id);
   fs.mkdirSync(sdir, { recursive: true, mode: 0o700 });
   const lockFile = path.join(sdir, 'lock');
@@ -48,12 +52,21 @@ export async function supervise(p) {
   let udp = null;
   let hb = { frames: -1, changedAt: Date.now(), beatAt: 0 };
   let hung = null;
+  let hangPromise = null;
+  let shutdownPromise = null;
+  let draining = false;
   let hangTimer = null;
   let lastCmd = null;
   let lastActivity = Date.now();
   let ttlTimer = null;
   let recordOnExit = false; // 正常に stop されたときだけ、シナリオの実行時間を記録する
 
+  // exec.log は 0600。大きくなりすぎたら 1 世代だけ残して入れ替える
+  const execLog = (line) => {
+    const f = path.join(sdir, 'exec.log');
+    try { if (fs.statSync(f).size > 5 * 1024 * 1024) fs.renameSync(f, `${f}.1`); } catch { /* まだ無い */ }
+    fs.appendFileSync(f, `${new Date().toISOString()} ${line}\n`, { mode: 0o600 });
+  };
   const writeTombstone = (obj) => {
     try { fs.writeFileSync(path.join(sdir, 'last-exit.json'), JSON.stringify({ ...obj, at: new Date().toISOString() })); } catch { /* 無視 */ }
   };
@@ -76,18 +89,19 @@ export async function supervise(p) {
 
   try {
     const godotPath = findGodot(p.godot);
-    const env = p.data === 'shared' ? { ...process.env } : isolatedEnv(p.data === 'isolated' ? dataHome(p.id) : p.data);
     if (p.fresh && p.data === 'isolated') fs.rmSync(dataHome(p.id), { recursive: true, force: true });
+    const env = p.data === 'shared' ? { ...process.env } : isolatedEnv(p.data === 'isolated' ? dataHome(p.id) : path.resolve(p.data));
 
     // --- import（注入より前に）
     const needImport = p.importMode === 'always' || (p.importMode === 'auto' && !fs.existsSync(path.join(p.projectDir, '.godot')));
     if (needImport) {
       if (p.data === 'isolated') fs.mkdirSync(dataHome(p.id), { recursive: true });
-      await runImport(godotPath, p.projectDir, p.data === 'shared' ? process.env : isolatedEnv(p.data === 'isolated' ? dataHome(p.id) : p.data), path.join(sdir, 'import.log'));
+      await runImport(godotPath, p.projectDir, p.data === 'shared' ? process.env : isolatedEnv(p.data === 'isolated' ? dataHome(p.id) : path.resolve(p.data)), path.join(sdir, 'import.log'));
     }
 
     // --- 生存・フレーム数の知らせ（別スレッドから UDP で届く）
-    const token = crypto.randomBytes(16).toString('hex');
+    const token = crypto.randomBytes(32).toString('hex');
+    const tokenOk = (t) => t.length === token.length && crypto.timingSafeEqual(Buffer.from(t), Buffer.from(token));
     udp = dgram.createSocket('udp4');
     udp.on('message', (buf) => {
       let m;
@@ -97,6 +111,7 @@ export async function supervise(p) {
       if (m.f !== hb.frames) hb = { frames: m.f, changedAt: now, beatAt: now };
       else hb.beatAt = now;
     });
+    udp.on('error', () => { /* 心拍が届かないだけ。止めない */ });
     await new Promise((r) => udp.bind(0, '127.0.0.1', r));
     const hbPort = udp.address().port;
 
@@ -113,15 +128,15 @@ export async function supervise(p) {
       ws.on('close', () => clearTimeout(authTimer));
       ws.on('message', (data) => {
         let msg;
-        try { msg = JSON.parse(data.toString()); } catch { return; }
+        try { msg = JSON.parse(data.toString()); } catch { if (!authed) ws.terminate(); return; }
         if (!authed) {
-          if (msg.ev === 'hello' && msg.token === token && !bridge) {
+          if (msg.ev === 'hello' && typeof msg.token === 'string' && tokenOk(msg.token) && !bridge) {
             authed = true;
             bridge = ws;
             retract(journalFile); // もう読み込み済み。置いたものはすぐ消す
             writeSession(p.id, { hello: { godot: msg.godot, headless: msg.headless, proto: msg.proto } });
           } else {
-            ws.close();
+            ws.terminate();
           }
           return;
         }
@@ -134,7 +149,14 @@ export async function supervise(p) {
           msg.ok ? resolve(msg.result) : reject(Object.assign(new Error(msg.error?.message), { code: msg.error?.code, hint: msg.error?.hint, exit: EXIT.GAME }));
         }
       });
-      ws.on('close', () => { if (ws === bridge) bridge = null; });
+      ws.on('close', () => {
+        if (ws !== bridge) return;
+        bridge = null;
+        if (hangPromise || shuttingDown) return; // 固まりの確定・停止の途中は、それぞれが後始末する
+        // 返事を待っているコマンドは、タイムアウトを待たずに失敗させる
+        for (const [, w] of pending) { clearTimeout(w.timer); w.reject(Object.assign(new Error('ゲームとの接続が切れました'), { code: 'DEAD', exit: EXIT.DEAD })); }
+        pending.clear();
+      });
     });
 
     const godotExited = () => new Promise((r) => {
@@ -146,7 +168,7 @@ export async function supervise(p) {
 
     function bridgeRequest(cmd, args = {}, timeoutMs = 10_000) {
       return new Promise((resolve, reject) => {
-        if (hung) return reject(hungError());
+        if (hangPromise) { hangPromise.then(() => reject(hungError())); return; }
         if (!bridge) return reject(Object.assign(new Error('ゲームに接続していません'), { code: 'DEAD', exit: EXIT.DEAD }));
         const id = nextId++;
         const timer = setTimeout(async () => {
@@ -165,12 +187,15 @@ export async function supervise(p) {
     const hungError = () => Object.assign(new Error(hung.message), { code: 'HUNG', exit: EXIT.DEAD, hint: `レポート: ${path.join(sdir, 'hang-report.txt')}` });
 
     // 固まりの確定: SIGSEGV で GDScript のバックトレースをログに出させ、3 秒待って終わっていなければ SIGKILL
-    async function declareHung() {
-      if (hung) return hung;
+    function declareHung() {
+      hangPromise ??= doDeclareHung();
+      return hangPromise;
+    }
+    async function doDeclareHung() {
       const stalled = Math.round(stalledMs() / 1000);
       let cpu = '?';
       try { cpu = execFileSync('ps', ['-o', '%cpu=', '-p', String(godot.pid)]).toString().trim(); } catch { /* 無視 */ }
-      hung = { message: 'pending' };
+      hung = { message: '判定中' };
       shuttingDown = true;
       const exited = godotExited();
       try { process.kill(godot.pid, 'SIGSEGV'); } catch { /* 無視 */ }
@@ -207,7 +232,7 @@ export async function supervise(p) {
     sock = socketPath(p.id);
     writeSession(p.id, {
       id: p.id, name: p.name, project: p.projectDir, pid: process.pid, godotPid: godot.pid,
-      mode: p.gui ? 'gui' : 'headless', status: 'starting', startedAt: new Date().toISOString(), sock, godot: godotPath,
+      mode: p.gui ? 'gui' : 'headless', godotStart: startTimeOf(godot.pid), status: 'starting', startedAt: new Date().toISOString(), sock, godot: godotPath,
     });
 
     godot.on('exit', (code, signal) => {
@@ -229,8 +254,11 @@ export async function supervise(p) {
       die(0);
     }, p.timeoutMs);
 
-    async function shutdown() {
-      if (shuttingDown) return;
+    function shutdown() {
+      shutdownPromise ??= doShutdown();
+      return shutdownPromise;
+    }
+    async function doShutdown() {
       shuttingDown = true;
       const exited = godotExited();
       try { await bridgeRequest('quit', {}, 2000); } catch { /* 無視 */ }
@@ -261,14 +289,14 @@ export async function supervise(p) {
         if (code.length) {
           // until / report も GDScript の式として評価されるので、exec と同じ扱い（無効化と記録）にする
           if (p.noExec) throw Object.assign(new Error('このセッションは --no-exec で起動されています（--until / --report は式を評価します）'), { code: 'EXEC_DISABLED', exit: EXIT.WRONG_MODE });
-          fs.appendFileSync(path.join(sdir, 'exec.log'), `${new Date().toISOString()} step ${JSON.stringify(code)}\n`);
+          execLog(`step ${JSON.stringify(code)}`);
         }
         return forward('step', a);
       },
       input: async (a) => forward('input', a),
       exec: async (a) => {
         if (p.noExec) throw Object.assign(new Error('このセッションは --no-exec で起動されています'), { code: 'EXEC_DISABLED', exit: EXIT.WRONG_MODE });
-        fs.appendFileSync(path.join(sdir, 'exec.log'), `${new Date().toISOString()} ${JSON.stringify(a.code)}\n`);
+        execLog(JSON.stringify(a.code));
         return forward('exec', { code: a.code }, a.timeoutMs);
       },
       shot: async (a) => {
@@ -277,6 +305,7 @@ export async function supervise(p) {
       },
       stop: async () => {
         recordOnExit = true;
+        draining = true; // これ以降の新しいコマンドは受けない
         setImmediate(async () => {
           // 実行中のコマンドが終わるのを待つ（上限 10 秒）。超えたら閉じる
           for (let t = Date.now(); pending.size > 0 && Date.now() - t < 10_000;) await new Promise((r) => setTimeout(r, 50));
@@ -301,6 +330,10 @@ export async function supervise(p) {
         {
           let req;
           try { req = JSON.parse(line); } catch { return; }
+          if (draining && req.cmd !== 'ping') {
+            conn.write(`${JSON.stringify({ id: req.id, ok: false, error: { code: 'DEAD', message: 'セッションは停止中です', exit: EXIT.DEAD } })}\n`);
+            return;
+          }
           if (req.cmd !== 'ping') lastActivity = Date.now();
           try {
             const h = handlers[req.cmd];
@@ -369,6 +402,9 @@ function acquireLock(lockFile) {
       try {
         const held = JSON.parse(fs.readFileSync(lockFile, 'utf8'));
         if (isAlive(held.pid) && held.pid !== process.pid) return false;
+        // 消す直前にもう一度読み、同じ（死んだ）持ち主のときだけ消す
+        const again = JSON.parse(fs.readFileSync(lockFile, 'utf8'));
+        if (again.pid !== held.pid || again.at !== held.at) continue;
       } catch { /* 壊れた lock は残骸とみなす */ }
       fs.rmSync(lockFile, { force: true });
     }

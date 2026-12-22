@@ -4,8 +4,16 @@ import { spawn, execFileSync } from 'node:child_process';
 import { GodraError, EXIT } from './errors.js';
 
 export function findGodot(explicit) {
+  if (explicit) {
+    // 明示した場合は、見つからないときに別の Godot へ黙って切り替えない
+    try {
+      fs.accessSync(explicit, fs.constants.X_OK);
+      return explicit;
+    } catch {
+      throw new GodraError('NO_GODOT', `指定された Godot が実行できません: ${explicit}`, { exit: EXIT.USAGE, hint: '--godot のパスを確認してください（省略すると自動で探します）' });
+    }
+  }
   const candidates = [
-    explicit,
     process.env.GODRA_GODOT,
     which('godot'),
     which('godot4'),
@@ -52,4 +60,13 @@ export function runImport(godot, projectDir, env, logFile, timeoutMs = 300_000) 
       else reject(new GodraError('IMPORT_FAILED', `--import が失敗しました（code=${code ?? signal}）`, { exit: EXIT.DEAD, hint: `ログ: ${logFile}` }));
     });
   });
+}
+
+// プロセスの開始時刻（PID の使い回しを見分けるため）。取れなければ null
+export function startTimeOf(pid) {
+  try {
+    return execFileSync('ps', ['-o', 'lstart=', '-p', String(pid)], { stdio: ['ignore', 'pipe', 'ignore'] }).toString().trim() || null;
+  } catch {
+    return null;
+  }
 }

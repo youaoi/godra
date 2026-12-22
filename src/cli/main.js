@@ -3,14 +3,17 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { parseArgs } from 'node:util';
 import { spawn } from 'node:child_process';
+import { StringDecoder } from 'node:string_decoder';
 import { EXIT, GodraError } from '../core/errors.js';
 import { findProject } from '../core/project.js';
-import { sessionDir } from '../core/paths.js';
+import { sessionDir, stateDir } from '../core/paths.js';
 import { isAlive, listSessions, reapStale, readSession, stopSession } from '../core/session.js';
 import { ctlRequest } from '../core/ctl.js';
 import { amber, blue, duration, emerald } from './format.js';
 import { acquire, checkGrace, config as guiConfig, currentLease, extend as extendLease, queueList, release as releaseLease } from '../core/gui.js';
 import { parseDuration as parseDur } from '../core/time.js';
+import { setting, intOf, SETTINGS } from '../core/config.js';
+import { checkScenario } from '../core/gui.js';
 import { clean as cleanCmd, doctor as doctorCmd } from './maint.js';
 
 const HELP = `godra — エディタなしで、ワークツリーごとに Godot を動かして操作・観測する CLI
@@ -22,8 +25,8 @@ const HELP = `godra — エディタなしで、ワークツリーごとに Godo
   state [nodepath] [--group g] [--fields a,b] [--depth N] [--max N]
   find <pattern> [--type T] [--max N]
   exec '<式>' | -f file.gd | -        実行中のゲームで GDScript を実行する
-  logs [-n 50] [--since <mark>] [--errors]
-  shot [-o path] [--max-width 960] [--node path]     （--gui のセッションのみ）
+  logs [-n 50] [--since <mark>] [--errors] [-f] [--all | --max-bytes N]
+  shot [-o path [--mkdir]] [--max-width 960] [--node path]     （--gui のセッションのみ）
   gui ls | gui extend <時間>        GUI の貸出状況 / 延長
   freeze | thaw                      時間の凍結と再開（start --frozen で最初から凍結）
   step [N] [--ms M] [--until '<式>' --max-ms M] [--report '<式>']...
@@ -33,9 +36,10 @@ const HELP = `godra — エディタなしで、ワークツリーごとに Godo
   ps          起動中のセッションの一覧
   doctor      Godot・状態ディレクトリ・残骸の確認（問題があれば exit 1）
   clean [--all]   止まったセッションの残骸を journal から元に戻す（--all でログも消す）
-  mcp         stdio の MCP サーバとして動く（各コマンドを tool として公開）
+  config      設定の一覧（安全側の既定と、外し方）。優先順位: フラグ > 環境変数 > config.json > 既定
+  mcp         stdio の MCP サーバとして動く（各コマンドを tool として公開）。exec 系は既定で無効（GODRA_MCP_ALLOW_EXEC=1 で有効）
 
-start の追加: [--merge-override] 既存の override.cfg を退避して追記し、終わったら戻す／[--ttl 30m] 操作が無ければ自動で止める（0 で無効）
+start の追加: [--allow-exec] [--no-steal] [--merge-override] 既存の override.cfg を退避して追記し、終わったら戻す／[--ttl 30m] 操作が無ければ自動で止める（0 で無効）
 
 共通: --json（1 行の JSON）、-s <id|名前>（別のワークツリーを指す）
 `;
@@ -45,11 +49,11 @@ export async function main(argv) {
   try {
     if (argv[0] === '__supervise') {
       const { supervise } = await import('../supervisor/main.js');
-      await supervise(JSON.parse(argv[1]));
+      await supervise(argv[1]);
       return;
     }
     const [cmd, ...rest] = argv;
-    const commands = { start, state, find, exec, logs, freeze, thaw, step, input, shot, gui, stop, ps, doctor, clean, mcp };
+    const commands = { start, state, find, exec, logs, freeze, thaw, step, input, shot, gui, stop, ps, doctor, clean, mcp, config };
     if (!cmd || cmd === '--help' || cmd === '-h' || cmd === 'help') {
       process.stdout.write(HELP);
       return;
@@ -128,15 +132,17 @@ async function start(args) {
   const userArgs = sep >= 0 ? args.slice(sep + 1) : [];
   const { values } = parse(sep >= 0 ? args.slice(0, sep) : args, {
     scene: { type: 'string' },
-    data: { type: 'string', default: 'isolated' },
+    data: { type: 'string' },
     fresh: { type: 'boolean' },
     import: { type: 'string', default: 'auto' },
     godot: { type: 'string' },
     timeout: { type: 'string', default: '60s' },
     restart: { type: 'boolean' },
     gui: { type: 'boolean' },
-    'hang-after': { type: 'string', default: '10s' },
+    'hang-after': { type: 'string' },
     'no-exec': { type: 'boolean' },
+    'allow-exec': { type: 'boolean' },
+    'no-steal': { type: 'boolean' },
     frozen: { type: 'boolean' },
     realtime: { type: 'boolean' },
     scenario: { type: 'string' },
@@ -145,8 +151,18 @@ async function start(args) {
     wait: { type: 'string' },
     resolution: { type: 'string' },
     'merge-override': { type: 'boolean' },
-    ttl: { type: 'string', default: '30m' },
+    ttl: { type: 'string' },
   });
+  values.data ??= setting('data');
+  values['hang-after'] ??= setting('hangAfter');
+  values.ttl ??= setting('ttl');
+  values['merge-override'] ||= setting('mergeOverride');
+  // 既定を --no-exec にする設定（GODRA_NO_EXEC / config.json）を、--allow-exec で、その起動だけ外せる
+  values['no-exec'] = values['allow-exec'] ? false : values['no-exec'] || setting('exec.disable');
+  checkScenario(values.scenario);
+  if (values.scene !== undefined && !/^(res:\/\/)?[^-\s\0][^\s\0]*\.(tscn|scn)$/.test(values.scene)) {
+    throw new GodraError('USAGE', `--scene が読めません: ${JSON.stringify(values.scene)}`, { exit: EXIT.USAGE, hint: 'res://main.tscn のように、.tscn / .scn のパスを指定します（- で始まる値は Godot のオプションと混ざるので使えません）' });
+  }
   if (!['auto', 'always', 'never'].includes(values.import)) throw new GodraError('USAGE', '--import は auto|always|never', { exit: EXIT.USAGE });
 
   const proj = findProject();
@@ -163,7 +179,7 @@ async function start(args) {
   if (values.gui) {
     const grace = checkGrace(values.grace !== undefined ? Number(values.grace) : guiConfig().grace);
     lease = await acquire({
-      proj, scenario: values.scenario, grace,
+      proj, scenario: values.scenario, grace, noSteal: !!values['no-steal'] || setting('gui.noSteal'),
       expectMs: values.expect ? parseDur(values.expect, '--expect') : undefined,
       waitMs: values.wait === undefined ? 0 : parseDur(values.wait, '--wait'),
     });
@@ -193,8 +209,11 @@ async function spawnAndWait(proj, values, userArgs, lease) {
     mergeOverride: !!values['merge-override'],
     ttlMs: values.ttl === '0' ? 0 : parseDur(values.ttl, '--ttl'),
   };
-  const log = fs.openSync(path.join(sdir, 'supervisor.log'), 'a');
-  const child = spawn(process.execPath, [new URL('../../bin/godra.js', import.meta.url).pathname, '__supervise', JSON.stringify(params)], {
+  // ps に見えないよう、パラメータは 0600 のファイルで渡す（supervisor が読んですぐ消す）
+  const paramFile = path.join(sdir, `start-${nonce}.json`);
+  fs.writeFileSync(paramFile, JSON.stringify(params), { mode: 0o600 });
+  const log = fs.openSync(path.join(sdir, 'supervisor.log'), 'a', 0o600);
+  const child = spawn(process.execPath, [new URL('../../bin/godra.js', import.meta.url).pathname, '__supervise', paramFile], {
     detached: true,
     stdio: ['ignore', log, log],
   });
@@ -244,7 +263,7 @@ async function state(args) {
   const s = liveSession(proj);
   const r = await ctlRequest(s.sock, 'state', {
     path: positionals[0], group: values.group, fields: values.fields ? values.fields.split(',') : [],
-    depth: Number(values.depth), max: Number(values.max), timeoutMs: parseDuration(values.timeout, '--timeout'),
+    depth: intOf(values.depth, '--depth', { min: 0, max: 64 }), max: intOf(values.max, '--max', { min: 1, max: 10000 }), timeoutMs: parseDuration(values.timeout, '--timeout'),
   }, parseDuration(values.timeout, '--timeout') + 5000);
   const scene = r.scene ? path.basename(r.scene) : '(no scene)';
   const lines = [`${emerald(scene)} f=${r.frames} t=${r.time.toFixed(2)}s ${r.paused ? 'frozen' : 'running'} nodes=${r.nodes}`];
@@ -260,7 +279,7 @@ async function find(args) {
   const proj = target(values);
   const s = liveSession(proj);
   const r = await ctlRequest(s.sock, 'find', {
-    pattern: positionals[0] ?? '', type: values.type ?? '', max: Number(values.max), timeoutMs: parseDuration(values.timeout, '--timeout'),
+    pattern: positionals[0] ?? '', type: values.type ?? '', max: intOf(values.max, '--max', { min: 1, max: 10000 }), timeoutMs: parseDuration(values.timeout, '--timeout'),
   }, parseDuration(values.timeout, '--timeout') + 5000);
   const lines = r.matches.map((m) => `${m.path} ${blue(m.type)}`);
   if (r.total > r.matches.length) lines.push(`…+${r.total - r.matches.length} more (--max)`);
@@ -336,7 +355,7 @@ async function input(args) {
   else if (kind === 'click') {
     const [x, y] = (rest[0] ?? '').split(',').map(Number);
     if (!Number.isFinite(x) || !Number.isFinite(y)) throw new GodraError('USAGE', 'click は x,y で指定してください（例: click 120,80）', { exit: EXIT.USAGE });
-    events = [{ kind, x, y, button: Number(values.button), ...when }];
+    events = [{ kind, x, y, button: intOf(values.button, '--button', { min: 1, max: 9 }), ...when }];
   } else if (kind === 'seq') {
     const file = rest[0];
     const body = JSON.parse(file === '-' || !file ? fs.readFileSync(0, 'utf8') : fs.readFileSync(file, 'utf8'));
@@ -358,22 +377,25 @@ async function input(args) {
 }
 
 async function shot(args) {
-  const { values } = parse(args, { o: { type: 'string', short: 'o' }, 'max-width': { type: 'string' }, node: { type: 'string' }, timeout: { type: 'string', default: '15s' } });
+  const { values } = parse(args, { o: { type: 'string', short: 'o' }, mkdir: { type: 'boolean' }, 'max-width': { type: 'string' }, node: { type: 'string' }, timeout: { type: 'string', default: '15s' } });
   const proj = target(values);
   const s = liveSession(proj);
   const out = path.resolve(values.o ?? path.join(sessionDir(proj.id), 'shots', `${new Date().toISOString().replace(/[:.]/g, '-')}.png`));
-  if (values.o) {
-    if (!fs.existsSync(path.dirname(out))) throw new GodraError('USAGE', `${path.dirname(out)} がありません`, { exit: EXIT.USAGE });
+  if (values.o && !(values.mkdir || setting('shot.mkdir'))) {
+    if (!fs.existsSync(path.dirname(out))) throw new GodraError('USAGE', `${path.dirname(out)} がありません`, { exit: EXIT.USAGE, hint: '--mkdir（または GODRA_SHOT_MKDIR=1）で作れます' });
   } else {
     fs.mkdirSync(path.dirname(out), { recursive: true, mode: 0o700 });
   }
   const ms = parseDuration(values.timeout, '--timeout');
-  const r = await ctlRequest(s.sock, 'shot', { path: out, maxWidth: values['max-width'] ? Number(values['max-width']) : 0, node: values.node, timeoutMs: ms }, ms + 5000);
+  const r = await ctlRequest(s.sock, 'shot', { path: out, maxWidth: values['max-width'] ? intOf(values['max-width'], '--max-width', { min: 1, max: 16384 }) : 0, node: values.node, timeoutMs: ms }, ms + 5000);
   return { data: r, text: r.path };
 }
 
 async function gui(args) {
-  const [sub, ...rest] = args;
+  // --json や -s が前にあっても、サブコマンド（ls / extend）を取り出せるように読む
+  const first = parse(args, {}, true);
+  const sub = first.positionals[0];
+  const rest = args.filter((a, i) => !(a === sub && i === args.indexOf(sub)));
   if (sub === 'ls') {
     const l = currentLease();
     const q = queueList();
@@ -397,8 +419,6 @@ async function gui(args) {
 }
 
 // ログは godot.log を直接読む。セッションが終わったあとも読める。
-const LOG_WINDOW = 8 * 1024 * 1024; // 長いセッションでも、読むのは末尾の 8 MiB まで
-
 function readFrom(file, start) {
   const fd = fs.openSync(file, 'r');
   try {
@@ -406,7 +426,7 @@ function readFrom(file, start) {
     const from = Math.min(start, size);
     const buf = Buffer.alloc(size - from);
     fs.readSync(fd, buf, 0, buf.length, from);
-    return { text: buf.toString('utf8'), size };
+    return { buf, size };
   } finally {
     fs.closeSync(fd);
   }
@@ -426,36 +446,48 @@ const errorLines = (lines) => {
 async function logs(args) {
   const { values } = parse(args, {
     n: { type: 'string', short: 'n', default: '50' }, since: { type: 'string' }, errors: { type: 'boolean' }, follow: { type: 'boolean', short: 'f' },
+    all: { type: 'boolean' }, 'max-bytes': { type: 'string' },
   });
   const proj = target(values);
   const file = path.join(sessionDir(proj.id), 'godot.log');
   if (!fs.existsSync(file)) throw new GodraError('NO_SESSION', `${proj.name} のログがありません`, { exit: EXIT.NO_SESSION, hint: 'godra start' });
+  const n = intOf(values.n, '-n', { min: 0 });
+  const window = values.all ? Infinity : intOf(values['max-bytes'] ?? setting('logs.window'), '--max-bytes', { min: 1 });
   const size0 = fs.statSync(file).size;
-  const start = values.since !== undefined ? Number(values.since) : Math.max(0, size0 - LOG_WINDOW);
-  const { text, size } = readFrom(file, Number.isFinite(start) ? start : 0);
-  let lines = text.split('\n');
+  // --since があっても、読む量は window までに抑える（古い所は切り捨て。全部読むには --all）
+  const since = values.since !== undefined ? intOf(values.since, '--since', { min: 0 }) : 0;
+  const start = Math.max(since, Number.isFinite(window) ? size0 - window : 0, 0);
+  const { buf, size } = readFrom(file, start);
+  let lines = buf.toString('utf8').split('\n');
   if (lines.at(-1) === '') lines.pop();
   if (values.errors) lines = errorLines(lines);
-  const n = Number(values.n);
-  const cut = lines.length > n ? lines.slice(-n) : lines;
+  const cut = n === 0 ? [] : lines.length > n ? lines.slice(-n) : lines;
   if (!values.follow) return { data: { lines: cut, mark: size }, text: `${cut.join('\n')}${cut.length ? '\n' : ''}# mark=${size}` };
 
   if (process.argv.includes('--json') || process.env.GODRA_FORMAT === 'json') throw new GodraError('USAGE', '-f は --json と一緒に使えません', { exit: EXIT.USAGE });
   if (cut.length) process.stdout.write(`${cut.join('\n')}\n`);
   let mark = size;
   let carry = '';
-  for (;;) {
-    await new Promise((r) => setTimeout(r, 200));
-    const r = readFrom(file, mark);
-    mark += Buffer.byteLength(r.text);
-    carry += r.text;
+  const decoder = new StringDecoder('utf8'); // 文字の途中で切れても壊さない
+  const emit = (text) => {
+    carry += text;
     const parts = carry.split('\n');
     carry = parts.pop();
     const out = values.errors ? errorLines(parts) : parts;
     if (out.length) process.stdout.write(`${out.join('\n')}\n`);
+  };
+  for (;;) {
+    await new Promise((r) => setTimeout(r, 200));
+    let r;
+    try { r = readFrom(file, mark); } catch { break; }
+    if (r.size < mark) { mark = 0; carry = ''; continue; } // --restart などで作り直された
+    mark += r.buf.length;
+    emit(decoder.write(r.buf));
     const live = readSession(proj.id);
-    if (r.text === '' && !(live && isAlive(live.pid))) break; // セッションが終わり、読み切った
+    if (r.buf.length === 0 && !(live && isAlive(live.pid))) break; // セッションが終わり、読み切った
   }
+  emit(decoder.end());
+  if (carry) process.stdout.write(`${values.errors ? '' : carry}\n`);
   return {};
 }
 
@@ -472,6 +504,15 @@ async function doctor(args) {
 async function clean(args) {
   const { values } = parse(args, { all: { type: 'boolean' } });
   return cleanCmd({ all: !!values.all });
+}
+
+async function config(args) {
+  parse(args, {});
+  const rows = Object.entries(SETTINGS).map(([key, d]) => ({ key, env: d.env, value: setting(key), default: d.default, doc: d.doc }));
+  return {
+    data: rows,
+    text: `${rows.map((r) => `${r.key.padEnd(22)} ${String(r.value).padEnd(10)} ${r.value === r.default ? '(既定)' : amber('(変更済み)')}  ${r.env}\n    ${r.doc}`).join('\n')}\n\n優先順位: フラグ > 環境変数 > ${path.join(stateDir(), 'config.json')} > 既定値`,
+  };
 }
 
 async function mcp(args) {

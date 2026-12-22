@@ -23,7 +23,7 @@ export function socketPath(id) {
   const preferred = path.join(sessionDir(id), 'ctl.sock');
   if (Buffer.byteLength(preferred) <= 100) return preferred;
   const uid = process.getuid?.();
-  const dir = path.join('/tmp', `godra-${uid ?? 'u'}`);
+  const dir = process.env.GODRA_SOCK_DIR || path.join('/tmp', `godra-${uid ?? 'u'}`);
   fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
   // 共有の /tmp では、他人が先に作ったフォルダや symlink を使わない
   const st = fs.lstatSync(dir);
