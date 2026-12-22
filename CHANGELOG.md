@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- `godra doctor` shows the godra version.
+
 ## 0.1.2 — 2026-12-22
 
 - **Behavior change**: `input click x,y` now takes viewport coordinates (the numbers `godra state` prints) and converts them to window pixels, including the stretch scale. Previously the values were used as raw window pixels, which missed the target in headless runs (64×64 window, 1920×1080 base). `--space window` (or `space: "window"` in `seq` / MCP) restores the old behavior.

@@ -3,7 +3,7 @@ import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { findGodot } from '../core/godot.js';
 import { findProject } from '../core/project.js';
-import { stateDir, sessionDir } from '../core/paths.js';
+import { packageRoot, stateDir, sessionDir } from '../core/paths.js';
 import { isActive, listSessions, reapStale, isAlive, readSession } from '../core/session.js';
 import { retract } from '../core/inject.js';
 import { GodraError } from '../core/errors.js';
@@ -37,6 +37,7 @@ export function residue(proj) {
 export function doctor() {
   const checks = [];
   const add = (name, ok, detail, hint) => checks.push({ name, ok, detail, ...(hint && !ok ? { hint } : {}) });
+  add('godra', true, JSON.parse(fs.readFileSync(path.join(packageRoot(), 'package.json'), 'utf8')).version);
   add('node', Number(process.versions.node.split('.')[0]) >= 20, process.version, 'Node 20 以上が必要です');
   try {
     const g = findGodot();

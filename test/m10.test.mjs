@@ -67,3 +67,10 @@ test('MCP: godra_start に seed、godra_input に space がある。godra_exec �
   assert.deepEqual(TOOLS.godra_start.argv({ seed: '/x/y' }).filter((x) => x.includes('seed')), ['--seed=/x/y']);
   assert.ok(TOOLS.godra_input.argv({ kind: 'click', value: '1,2', space: 'window' }).includes('--space=window'));
 });
+
+test('doctor は godra の版を出す', () => {
+  const pkg = JSON.parse(fs.readFileSync(path.resolve('package.json'), 'utf8'));
+  const r = godra(['doctor']);
+  assert.match(r.out, new RegExp(`godra\\s+${pkg.version.replace(/\./g, '\\.')}`));
+  assert.equal(JSON.parse(godra(['doctor', '--json']).out).result.checks.find((c) => c.name === 'godra').detail, pkg.version);
+});
