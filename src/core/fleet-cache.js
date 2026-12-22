@@ -46,10 +46,13 @@ function removeSymlinks(dir) {
   }
 }
 
+// macOS の APFS clone（cp -c）の引数。srcs が複数なら、dst は既にあるフォルダ。symlink はリンクのまま複製される。
+export const cloneArgs = (srcs, dst) => ['-c', '-R', '-p', '--', ...srcs, dst];
+
 function cloneTree(src, dst) {
   if (process.platform === 'darwin') {
     try {
-      execFileSync('cp', ['-c', '-R', '-p', src, dst], { stdio: ['ignore', 'ignore', 'pipe'] });
+      execFileSync('cp', cloneArgs([src], dst), { stdio: ['ignore', 'ignore', 'pipe'] });
       return 'clone';
     } catch {
       fs.rmSync(dst, { recursive: true, force: true }); // APFS 以外（別ボリュームなど）。通常のコピーに切り替える

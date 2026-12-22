@@ -2,7 +2,9 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { spawn, spawnSync } from 'node:child_process';
+import { spawn, spawnSync, execFile } from 'node:child_process';
+import { promisify } from 'node:util';
+import { cloneArgs } from './fleet-cache.js';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { GodraError, EXIT } from './errors.js';
 import { packageRoot } from './paths.js';
@@ -82,8 +84,47 @@ async function makeWorkdir({ projectDir, skip, bin }) {
   // 利用者の config.json（exec.disable などの安全側の設定）は、ジョブの状態ディレクトリにも引き継ぐ
   const conf = path.join(process.env.GODRA_HOME || path.join(os.homedir(), '.local', 'state', 'godra'), 'config.json');
   if (fs.existsSync(conf)) fs.copyFileSync(conf, path.join(wd.home, 'config.json'));
-  await fs.promises.cp(projectDir, wd.project, { recursive: true, filter: copyFilter(projectDir, skip), mode: fs.constants.COPYFILE_FICLONE, verbatimSymlinks: true });
+  await copyProject(projectDir, wd.project, skip);
   return wd;
+}
+
+const execFileP = promisify(execFile);
+const CLONE_BATCH = 500; // 1 回の cp に渡す数（引数の長さの上限を超えないように）
+
+// 除くもの（copyFilter）を含まないフォルダは丸ごと、含むフォルダは中を 1 段ずつ clone する
+async function cloneFiltered(src, dst, filter) {
+  const dirty = async (dir) => {
+    for (const e of await fs.promises.readdir(dir, { withFileTypes: true })) {
+      const p = path.join(dir, e.name);
+      if (!filter(p) || (e.isDirectory() && await dirty(p))) return true;
+    }
+    return false;
+  };
+  await fs.promises.mkdir(dst);
+  const whole = [];
+  for (const e of await fs.promises.readdir(src, { withFileTypes: true })) {
+    const p = path.join(src, e.name);
+    if (!filter(p)) continue;
+    if (e.isDirectory() && await dirty(p)) await cloneFiltered(p, path.join(dst, e.name), filter);
+    else whole.push(p);
+  }
+  for (let i = 0; i < whole.length; i += CLONE_BATCH) await execFileP('cp', cloneArgs(whole.slice(i, i + CLONE_BATCH), `${dst}/`));
+}
+
+// --jobs の作業用コピー。macOS は APFS clone（COPYFILE_FICLONE は macOS では clone にならない）。
+// clone できないときと、ほかの OS は、通常のコピー（Linux は reflink を試す）。
+export async function copyProject(projectDir, dst, skip = []) {
+  const filter = copyFilter(projectDir, skip);
+  if (process.platform === 'darwin') {
+    try {
+      await cloneFiltered(projectDir, dst, filter);
+      return 'clone';
+    } catch {
+      await fs.promises.rm(dst, { recursive: true, force: true });
+    }
+  }
+  await fs.promises.cp(projectDir, dst, { recursive: true, filter, mode: fs.constants.COPYFILE_FICLONE, verbatimSymlinks: true });
+  return 'copy';
 }
 
 function runQuiet(bin, args, env, cwd, timeoutMs) {
