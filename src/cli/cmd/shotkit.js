@@ -260,7 +260,7 @@ async function demoCmd(args) {
     const s = requireGui(liveSession(findProject(sc.dir)), 'demo');
     const shoot = async (ms) => frames.add(downscale(await capture(s), maxWidth), ms);
     const run = async (step, i, argv) => {
-      const r = await cli(argv, { cwd: sc.dir, timeoutMs: stepTimeout });
+      const r = await cli(argv, { cwd: sc.dir, timeoutMs: stepTimeout, noExec });
       if (r.code !== 0 && !step.allowFail) throw stepError(step, i, r);
       return r.code === 0;
     };
@@ -322,7 +322,7 @@ async function storeCmd(args) {
           await take(o ? path.basename(o) : String(used.size + 1).padStart(2, '0'));
           continue;
         }
-        const r = await cli(step.argv, { cwd: sc.dir, timeoutMs: stepTimeout });
+        const r = await cli(step.argv, { cwd: sc.dir, timeoutMs: stepTimeout, noExec });
         if (r.code !== 0 && !step.allowFail) throw stepError(step, i, r);
       }
       if (!used.size) await take('final');

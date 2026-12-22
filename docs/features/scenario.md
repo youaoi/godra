@@ -81,11 +81,15 @@ const r = await runScenario(file, { cwd, env, godraBin, artifactsDir, timeoutMs,
 
 ## `--no-exec`（任意コードの実行を許さない実行）
 
-`godra run --no-exec`（`GODRA_NO_EXEC=1` / `config.json` の `exec.disable` でも）は、次のように動きます。
+`godra run --no-exec` と `godra test --no-exec`（`GODRA_NO_EXEC=1` / `config.json` の `exec.disable` でも）は、次のように動きます。
 
-- `exec`・`--until`・`--report`・`--allow-exec` を含む step があるシナリオは、**始める前に**拒否します。
-- シナリオの `start` に `--no-exec` を足します（`--allow-exec` は外します）。supervisor が、`exec: true` のコマンドを拒否します。
+- `exec`・`unit`・`--until`・`--report`・`--allow-exec` を含む step があるシナリオは、**始める前に**拒否します。
+- シナリオの `start` と、step の中の `start`（`--restart` を含む）に `--no-exec` を足します（`--allow-exec` は外します。`--` より後ろのゲームへの引数には足しません）。step が入れ子で呼ぶ `test` / `flaky` などにも引き継ぎます。
+- step の要求には「式を評価しない」の印が付きます。`-s` で別のセッションを指すなど、`--no-exec` でないセッションに届いても、supervisor が拒否します。
+- シナリオの `start` と step で、`--godot`（別の実行ファイルの指定）を使うものは拒否します。`--no-exec` でない実行では、これまでどおり使えます。
 - `start` が無いシナリオ（既存のセッションを使うもの）は拒否します。そのセッションが `--no-exec` か、確かめられないためです。
+
+**信頼できないシナリオは実行しないでください。** `--no-exec` が止めるのは、任意の GDScript の評価と、別の実行ファイルの起動です。シナリオは、ほかの godra コマンドを呼べるので、`shot -o` や `data export` でファイルを書く、`worktree rm --force` で未コミットの変更を消す、といった操作はできます。また、起動するプロジェクト自身のコードは、いつもどおり動きます。中身を読んで確かめたものだけを実行してください。
 
 MCP の `godra_run` は、`GODRA_MCP_ALLOW_EXEC=1`（または `config.json` の `mcp.allowExec`）が無い限り、常に `--no-exec` で動きます。
 

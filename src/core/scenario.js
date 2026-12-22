@@ -110,6 +110,38 @@ function runCli(argv, { cwd, env, godraBin, timeoutMs, signal }) {
   });
 }
 
+// ---- --no-exec -------------------------------------------------------------
+// --no-exec は、シナリオの中身がどう書かれていても効くようにする。3 段で守る:
+//   1. 始める前に、任意コードになる step と、別の実行ファイル（--godot）を拒否する（noExecProblem）
+//   2. step には GODRA_NO_EXEC を渡し、シナリオ内の start（入れ子の test なども含む）を --no-exec にする
+//   3. step の要求には「式を評価しない」の印が付き、どのセッションに送っても supervisor が拒否する（ctl.js）
+
+export const noExecEnv = (env) => ({ ...env, GODRA_NO_EXEC: '1', GODRA_REQUIRE_NO_EXEC: '1' });
+
+// '--' より前が godra start のオプション。後ろはゲームへの引数
+const ownArgs = (argv) => (argv.includes('--') ? argv.slice(0, argv.indexOf('--')) : argv);
+
+export function noExecStartArgs(args) {
+  const own = ownArgs(args);
+  return [...own.filter((a) => a !== '--allow-exec' && a !== '--no-exec'), '--no-exec', ...args.slice(own.length)];
+}
+
+// --no-exec で実行できないシナリオなら、理由を返す
+export function noExecProblem(sc, { needStart = true } = {}) {
+  const usesGodot = (argv) => ownArgs(argv).some((a) => a === '--godot' || a.startsWith('--godot='));
+  const godot = '別の実行ファイルの指定（--godot）は、--no-exec の実行では使えません';
+  for (const [i, { argv }] of sc.steps.entries()) {
+    // unit は、セッションを使わずにプロジェクトの GDScript を直接動かす
+    if (argv[0] === 'exec' || argv[0] === 'unit' || argv.some((a) => /^--(until|report|allow-exec)(=|$)/.test(a))) {
+      return `steps[${i}]: 任意のコードを実行する step は、--no-exec の実行では使えません（exec / unit / --until / --report / --allow-exec）`;
+    }
+    if (usesGodot(argv)) return `steps[${i}]: ${godot}`;
+  }
+  if (sc.start && usesGodot(sc.start)) return `start: ${godot}`;
+  if (needStart && sc.start === null) return '--no-exec の実行には、シナリオの start が必要です（既に動いているセッションが --no-exec で起動されたか、確かめられないため）';
+  return null;
+}
+
 // 失敗した step の説明（エラーメッセージ・表示に使う）
 export function failureText(s) {
   const lines = [`argv: godra ${s.argv.join(' ')}`, `exit: ${s.code ?? '(なし)'}`];
@@ -120,11 +152,13 @@ export function failureText(s) {
 
 // シナリオを実行する。
 // cwd: file が相対パスのときの基準（既定は process.cwd()）。step は、シナリオのあるフォルダで動く（相対パスの基準になる）。
-// keep: true なら、終わりに stop しない。noExec: 任意コードにあたるもの（exec・--until・--report・--allow-exec）を許さず、start に --no-exec を足す。
-export async function runScenario(file, { cwd = process.cwd(), env = process.env, godraBin, artifactsDir, timeoutMs = 300_000, keep = false, noExec = false, signal } = {}) {
+// keep: true なら、終わりに stop しない。noExec: 任意コードの実行と --godot を許さない（上の「--no-exec」）。
+// sessionNoExec: 呼び出し側が --no-exec で起動済みなので、start の無いシナリオも受ける。
+export async function runScenario(file, { cwd = process.cwd(), env = process.env, godraBin, artifactsDir, timeoutMs = 300_000, keep = false, noExec = false, sessionNoExec = false, signal } = {}) {
   const sc = loadScenario(path.resolve(cwd, file));
   const bin = godraBin ?? path.join(packageRoot(), 'bin', 'godra.js');
-  const stepEnv = { ...process.env, ...env, NO_COLOR: '1' };
+  const merged = { ...process.env, ...env, NO_COLOR: '1' };
+  const stepEnv = noExec ? noExecEnv(merged) : merged;
   delete stepEnv.GODRA_FORMAT; // 出力は人間向けの形で受ける
   const ctx = { cwd: sc.dir, env: stepEnv, godraBin: bin, timeoutMs, signal };
   const result = { name: sc.name, file: sc.file, ok: false, durationMs: 0, start: null, steps: [], stop: null, artifacts: [] };
@@ -136,22 +170,16 @@ export async function runScenario(file, { cwd = process.cwd(), env = process.env
     result.error = e.message;
     return finishResult();
   }
-  if (noExec) {
-    const risky = sc.steps.findIndex((s) => s.argv[0] === 'exec' || s.argv.includes('--until') || s.argv.includes('--report') || s.argv.some((a) => a.startsWith('--until=') || a.startsWith('--report=')) || s.argv.includes('--allow-exec'));
-    if (risky >= 0) {
-      result.error = `steps[${risky}]: 任意のコードを実行する step は、--no-exec の実行では使えません（exec / --until / --report / --allow-exec）`;
-      return finishResult();
-    }
-    if (sc.start === null) {
-      result.error = '--no-exec の実行には、シナリオの start が必要です（既に動いているセッションが --no-exec で起動されたか、確かめられないため）';
-      return finishResult();
-    }
+  const problem = noExec ? noExecProblem(sc, { needStart: !sessionNoExec }) : null;
+  if (problem) {
+    result.error = problem;
+    return finishResult();
   }
 
   let started = false;
   try {
     if (sc.start !== null) {
-      const startArgs = noExec ? [...sc.start.filter((a) => a !== '--allow-exec'), ...(sc.start.includes('--no-exec') ? [] : ['--no-exec'])] : sc.start;
+      const startArgs = noExec ? noExecStartArgs(sc.start) : sc.start;
       const r = await runCli(['start', ...startArgs], ctx);
       result.start = { index: -1, name: 'start', argv: ['start', ...startArgs], ok: r.code === 0, ...r };
       // 既に動いているセッション（CONFLICT）は、自分のものではないので、止めない
@@ -165,8 +193,9 @@ export async function runScenario(file, { cwd = process.cwd(), env = process.env
     for (let i = 0; i < sc.steps.length; i++) {
       const st = sc.steps[i];
       if (signal?.aborted) { result.error = '中断されました'; break; }
-      const r = await runCli(st.argv, ctx);
-      const rec = { index: i, name: stepLabel(st), argv: st.argv, ok: r.code === 0, ...(st.allowFail ? { allowFail: true } : {}), ...r };
+      const argv = noExec && st.argv[0] === 'start' ? ['start', ...noExecStartArgs(st.argv.slice(1))] : st.argv;
+      const r = await runCli(argv, ctx);
+      const rec = { index: i, name: stepLabel(st), argv, ok: r.code === 0, ...(st.allowFail ? { allowFail: true } : {}), ...r };
       result.steps.push(rec);
       if (!rec.ok && !st.allowFail) {
         result.error = `step ${i + 1}（${rec.name}）が失敗しました`;
