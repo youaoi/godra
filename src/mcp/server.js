@@ -55,14 +55,14 @@ export const TOOLS = {
     argv: (a) => ['step', ...(a.n !== undefined ? [pos(a.n)] : []), ...(a.ms ? [f('ms', a.ms)] : []), ...(a.until ? [f('until', a.until)] : []), ...(a.maxMs ? [f('max-ms', a.maxMs)] : []), ...(a.report ?? []).map((r) => f('report', r))],
   },
   godra_input: {
-    description: '入力を送る（key / action / click / text）',
-    props: { kind: { type: 'string', enum: ['key', 'action', 'click', 'text'] }, value: str('キー名・アクション名・x,y（画面座標。godra_state の座標と同じ）・文字列'), space: { type: 'string', enum: ['viewport', 'window'], description: 'click の座標系。viewport（既定）は画面座標、window はウィンドウのピクセル座標' }, at: str('いつ（例 3f, 200ms）'), hold: str('押している長さ'), thenStep: str('送ったあとに進める量（例 5f）') },
+    description: '入力を送る（key / action / click / click_node / text）。click_node はノードのパスで、その中心を押す',
+    props: { kind: { type: 'string', enum: ['key', 'action', 'click', 'click_node', 'text'] }, value: str('キー名・アクション名・x,y（画面座標。godra_state の座標と同じ）・click_node のノードのパス（/root/Main/PlayButton）・文字列'), space: { type: 'string', enum: ['viewport', 'window'], description: 'click の座標系。viewport（既定）は画面座標、window はウィンドウのピクセル座標' }, at: str('いつ（例 3f, 200ms）'), hold: str('押している長さ'), thenStep: str('送ったあとに進める量（例 5f）') },
     required: ['kind', 'value'],
     argv: (a) => ['input', pos(a.kind), pos(a.value), ...(a.space ? [f('space', a.space)] : []), ...(a.at ? [f('at', a.at)] : []), ...(a.hold ? [f('hold', a.hold)] : []), ...(a.thenStep ? [f('then-step', a.thenStep)] : [])],
   },
   godra_input_seq: {
     description: '複数の入力をまとめて送る（イベントの配列。ファイルは読まない）',
-    props: { events: { type: 'array', items: 'object', description: '各要素は { kind: key|action|click|text, key|action|x,y|text, at, hold } のオブジェクト' }, thenStep: str('送ったあとに進める量（例 5f）') },
+    props: { events: { type: 'array', items: 'object', description: '各要素は { kind: key|action|click|click_node|text, key|action|x,y|path|text, at, hold } のオブジェクト' }, thenStep: str('送ったあとに進める量（例 5f）') },
     required: ['events'],
     argv: (a) => ['input', pos('seq'), pos('-'), ...(a.thenStep ? [f('then-step', a.thenStep)] : [])],
     stdin: (a) => JSON.stringify(a.events),

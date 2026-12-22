@@ -210,7 +210,7 @@ test('MCP: 位置引数のフラグ注入・不正な型・seq・相対 cwd を�
     assert.doesNotMatch(r.content[0].text, /nope.*NO_SESSION/);
     r = (await call('godra_input', { kind: 'seq', value: '/etc/hosts' })).result;
     assert.equal(r.isError, true);
-    assert.match(r.content[0].text, /key \| action \| click \| text/);
+    assert.match(r.content[0].text, /key \| action \| click \| click_node \| text/);
     r = (await call('godra_input', { kind: 'text', value: '-hello' })).result;
     assert.ok(!r.isError, JSON.stringify(r));
     r = (await call('godra_state', { depth: 'deep' })).result;

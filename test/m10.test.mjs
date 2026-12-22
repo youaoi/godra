@@ -74,3 +74,34 @@ test('doctor は godra の版を出す', () => {
   assert.match(r.out, new RegExp(`godra\\s+${pkg.version.replace(/\./g, '\\.')}`));
   assert.equal(JSON.parse(godra(['doctor', '--json']).out).result.checks.find((c) => c.name === 'godra').detail, pkg.version);
 });
+
+test('click_node: ノードの中心を押す（拡大されていても届く）。見えない・無い・Control でないノードは理由つきのエラー、disabled は警告', () => {
+  assert.equal(godra(['start', '--frozen']).code, 0);
+  const presses = () => Number(godra(['exec', 'get_tree().current_scene.presses']).out);
+  const r = godra(['input', 'click_node', '/root/Main/Btn', '--then-step', '3']);
+  assert.equal(r.code, 0, r.err);
+  assert.match(r.out, /queued 3 ev/);
+  assert.equal(presses(), 1);
+  const c = clicks().at(-1);
+  assert.ok(Math.abs(c[0] - 500) < 2 && Math.abs(c[1] - 350) < 2, `中心 (500,350) のはずが ${c}`);
+  // disabled は警告つき（押す操作自体は送る）
+  const off = godra(['input', 'click_node', '/root/Main/Off']);
+  assert.equal(off.code, 0, off.err);
+  assert.match(off.out, /warning: \/root\/Main\/Off は disabled/);
+  // エラー
+  assert.match(godra(['input', 'click_node', '/root/Main/Hid']).err, /NOT_VISIBLE/);
+  assert.match(godra(['input', 'click_node', '/root/Main/Nope']).err, /NODE_NOT_FOUND/);
+  assert.match(godra(['input', 'click_node', '/root/Main/Hud']).err, /NOT_CLICKABLE/);
+  assert.equal(godra(['input', 'click_node', 'Btn']).code, 2);
+  assert.equal(presses(), 1, '失敗したものは押されていない');
+});
+
+test('click_node は seq からも使える。MCP の kind にもある', async () => {
+  assert.equal(godra(['start', '--frozen']).code, 0);
+  const seq = path.join(root, 'cn.json');
+  fs.writeFileSync(seq, JSON.stringify([{ kind: 'click_node', path: '/root/Main/Btn' }]));
+  assert.equal(godra(['input', 'seq', seq, '--then-step', '3']).code, 0);
+  assert.equal(Number(godra(['exec', 'get_tree().current_scene.presses']).out), 1);
+  const { TOOLS } = await import('../src/mcp/server.js');
+  assert.ok(TOOLS.godra_input.props.kind.enum.includes('click_node'));
+});

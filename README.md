@@ -59,7 +59,7 @@ godra data export ./seed          # copies the isolated HOME (includes user://)
 godra start --seed ./seed         # every start begins from a clean copy of it
 ```
 
-`input click x,y` takes **viewport coordinates** (the same numbers `godra state` prints, so `global_position`/`size` can be used as is). godra converts them to window pixels, which matters because headless windows are tiny (64×64) while the game is stretched to its base resolution. Use `--space window` to pass raw window pixels, and read the `warning:` line when a click lands outside the window.
+`input click x,y` takes **viewport coordinates** (the same numbers `godra state` prints, so `global_position`/`size` can be used as is). godra converts them to window pixels, which matters because headless windows are tiny (64×64) while the game is stretched to its base resolution. `input click_node /root/Main/PlayButton` clicks the centre of a Control by its node path, so you do not have to look up or convert coordinates (it fails with a reason if the node is missing, hidden, not a `CanvasItem`, or inside a SubViewport, and warns if it is disabled). Use `--space window` to pass raw window pixels, and read the `warning:` line when a click lands outside the window.
 
 Seeds are OS-specific and may contain personal data from your game; keep them out of the repository. `--seed` only works with the default `--data isolated`.
 

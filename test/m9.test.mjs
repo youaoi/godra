@@ -95,3 +95,20 @@ test('data export: 隔離データがまだ無いなら NO_DATA。data path は�
   assert.equal(godra(['data', 'export', path.join(root, 'o')], B).code, 3);
   assert.match(godra(['data', 'path'], B).out, /data/);
 });
+
+test('data export は既定で軽量版（shader_cache / vulkan / logs を除く）。--full で全部', () => {
+  assert.equal(godra(['start']).code, 0);
+  const mk = 'for d in ["shader_cache", "vulkan", "logs", "saves"]:\n\tDirAccess.make_dir_recursive_absolute("user://" + d)\n\tvar f = FileAccess.open("user://" + d + "/x.txt", FileAccess.WRITE)\n\tf.store_string("x")\n\tf.close()\nreturn 1';
+  assert.equal(godra(['exec', mk]).code, 0);
+  assert.equal(godra(['stop']).code, 0);
+  const has = (dir, name) => fs.readdirSync(dir, { recursive: true }).some((p) => p.split(path.sep).includes(name));
+  const slim = path.join(root, 'slim');
+  const full = path.join(root, 'full');
+  const r = godra(['data', 'export', slim]);
+  assert.equal(r.code, 0, r.err);
+  assert.match(r.out, /軽量|キャッシュとログは除外/);
+  assert.ok(has(slim, 'saves'), 'セーブは残る');
+  for (const d of ['shader_cache', 'vulkan', 'logs']) assert.ok(!has(slim, d), `${d} は除く`);
+  assert.equal(godra(['data', 'export', full, '--full']).code, 0);
+  for (const d of ['shader_cache', 'vulkan', 'logs', 'saves']) assert.ok(has(full, d), `--full には ${d} が入る`);
+});

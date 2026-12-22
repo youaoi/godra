@@ -48,7 +48,7 @@ godra data export ./seed          # 隔離した HOME（user:// を含む）を�
 godra start --seed ./seed         # 毎回、このコピーのきれいな複製から始まります
 ```
 
-`input click x,y` の座標は、**画面（ビューポート）座標**です。`godra state` が返す数値（`global_position` や `size`）と同じなので、そのまま使えます。headless のウィンドウは 64×64 と小さく、ゲームは基準解像度に引き伸ばされるため、godra がウィンドウのピクセルに換算して注入します。ウィンドウのピクセルをそのまま渡したいときは `--space window` を使います。座標がウィンドウの外に出ると `warning:` の行が出ます。
+`input click x,y` の座標は、**画面（ビューポート）座標**です。`godra state` が返す数値（`global_position` や `size`）と同じなので、そのまま使えます。headless のウィンドウは 64×64 と小さく、ゲームは基準解像度に引き伸ばされるため、godra がウィンドウのピクセルに換算して注入します。ノードのパスで押す `input click_node /root/Main/PlayButton` もあります。Control の中心を押すので、座標を調べて換算する必要がありません（ノードが無い、見えない、`CanvasItem` でない、SubViewport の中にある場合は、理由つきのエラーになります。disabled のときは警告が出ます）。ウィンドウのピクセルをそのまま渡したいときは `--space window` を使います。座標がウィンドウの外に出ると `warning:` の行が出ます。
 
 シードは OS ごとに別物で、ゲームの個人データを含むことがあります。リポジトリには入れないでください。`--seed` は、既定の `--data isolated` でだけ使えます。
 

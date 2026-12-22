@@ -23,7 +23,7 @@ const HELP = `godra — エディタなしで、ワークツリーごとに Godo
 
   start [--gui [--scenario <名前>] [--expect 3m] [--grace 1.2] [--wait 30s] [--resolution WxH]] [--scene res://x.tscn] [--data isolated|shared|<dir>] [--fresh] [--seed <dir>]
         [--import auto|always|never] [--godot <path>] [--timeout 60s] [--restart] [-- ゲームへの引数]
-  data path | data export <dir> [--force]   隔離したユーザーデータ（user:// を含む HOME）の場所 / 取り出し。取り出したものは start --seed で入れられる
+  data path | data export <dir> [--force] [--full]   隔離したユーザーデータ（user:// を含む HOME）の場所 / 取り出し。取り出したものは start --seed で入れられる（既定は shader_cache / vulkan / logs を除く軽量版）
   state [nodepath] [--group g] [--fields a,b] [--depth N] [--max N]
   find <pattern> [--type T] [--max N]
   exec '<式>' | -f file.gd | -        実行中のゲームで GDScript を実行する
@@ -32,7 +32,7 @@ const HELP = `godra — エディタなしで、ワークツリーごとに Godo
   gui ls | gui extend <時間>        GUI の貸出状況 / 延長
   freeze | thaw                      時間の凍結と再開（start --frozen で最初から凍結）
   step [N] [--ms M] [--until '<式>' --max-ms M] [--report '<式>']...
-  input key <Key> | action <name> | click x,y（画面座標。--space window でウィンドウのピクセル） | text "<str>" | seq <file|->
+  input key <Key> | action <name> | click x,y（画面座標。--space window でウィンドウのピクセル） | click_node <nodepath>（Control の中心を押す） | text "<str>" | seq <file|->
         [--at 3f] [--hold 2f|200ms] [--button N] [--then-step N]
   stop [--force] [--all]
   ps          起動中のセッションの一覧
@@ -300,7 +300,7 @@ function flatten(info, indent, lines) {
 
 // godra data path | export <dir> : このワークツリーの隔離したユーザーデータ（HOME）を扱う
 async function data(args) {
-  const { values, positionals } = parse(args, { force: { type: 'boolean' } }, true);
+  const { values, positionals } = parse(args, { force: { type: 'boolean' }, full: { type: 'boolean' } }, true);
   const [sub, dest] = positionals;
   const proj = target(values);
   const home = dataHome(proj.id);
@@ -312,10 +312,12 @@ async function data(args) {
     if (!values.force && fs.readdirSync(out).length > 0) throw new GodraError('EXISTS', `出力先が空ではありません: ${out}`, { exit: EXIT.CONFLICT, hint: '--force で上書きします（中身は消えます）' });
     fs.rmSync(out, { recursive: true, force: true });
   }
-  fs.cpSync(home, out, { recursive: true, filter: (src) => !fs.lstatSync(src).isSymbolicLink() });
+  // 既定は軽量版: 作り直せるキャッシュとログ（shader_cache / vulkan / logs）を除く。--full で全部入れる
+  const SLIM_SKIP = new Set(['shader_cache', 'vulkan', 'logs']);
+  fs.cpSync(home, out, { recursive: true, filter: (src) => !fs.lstatSync(src).isSymbolicLink() && (values.full || !SLIM_SKIP.has(path.basename(src))) });
   const live = readSession(proj.id);
   const note = live && isAlive(live.pid) ? '（起動中のため、書き込み途中のファイルが含まれる可能性があります。止めてから取り出すと確実です）' : '';
-  return { data: { path: out }, text: `exported ${out}${note ? ` ${note}` : ''}` };
+  return { data: { path: out }, text: `exported ${out}${values.full ? ' (full)' : ' (キャッシュとログは除外。--full で全部)'}${note ? ` ${note}` : ''}` };
 }
 
 async function state(args) {
@@ -417,7 +419,10 @@ async function input(args) {
   if (kind === 'key') events = [{ kind, key: rest[0], ...when }];
   else if (kind === 'action') events = [{ kind, action: rest[0], ...when }];
   else if (kind === 'text') events = [{ kind, text: rest.join(' '), ...when }];
-  else if (kind === 'click') {
+  else if (kind === 'click_node') {
+    if (!rest[0] || !rest[0].startsWith('/')) throw new GodraError('USAGE', 'click_node はノードのパスで指定してください（例: click_node /root/Main/PlayButton）', { exit: EXIT.USAGE, hint: 'godra find <pattern> で探せます' });
+    events = [{ kind, path: rest[0], button: intOf(values.button, '--button', { min: 1, max: 9 }), ...when }];
+  } else if (kind === 'click') {
     const parts = (rest[0] ?? '').split(',');
     const [x, y] = parts.map((v) => (v.trim() === '' ? NaN : Number(v)));
     if (parts.length !== 2 || !Number.isFinite(x) || !Number.isFinite(y)) throw new GodraError('USAGE', 'click は x,y で指定してください（例: click 120,80）', { exit: EXIT.USAGE });
@@ -428,8 +433,8 @@ async function input(args) {
     try { body = JSON.parse(file === '-' || !file ? fs.readFileSync(0, 'utf8') : fs.readFileSync(file, 'utf8')); } catch (e) {
       throw new GodraError('USAGE', `seq の JSON を読めません（${e.message}）`, { exit: EXIT.USAGE });
     }
-    if (!Array.isArray(body) || body.some((e) => typeof e !== 'object' || e === null || Array.isArray(e) || !['key', 'action', 'click', 'text'].includes(e.kind))) {
-      throw new GodraError('USAGE', 'seq は { kind: key|action|click|text, … } の配列です', { exit: EXIT.USAGE });
+    if (!Array.isArray(body) || body.some((e) => typeof e !== 'object' || e === null || Array.isArray(e) || !['key', 'action', 'click', 'click_node', 'text'].includes(e.kind))) {
+      throw new GodraError('USAGE', 'seq は { kind: key|action|click|click_node|text, … } の配列です', { exit: EXIT.USAGE });
     }
     for (const e of body) {
       for (const k of ['at', 'hold']) {
@@ -443,7 +448,7 @@ async function input(args) {
     }
     events = body.map((e) => ({ ...e, ...(e.at !== undefined ? { at: typeof e.at === 'object' ? e.at : parseWhen(e.at, 'at') } : {}), ...(e.hold !== undefined ? { hold: typeof e.hold === 'object' ? e.hold : parseWhen(e.hold, 'hold') } : {}) }));
   } else {
-    throw new GodraError('USAGE', 'input は key | action | click | text | seq のどれかです', { exit: EXIT.USAGE, hint: 'godra --help' });
+    throw new GodraError('USAGE', 'input は key | action | click | click_node | text | seq のどれかです', { exit: EXIT.USAGE, hint: 'godra --help' });
   }
   if (events.some((e) => (e.kind === 'key' && !e.key) || (e.kind === 'action' && !e.action))) {
     throw new GodraError('USAGE', '入力の対象（キー名・アクション名）がありません', { exit: EXIT.USAGE });

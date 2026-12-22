@@ -7,9 +7,11 @@ var jumps := 0
 var held := 0
 var keys_seen: Array = []
 var clicks: Array = []
+var presses := 0
 
 func _ready() -> void:
 	add_to_group("godra_watch")
+	$Btn.pressed.connect(func(): presses += 1)
 
 func _process(_delta: float) -> void:
 	ticks += 1

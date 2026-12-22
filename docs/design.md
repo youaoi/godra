@@ -340,11 +340,17 @@ neon と Astra が使えなかったため、最終監査は Claude Fable 5.2 �
 
 **対応しないもの**: `m2` の凍結中 CPU のテストは、Linux では `ps %cpu` が起動からの平均になるため、遅い環境でゆらぐことがあります（CI は `GODRA_SKIP_GUI=1` の `test:fast`）。
 
+### 7.8 0.1.2 のあと（未リリース）
+
+- **`click_node <path>`**: ノードの中心（`get_global_transform_with_canvas() * size/2`、画面座標）を、座標の換算つきで押す。位置は、送った時点のもの（`--at` で遅らせても変わらない）。ルートの Viewport に属さないノード（SubViewport 内）は `NOT_IN_ROOT_VIEWPORT`、`CanvasItem` でないものは `NOT_CLICKABLE`、見えないものは `NOT_VISIBLE`、無ければ `NODE_NOT_FOUND`。disabled や `mouse_filter=IGNORE` は、押す操作は送ったうえで警告する。
+- **`data export` の軽量化**: 既定で `shader_cache` / `vulkan` / `logs` を除く（作り直せるため）。`--full` で全部。実プロジェクトで 3.4 MB のうち 3.4 MB がシェーダキャッシュだった。
+- **`doctor`** が godra の版を出す。
+
 ### 7.7 0.1.2 の追加
 
 - **click の座標系**: これまで click は、渡した値をそのままウィンドウ座標として注入していた。headless のウィンドウは 64×64 で、ゲームは基準解像度（例 1920×1080）に拡大されるため、画面座標を渡すと画面の外を押していた（エラーも出ない）。既定を画面（ビューポート）座標にして、`root.get_final_transform() * pos` でウィンドウ座標に直してから注入する。`godra state` の座標と同じ数値がそのまま使える。従来の動きは `--space window`。**既定の変更なので、CHANGELOG に明記**。範囲外は警告（`warnings`）を返す。
 - MCP の `godra_start` に `seed`、`godra_input` に `space` を公開した。`data export` は任意のパスに書くので MCP には出さない。
-- 見送り: ノードを指定して押す `click_node`（設計が増えるので、必要になってから）。
+- `click_node` は 0.1.2 では見送ったが、ユーザーの要望で次の版に入れる（下の §7.8）。
 
 ### 7.6 0.1.1 の追加
 

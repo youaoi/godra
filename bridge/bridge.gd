@@ -579,16 +579,37 @@ func _queue_input(id, args: Dictionary) -> void:
 				a2.pressed = false
 				staged.append({"at": base, "ev": a1})
 				staged.append({"at": base + hold, "ev": a2})
-			"click":
+			"click", "click_node":
 				var pos := Vector2(float(spec.get("x", 0)), float(spec.get("y", 0)))
+				var label := "click %s,%s" % [_num(pos.x), _num(pos.y)]
 				# 既定は「画面（ビューポート）座標」。godra_state の座標と同じで、stretch の拡大を含めてウィンドウ座標へ直す。
 				# space=window のときだけ、渡した値をそのまま使う
 				var space := str(spec.get("space", "viewport"))
+				if str(spec.get("kind", "")) == "click_node":
+					# ノードの中心（画面座標）を、いま計算する（--at で遅らせても、押す位置は送った時点のもの）
+					var np := str(spec.get("path", ""))
+					var cn := get_node_or_null(np)
+					if cn == null:
+						return _err(id, "NODE_NOT_FOUND", "ノードが見つかりません: %s" % np, "godra find <pattern> で探せます")
+					if not (cn is CanvasItem):
+						return _err(id, "NOT_CLICKABLE", "%s は Control / Node2D ではありません（%s）" % [np, cn.get_class()], "押したい Control のパスを指定してください")
+					if cn.get_viewport() != get_tree().root:
+						return _err(id, "NOT_IN_ROOT_VIEWPORT", "%s は SubViewport の中にあります" % np, "SubViewport 内のノードは、画面座標を調べて click x,y で押してください")
+					if not (cn as CanvasItem).is_visible_in_tree():
+						return _err(id, "NOT_VISIBLE", "%s は表示されていません（自分か親が visible=false）" % np, "押せる状態になってから、もう一度")
+					var local_center := (cn as Control).size / 2.0 if cn is Control else Vector2.ZERO
+					pos = (cn as CanvasItem).get_global_transform_with_canvas() * local_center
+					space = "viewport"
+					label = "click_node %s（中心 %s,%s）" % [np, _num(pos.x), _num(pos.y)]
+					if cn is BaseButton and (cn as BaseButton).disabled:
+						warnings.append("%s は disabled です（押しても反応しません）" % np)
+					elif cn is Control and (cn as Control).mouse_filter == Control.MOUSE_FILTER_IGNORE:
+						warnings.append("%s は mouse_filter=IGNORE です（押しても届きません）" % np)
 				if space != "window":
 					pos = get_tree().root.get_final_transform() * pos
 				var wsz := Vector2(get_tree().root.size)
 				if pos.x < 0.0 or pos.y < 0.0 or pos.x > wsz.x or pos.y > wsz.y:
-					warnings.append("click %s,%s はウィンドウの外です（座標系=%s。ウィンドウ %dx%d、画面 %dx%d、画面→ウィンドウの倍率 %.4f）" % [_num(float(spec.get("x", 0))), _num(float(spec.get("y", 0))), space, int(wsz.x), int(wsz.y), int(get_tree().root.get_visible_rect().size.x), int(get_tree().root.get_visible_rect().size.y), get_tree().root.get_final_transform().get_scale().x])
+					warnings.append("%s はウィンドウの外です（座標系=%s。ウィンドウ %dx%d、画面 %dx%d、画面→ウィンドウの倍率 %.4f）" % [label, space, int(wsz.x), int(wsz.y), int(get_tree().root.get_visible_rect().size.x), int(get_tree().root.get_visible_rect().size.y), get_tree().root.get_final_transform().get_scale().x])
 				var btn := int(spec.get("button", 1))
 				var mv := InputEventMouseMotion.new()
 				mv.position = pos
