@@ -1,0 +1,11 @@
+{
+  "godra": 1,
+  "name": "scripterror",
+  "start": ["--frozen"],
+  "steps": [
+    ["input", "key", "A", "--then-step", "3"],
+    ["input", "key", "S", "--then-step", "3"],
+    ["input", "key", "E", "--then-step", "3"],
+    ["input", "key", "A", "--then-step", "3"]
+  ]
+}

@@ -187,7 +187,7 @@ async function runOne(sc, ctx) {
       let timer;
       const guard = new Promise((resolve) => { timer = setTimeout(() => resolve({ ok: false, error: `タイムアウトしました（${Math.round(opts.timeoutMs / 1000)}s）`, steps: [] }), limit); });
       try {
-        raw = await Promise.race([mod.runScenario(file, { cwd, env, godraBin: opts.godraBin, artifactsDir: adir, timeoutMs: opts.timeoutMs }), guard]);
+        raw = await Promise.race([mod.runScenario(file, { cwd, env, godraBin: opts.godraBin, artifactsDir: adir, timeoutMs: opts.timeoutMs, noExec: !!opts.noExec }), guard]);
       } finally {
         clearTimeout(timer);
       }
@@ -230,7 +230,7 @@ function writeFailureFiles(r, dir) {
 
 // ---- 全体 ----------------------------------------------------------------------
 
-// scenarios: discover() の結果。opts: { projectDir, jobs, retries, bail, timeoutMs, artifactsDir, originCwd, onResult }
+// scenarios: discover() の結果。opts: { projectDir, jobs, retries, bail, timeoutMs, artifactsDir, originCwd, onResult, noExec }
 export async function runSuite(scenarios, opts) {
   const mod = await loadScenarioModule();
   const godraBin = path.join(packageRoot(), 'bin', 'godra.js');
