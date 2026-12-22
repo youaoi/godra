@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawn, spawnSync, execFileSync } from 'node:child_process';
+import { pathToFileURL } from 'node:url';
 
 const skipGui = process.env.GODRA_SKIP_GUI === '1' ? 'GODRA_SKIP_GUI=1' : false;
 const BIN = path.resolve('bin/godra.js');
@@ -22,9 +23,17 @@ const godra = (args, cwd = A, extraEnv = {}, input) => {
 const git = (cwd, args) => execFileSync('git', ['-C', cwd, '-c', 'user.email=t@t', '-c', 'user.name=t', ...args]).toString().trim();
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-function mcpClient(extraEnv = {}) {
-  const child = spawn(process.execPath, [BIN, 'mcp'], { cwd: root, env: { ...baseEnv, ...extraEnv }, stdio: ['pipe', 'pipe', 'inherit'] });
+function mcpClient(extraEnv = {}, nodeArgs = []) {
+  const child = spawn(process.execPath, [...nodeArgs, BIN, 'mcp'], { cwd: root, env: { ...baseEnv, ...extraEnv }, stdio: ['pipe', 'pipe', 'inherit'] });
   const pending = new Map();
+  let gone = null;
+  // サーバが落ちたら、応答を待ち続けず、その場で失敗にする（後続のテストまで取り消されないように）
+  child.on('close', (code, sig) => {
+    gone = new Error(`MCP サーバが終了しました（exit ${code ?? sig}）`);
+    for (const p of pending.values()) p.reject(gone);
+    pending.clear();
+  });
+  child.stdin.on('error', () => { /* 終了は close で扱う */ });
   let buf = '';
   child.stdout.on('data', (d) => {
     buf += d;
@@ -32,13 +41,15 @@ function mcpClient(extraEnv = {}) {
     while ((i = buf.indexOf('\n')) >= 0) {
       const m = JSON.parse(buf.slice(0, i));
       buf = buf.slice(i + 1);
-      pending.get(m.id)?.(m);
+      pending.get(m.id)?.resolve(m);
+      pending.delete(m.id);
     }
   });
   let n = 0;
-  const rpc = (method, params) => new Promise((resolve) => {
+  const rpc = (method, params) => new Promise((resolve, reject) => {
+    if (gone) return reject(gone);
     const id = ++n;
-    pending.set(id, resolve);
+    pending.set(id, { resolve, reject });
     child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', id, method, params })}\n`);
   });
   return { rpc, call: (name, args) => rpc('tools/call', { name, arguments: { cwd: A, ...args } }).then((m) => m.result), close: () => child.stdin.end() };
@@ -253,6 +264,34 @@ test('MCP: 相対 cwd は既定で拒否。GODRA_MCP_ALLOW_RELATIVE_CWD=1 で MC
   try {
     const r = await c.rpc('tools/call', { name: 'godra_ps', arguments: { cwd: rel } });
     assert.ok(!r.result.isError, JSON.stringify(r));
+  } finally { c.close(); }
+});
+
+test('MCP: CLI が stdin を読まずに先に終わっても、サーバは落ちない（EPIPE）', async () => {
+  // 混んだ CI では、spawn のあと stdin を閉じる前に、CLI が終わることがある。spawn の直後に待たせて、毎回その順にする
+  const preload = path.join(root, 'slow-after-spawn.mjs');
+  fs.writeFileSync(preload, `
+import cp from 'node:child_process';
+import { syncBuiltinESMExports } from 'node:module';
+const { spawn } = cp;
+cp.spawn = (...args) => {
+  const child = spawn(...args);
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 3000);
+  return child;
+};
+syncBuiltinESMExports();
+`);
+  const c = mcpClient({}, ['--import', pathToFileURL(preload).href]);
+  try {
+    for (let i = 0; i < 2; i++) {
+      const r = await c.call('godra_ps', {});
+      assert.ok(!r.isError, JSON.stringify(r));
+    }
+    // stdin で渡す tool でも、CLI が読む前に失敗して終わることがある（ここはセッションが無い）
+    const seq = await c.call('godra_input_seq', { events: [{ kind: 'key', key: 'Space' }] });
+    assert.equal(seq.isError, true, JSON.stringify(seq));
+    assert.match(seq.content[0].text, /exit 3/);
+    assert.deepEqual((await c.rpc('ping', {})).result, {});
   } finally { c.close(); }
 });
 
