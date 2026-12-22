@@ -17,7 +17,7 @@ const A = path.join(root, 'a');
 const B = path.join(root, 'b');
 const godra = (args, cwd = A, input) => {
   const r = spawnSync(process.execPath, [BIN, ...args], { cwd, env, encoding: 'utf8', timeout: 400_000, input });
-  return { code: r.status, out: r.stdout.trim(), err: r.stderr.trim() };
+  return { code: r.status, out: (r.stdout ?? '').trim(), err: (r.stderr ?? '').trim() };
 };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const scenarios = () => JSON.parse(fs.readFileSync(path.join(state, 'scenarios.json'), 'utf8'));
@@ -56,7 +56,7 @@ before(() => {
   git(A, ['init', '-q', '-b', 'main']); git(A, ['add', '-A']); git(A, ['commit', '-qm', 'init']);
   git(A, ['worktree', 'add', '-q', '-b', 'b', B]);
 });
-after(() => { godra(['stop', '--force'], A); godra(['stop', '--force'], B); fs.rmSync(root, { recursive: true, force: true }); });
+after(() => { if (!skip) { godra(['stop', '--force'], A); godra(['stop', '--force'], B); } fs.rmSync(root, { recursive: true, force: true }); });
 
 test('--grace が範囲外なら exit 2', { skip }, () => {
   assert.equal(godra(['start', '--gui', '--grace', '5']).code, 2);
