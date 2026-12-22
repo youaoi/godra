@@ -335,12 +335,25 @@ func _fmt_errors(errors: Array) -> String:
 	return "\n".join(lines)
 
 
+# 文らしい（式として読むと必ず失敗する）コードか。先に式として読むと、そのたびに godot.log へ Parse Error が出るので、見分ける
+func _looks_like_statement(code: String) -> bool:
+	if code.contains("\n"):
+		return true
+	var re := RegEx.new()
+	re.compile("^\\s*(var|const|for|while|if|elif|else|match|return|pass|break|continue|assert)\\b|^\\s*[\\w.\\[\\]\"']+\\s*([-+*/|&^%]|<<|>>)?=(?!=)")
+	return re.search(code) != null
+
+
 func _exec(code: String) -> Dictionary:
-	var c := _compile(code, true)
+	var stmt_first := _looks_like_statement(code)
+	var c := _compile(code, not stmt_first)
 	if not c["ok"]:
-		var c2 := _compile(code, false)
+		var c2 := _compile(code, stmt_first)
 		if not c2["ok"]:
-			var errs: Array = c2["errors"] if not (c2["errors"] as Array).is_empty() else c["errors"]
+			# 文として読んだ側のエラーを見せる（式として読むのは、文でなかったときの保険）
+			var stmt_c: Dictionary = c if stmt_first else c2
+			var expr_c: Dictionary = c2 if stmt_first else c
+			var errs: Array = stmt_c["errors"] if not (stmt_c["errors"] as Array).is_empty() else expr_c["errors"]
 			return {"error": {"code": "COMPILE_ERROR", "message": _fmt_errors(errs) if not errs.is_empty() else "コンパイルできません"}}
 		c = c2
 	var obj = c["script"].new()

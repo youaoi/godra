@@ -40,6 +40,16 @@ godra start --gui --scenario smoke --restart && godra shot -o out.png
 godra stop
 ```
 
+用意したゲームの状態から始めたいとき（初回のダイアログを済ませた状態、セーブデータなど）は、隔離したユーザーデータを一度取り出して使い回せます。
+
+```sh
+godra start && …初回の画面を進める… && godra stop
+godra data export ./seed          # 隔離した HOME（user:// を含む）をコピーします
+godra start --seed ./seed         # 毎回、このコピーのきれいな複製から始まります
+```
+
+シードは OS ごとに別物で、ゲームの個人データを含むことがあります。リポジトリには入れないでください。`--seed` は、既定の `--data isolated` でだけ使えます。
+
 全コマンドは `godra --help`、不調のときは `godra doctor` を見てください。`godra mcp` は、同じコマンドを stdio の MCP サーバーとして公開します。
 
 godra がプロジェクトに足したものは、残りません。`override.cfg` とブリッジのシンボリックリンクは、ゲームが hello を返すまでしか存在せず、godra 自身のファイルが `git status` に出ることもありません。ただし、次の 2 点に注意してください。

@@ -98,7 +98,13 @@ export async function supervise(arg) {
 
   try {
     const godotPath = findGodot(p.godot);
-    if (p.fresh && p.data === 'isolated') fs.rmSync(dataHome(p.id), { recursive: true, force: true });
+    if ((p.fresh || p.seed) && p.data === 'isolated') fs.rmSync(dataHome(p.id), { recursive: true, force: true });
+    if (p.seed && p.data === 'isolated') {
+      // seed は読み取りだけ。毎回きれいなコピーから始める（シンボリックリンクは持ち込まない）
+      fs.mkdirSync(path.dirname(dataHome(p.id)), { recursive: true, mode: 0o700 });
+      fs.cpSync(p.seed, dataHome(p.id), { recursive: true, filter: (src) => !fs.lstatSync(src).isSymbolicLink() });
+      fs.chmodSync(dataHome(p.id), 0o700);
+    }
     const env = p.data === 'shared' ? { ...process.env } : isolatedEnv(p.data === 'isolated' ? dataHome(p.id) : path.resolve(p.data));
 
     // --- import（注入より前に）

@@ -7,7 +7,7 @@ import { spawn } from 'node:child_process';
 import { StringDecoder } from 'node:string_decoder';
 import { EXIT, GodraError } from '../core/errors.js';
 import { findProject } from '../core/project.js';
-import { packageRoot, sessionDir, stateDir } from '../core/paths.js';
+import { dataHome, packageRoot, sessionDir, stateDir } from '../core/paths.js';
 import { isAlive, listSessions, reapStale, readSession, stopSession } from '../core/session.js';
 import { ctlRequest } from '../core/ctl.js';
 import { amber, blue, duration, emerald } from './format.js';
@@ -21,8 +21,9 @@ const HELP = `godra — エディタなしで、ワークツリーごとに Godo
 
 使い方: godra <コマンド> [オプション]
 
-  start [--gui [--scenario <名前>] [--expect 3m] [--grace 1.2] [--wait 30s] [--resolution WxH]] [--scene res://x.tscn] [--data isolated|shared|<dir>] [--fresh]
+  start [--gui [--scenario <名前>] [--expect 3m] [--grace 1.2] [--wait 30s] [--resolution WxH]] [--scene res://x.tscn] [--data isolated|shared|<dir>] [--fresh] [--seed <dir>]
         [--import auto|always|never] [--godot <path>] [--timeout 60s] [--restart] [-- ゲームへの引数]
+  data path | data export <dir> [--force]   隔離したユーザーデータ（user:// を含む HOME）の場所 / 取り出し。取り出したものは start --seed で入れられる
   state [nodepath] [--group g] [--fields a,b] [--depth N] [--max N]
   find <pattern> [--type T] [--max N]
   exec '<式>' | -f file.gd | -        実行中のゲームで GDScript を実行する
@@ -45,6 +46,21 @@ start の追加: [--allow-exec] [--no-steal | --steal] [--merge-override | --no-
 共通: --json（1 行の JSON）、-s <id|名前>（別のワークツリーを指す）
 `;
 
+// HELP から、そのコマンドの行（と続きの行）だけを取り出す
+function commandHelp(cmd) {
+  const lines = HELP.split('\n');
+  const out = [];
+  let on = false;
+  for (const l of lines) {
+    if (new RegExp(`^  ${cmd}( |$)`).test(l)) { on = true; out.push(l); continue; }
+    if (on && /^ {8}\S/.test(l)) { out.push(l); continue; }
+    on = false;
+  }
+  if (cmd === 'start') out.push('', ...lines.filter((l) => l.startsWith('start の追加')));
+  out.push('', ...lines.filter((l) => l.startsWith('共通:')));
+  return `${out.join('\n')}\n`;
+}
+
 export async function main(argv) {
   const own = argv.includes('--') ? argv.slice(0, argv.indexOf('--')) : argv; // -- の後ろはゲームへの引数
   const wantJson = own.includes('--json') || process.env.GODRA_FORMAT === 'json';
@@ -55,9 +71,13 @@ export async function main(argv) {
       return;
     }
     const [cmd, ...rest] = argv;
-    const commands = { start, state, find, exec, logs, freeze, thaw, step, input, shot, gui, stop, ps, doctor, clean, mcp, config };
+    const commands = { start, data, state, find, exec, logs, freeze, thaw, step, input, shot, gui, stop, ps, doctor, clean, mcp, config };
     if (!cmd || cmd === '--help' || cmd === '-h' || cmd === 'help') {
       process.stdout.write(HELP);
+      return;
+    }
+    if (commands[cmd] && rest.slice(0, rest.indexOf('--') < 0 ? rest.length : rest.indexOf('--')).some((a) => a === '--help' || a === '-h')) {
+      process.stdout.write(commandHelp(cmd));
       return;
     }
     if (cmd === '--version' || cmd === '-v') {
@@ -136,6 +156,7 @@ async function start(args) {
   const { values } = parse(sep >= 0 ? args.slice(0, sep) : args, {
     scene: { type: 'string' },
     data: { type: 'string' },
+    seed: { type: 'string' },
     fresh: { type: 'boolean' },
     import: { type: 'string', default: 'auto' },
     godot: { type: 'string' },
@@ -169,6 +190,16 @@ async function start(args) {
     throw new GodraError('USAGE', `--resolution は 幅x高さ で指定してください（例: 960x540）`, { exit: EXIT.USAGE });
   }
   if (values.data !== undefined && values.data.trim() === '') throw new GodraError('USAGE', '--data が空です', { exit: EXIT.USAGE, hint: 'isolated | shared | <フォルダ>' });
+  if (values.seed !== undefined) {
+    if (values.data !== undefined && values.data !== 'isolated') {
+      throw new GodraError('USAGE', '--seed は --data isolated（既定）でだけ使えます', { exit: EXIT.USAGE, hint: '--data shared や --data <dir> は、あなたの実データに触れるので、seed で上書きしません' });
+    }
+    let st;
+    try { st = fs.statSync(values.seed); } catch { st = null; }
+    if (!st || !st.isDirectory()) throw new GodraError('USAGE', `--seed がフォルダではありません: ${values.seed}`, { exit: EXIT.USAGE, hint: 'godra data export <dir> で作ったフォルダを指定します' });
+    values.seed = fs.realpathSync(values.seed);
+    values.data = 'isolated';
+  }
   // 設定で有効にしたものを、その起動だけ外すためのフラグ
   if (values['no-merge-override']) values['merge-override'] = false;
   if (values.scene !== undefined && !/^(res:\/\/)?[^-\0\n\r][^\0\n\r]*\.(tscn|scn)$/.test(values.scene)) {
@@ -209,7 +240,7 @@ async function spawnAndWait(proj, values, userArgs, lease) {
   fs.mkdirSync(sdir, { recursive: true, mode: 0o700 });
   const params = {
     id: proj.id, name: proj.name, projectDir: proj.dir, nonce, scene: values.scene, userArgs,
-    data: values.data, fresh: !!values.fresh, importMode: values.import, godot: values.godot,
+    data: values.data, seed: values.seed, fresh: !!values.fresh, importMode: values.import, godot: values.godot,
     timeoutMs: parseDuration(values.timeout, '--timeout'),
     hangAfterMs: values['hang-after'] === '0' ? 0 : parseDuration(values['hang-after'], '--hang-after'),
     noExec: !!values['no-exec'],
@@ -267,6 +298,26 @@ function flatten(info, indent, lines) {
   if (info.child_count) lines.push(`${'  '.repeat(indent + 1)}…${info.child_count} children (--depth)`);
 }
 
+// godra data path | export <dir> : このワークツリーの隔離したユーザーデータ（HOME）を扱う
+async function data(args) {
+  const { values, positionals } = parse(args, { force: { type: 'boolean' } }, true);
+  const [sub, dest] = positionals;
+  const proj = target(values);
+  const home = dataHome(proj.id);
+  if (sub === 'path') return { data: { path: home }, text: home };
+  if (sub !== 'export' || !dest) throw new GodraError('USAGE', 'godra data path | godra data export <dir> [--force]', { exit: EXIT.USAGE });
+  if (!fs.existsSync(home)) throw new GodraError('NO_DATA', 'このワークツリーの隔離データがまだありません', { exit: EXIT.NO_SESSION, hint: '一度 godra start してください（--data shared / <dir> のデータは対象外です）' });
+  const out = path.resolve(dest);
+  if (fs.existsSync(out)) {
+    if (!values.force && fs.readdirSync(out).length > 0) throw new GodraError('EXISTS', `出力先が空ではありません: ${out}`, { exit: EXIT.CONFLICT, hint: '--force で上書きします（中身は消えます）' });
+    fs.rmSync(out, { recursive: true, force: true });
+  }
+  fs.cpSync(home, out, { recursive: true, filter: (src) => !fs.lstatSync(src).isSymbolicLink() });
+  const live = readSession(proj.id);
+  const note = live && isAlive(live.pid) ? '（起動中のため、書き込み途中のファイルが含まれる可能性があります。止めてから取り出すと確実です）' : '';
+  return { data: { path: out }, text: `exported ${out}${note ? ` ${note}` : ''}` };
+}
+
 async function state(args) {
   const { values, positionals } = parse(args, {
     group: { type: 'string' }, fields: { type: 'string' }, depth: { type: 'string', default: '1' },
@@ -275,7 +326,7 @@ async function state(args) {
   const proj = target(values);
   const s = liveSession(proj);
   const r = await ctlRequest(s.sock, 'state', {
-    path: positionals[0], group: values.group, fields: values.fields ? values.fields.split(',') : [],
+    path: positionals[0] === '/' ? '/root' : positionals[0], group: values.group, fields: values.fields ? values.fields.split(',') : [],
     depth: intOf(values.depth, '--depth', { min: 0, max: 64 }), max: intOf(values.max, '--max', { min: 1, max: 10000 }), timeoutMs: parseDuration(values.timeout, '--timeout'),
   }, parseDuration(values.timeout, '--timeout') + 5000);
   const scene = r.scene ? path.basename(r.scene) : '(no scene)';

@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.1.1 — unreleased
+
+- `start --seed <dir>` / `godra data export <dir> [--force]` / `godra data path`: start from a prepared `user://` state (e.g. consent already given, a save file). The seed is only read; every start begins from a clean copy. Only valid with the default `--data isolated`. Seeds are OS-specific (they hold the isolated `HOME`).
+- `state /` now means the root node (`/root`).
+- `godra <command> --help` prints just that command's usage.
+- `exec` no longer writes a `Parse Error` to `godot.log` for every statement (it detects statements up front instead of trying an expression first).
+
 ## 0.1.0 — 2026-12-22
 
 First feature-complete version (milestones M0–M4 in [docs/design.md](docs/design.md)).

@@ -51,6 +51,16 @@ godra start --gui --scenario smoke --restart && godra shot -o out.png
 godra stop
 ```
 
+To start from a prepared game state (for example a first-run dialog already dismissed, or a save file), export the isolated user data once and reuse it:
+
+```sh
+godra start && …play through the first-run screens… && godra stop
+godra data export ./seed          # copies the isolated HOME (includes user://)
+godra start --seed ./seed         # every start begins from a clean copy of it
+```
+
+Seeds are OS-specific and may contain personal data from your game; keep them out of the repository. `--seed` only works with the default `--data isolated`.
+
 Run `godra --help` for every command, and `godra doctor` if something looks wrong. `godra mcp` serves the same commands as a stdio MCP server.
 
 Nothing godra adds is left in your project: `override.cfg` and the bridge symlink exist only until the game says hello, and godra's own files never show up in `git status`. Two things to know:
