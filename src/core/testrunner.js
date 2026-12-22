@@ -48,10 +48,19 @@ function stopSessionsSync(home, bin) {
   try { spawnSync(process.execPath, [bin, 'stop', '--all', '--force'], { env: { ...process.env, GODRA_HOME: home }, timeout: 30_000, stdio: 'ignore' }); } catch { /* 無ければよい */ }
 }
 
+// 止めた Godot やサブプロセスが、消している最中にファイルを作り直すことがある（macOS で見た）ので、消えるまで数回やり直す
+function rmRetrySync(dir) {
+  for (let i = 0; i < 8; i++) {
+    try { fs.rmSync(dir, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 }); } catch { /* やり直す */ }
+    if (!fs.existsSync(dir)) return;
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 250);
+  }
+}
+
 // 中断（Ctrl-C / SIGTERM）や異常終了でも、作業場所を残さない
 function cleanupAllSync(bin) {
-  for (const wd of [...active]) { stopSessionsSync(wd.home, bin); fs.rmSync(wd.dir, { recursive: true, force: true }); active.delete(wd); }
-  if (tmpRoot) { fs.rmSync(tmpRoot, { recursive: true, force: true }); tmpRoot = null; }
+  for (const wd of [...active]) { stopSessionsSync(wd.home, bin); rmRetrySync(wd.dir); active.delete(wd); }
+  if (tmpRoot) { rmRetrySync(tmpRoot); tmpRoot = null; }
 }
 
 function installHandlers(bin) {
