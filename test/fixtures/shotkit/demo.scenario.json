@@ -1,0 +1,12 @@
+{
+  "godra": 1,
+  "name": "shotkit-demo",
+  "start": ["--frozen", "--resolution", "640x360"],
+  "steps": [
+    ["step", "12"],
+    ["input", "click_node", "/root/Main/Btn", "--then-step", "6"],
+    ["shot", "-o", "title.png"],
+    ["step", "6"],
+    ["shot", "-o", "title.png"]
+  ]
+}
