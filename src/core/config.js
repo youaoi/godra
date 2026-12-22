@@ -19,6 +19,13 @@ export const SETTINGS = {
   'gui.defaultExpect': { env: 'GODRA_GUI_DEFAULT_EXPECT', type: 'duration', default: '5m', doc: '想定時間が分からないときの GUI の想定時間' },
   'gui.minExpect': { env: 'GODRA_GUI_MIN_EXPECT', type: 'duration', default: '30s', doc: 'GUI の想定時間の下限' },
   'gui.maxExpect': { env: 'GODRA_GUI_MAX_EXPECT', type: 'duration', default: '60m', doc: 'GUI の想定時間の上限' },
+  'limits.maxSessions': { env: 'GODRA_MAX_SESSIONS', type: 'number', default: '0', doc: '同時に動かすセッション数の上限。超える start は待つ（0 は無制限）' },
+  'limits.maxCpu': { env: 'GODRA_MAX_CPU', type: 'number', default: '0', doc: '動いている Godot の CPU 使用率の合計（%）がこれ以上なら、新しい start は待つ（0 は無制限）' },
+  'limits.maxMemory': { env: 'GODRA_MAX_MEMORY', type: 'bytes', default: '0', doc: '動いている Godot のメモリの合計（例 4G）がこれ以上なら、新しい start は待つ（0 は無制限）' },
+  'limits.wait': { env: 'GODRA_QUEUE_TIMEOUT', type: 'duration', default: '10m', doc: '上限で待つ時間（start --wait が優先）' },
+  'gui.max': { env: 'GODRA_MAX_GUI', type: 'number', default: '1', doc: '同時に開ける GUI の数（1〜16）。2 以上ではウィンドウを自動で並べる' },
+  'gui.screen': { env: 'GODRA_GUI_SCREEN', type: 'string', default: '1920x1080', doc: 'ウィンドウを並べる画面の大きさ' },
+  'worktree.dir': { env: 'GODRA_WORKTREE_DIR', type: 'string', default: '', doc: 'godra worktree new の置き場所（<dir>/<リポジトリ名>/<ブランチ>）。空なら <リポジトリの隣>/<名前>-worktrees/' },
   'mcp.allowExec': { env: 'GODRA_MCP_ALLOW_EXEC', type: 'bool', default: false, doc: 'MCP で exec / step の --until・--report を使えるようにする（既定は無効）' },
   'mcp.allowRelativeCwd': { env: 'GODRA_MCP_ALLOW_RELATIVE_CWD', type: 'bool', default: false, doc: 'MCP の cwd に相対パスを許す（MCP サーバの cwd 基準）' },
 };
