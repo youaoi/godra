@@ -1,0 +1,14 @@
+{
+  "godra": 1,
+  "name": "shot",
+  "description": "GUI が必要: 基準画像を作って一致を確かめ、見た目を変えたら不一致になることを確かめる",
+  "start": ["--gui", "--frozen", "--expect", "1m", "--wait", "5m"],
+  "steps": [
+    ["step", "3"],
+    { "name": "基準を作る", "argv": ["shot", "--compare", "../shots/base.png", "--update"] },
+    { "name": "同じ画面は一致", "argv": ["shot", "--compare", "../shots/base.png"] },
+    ["ui"],
+    ["input", "click_node", "/root/Main/Paint", "--then-step", "3"],
+    { "name": "変えたら不一致", "argv": ["shot", "--compare", "../shots/base.png", "--diff-out", "../shots/diff.png"] }
+  ]
+}

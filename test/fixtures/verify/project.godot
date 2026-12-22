@@ -1,0 +1,13 @@
+config_version=5
+
+[application]
+
+config/name="godra-verify"
+run/main_scene="res://main.tscn"
+
+[display]
+
+window/size/viewport_width=640
+window/size/viewport_height=360
+window/stretch/mode="canvas_items"
+window/stretch/aspect="keep"
