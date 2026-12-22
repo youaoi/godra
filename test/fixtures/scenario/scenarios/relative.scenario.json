@@ -1,0 +1,9 @@
+{
+  "godra": 1,
+  "name": "relative",
+  "start": ["--frozen"],
+  "steps": [
+    ["input", "action", "jump", "--then-step", "2"],
+    ["exec", "-f", "probe.gd"]
+  ]
+}

@@ -1,0 +1,11 @@
+{
+  "godra": 1,
+  "name": "smoke",
+  "start": ["--frozen"],
+  "steps": [
+    ["input", "action", "jump", "--then-step", "3"],
+    { "name": "jumps を読む", "argv": ["exec", "get_tree().current_scene.jumps"] },
+    ["state", "/root/Main", "--fields", "jumps"]
+  ],
+  "stop": true
+}

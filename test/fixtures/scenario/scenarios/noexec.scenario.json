@@ -1,0 +1,6 @@
+{
+  "godra": 1,
+  "name": "no-exec-ok",
+  "start": ["--frozen"],
+  "steps": [["state", "/root/Main", "--fields", "jumps"]]
+}

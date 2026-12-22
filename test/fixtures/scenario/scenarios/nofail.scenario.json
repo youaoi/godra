@@ -1,0 +1,9 @@
+{
+  "godra": 1,
+  "name": "no-exec-fail",
+  "start": ["--frozen"],
+  "steps": [
+    ["state", "/root/Main", "--fields", "jumps"],
+    { "name": "存在しないノード", "argv": ["state", "/root/Missing"] }
+  ]
+}
