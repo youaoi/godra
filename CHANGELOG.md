@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.2.0 — 2026-12-22
 
 - `input click_node <nodepath>` (also `kind: click_node` in `seq` and MCP): click the centre of a Control by node path. Errors with a reason for a missing / hidden / non-`CanvasItem` / SubViewport node; warns for disabled buttons and `mouse_filter=IGNORE`.
 - `data export` now writes a slim seed by default (skips `shader_cache`, `vulkan` and `logs`, which are rebuilt on demand); `--full` keeps everything.

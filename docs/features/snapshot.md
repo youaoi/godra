@@ -137,3 +137,8 @@ godra diff baseline current --ignore position --fail-on-diff
 godra ui                       # 押せるものの座標
 godra why /root/Main/Start     # なぜ押せないか
 ```
+
+
+## シナリオの中で使うとき
+
+スナップショットはセッション（プロジェクトごと）に残り、`stop` では消えません。シナリオを 2 回流すと、同じ名前の `snapshot save` は `EXISTS`（exit 7）になるので、シナリオの中では `snapshot save <名前> --force` と書きます。
