@@ -3,22 +3,12 @@ import fs from 'node:fs';
 import path from 'node:path';
 import readline from 'node:readline';
 import { spawn } from 'node:child_process';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { packageRoot } from '../core/paths.js';
 import { setting } from '../core/config.js';
-
-const str = (description) => ({ type: 'string', description });
-const num = (description) => ({ type: 'number', description });
-const bool = (description) => ({ type: 'boolean', description });
-// 値は --name=値 の形で渡す（'-' で始まる値がオプションに誤読されない）。位置引数は pos() で包み、'--' の後ろに回す。
-const f = (name, v) => `--${name}=${v}`;
-const pos = (v) => ({ pos: String(v) });
-const cwd = str('Godot プロジェクト（または worktree）のフォルダの絶対パス。省略時はこの MCP サーバの cwd');
+import { str, num, bool, f, pos, cwd, allowExec } from './helpers.js';
 
 // 各 tool: 引数 → CLI の argv（と stdin）に変える
-// MCP は、エージェント（LLM）が使う入口なので、任意コードの実行は既定で無効にする。
-// 使うときは GODRA_MCP_ALLOW_EXEC=1 か config.json の mcp.allowExec で、利用者が明示する。
-const allowExec = () => setting('mcp.allowExec');
-
 export const TOOLS = {
   godra_start: {
     description: 'Godot を起動して ready まで待つ（既定は headless。--gui は貸出つき）',
@@ -80,6 +70,20 @@ export const TOOLS = {
   godra_doctor: { description: 'Godot・状態ディレクトリ・残骸の確認', props: {}, argv: () => ['doctor'] },
   godra_gui_ls: { description: 'GUI の貸出状況', props: {}, argv: () => ['gui', pos('ls')] },
 };
+
+// src/mcp/tools/*.js の拡張 tool（export const tools = { godra_xxx: { description, props, required?, argv, stdin?, image?, gated? } }）
+{
+  const dir = fileURLToPath(new URL('./tools/', import.meta.url));
+  let files = [];
+  try { files = fs.readdirSync(dir).filter((x) => x.endsWith('.js')).sort(); } catch { /* 無い */ }
+  for (const file of files) {
+    const m = await import(pathToFileURL(path.join(dir, file)).href);
+    for (const [name, t] of Object.entries(m.tools ?? {})) {
+      if (Object.hasOwn(TOOLS, name)) throw new Error(`tool が重複しています: ${name}（${file}）`);
+      TOOLS[name] = t;
+    }
+  }
+}
 
 function run(argv, { cwd: dir, stdin } = {}) {
   return new Promise((resolve) => {

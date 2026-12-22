@@ -16,6 +16,8 @@ var _fps := 60                 # --fixed-fps の値。0 のときは実時間（
 var _clock := 0                # 凍結していない状態で回ったイテレーションの数
 var _queue: Array = []         # {at: int, ev: InputEvent}
 var _step: Dictionary = {}     # 実行中の step
+var _ext: Array = []           # 拡張（bridge/ext/*.gd）
+var _ext_cmds: Dictionary = {} # コマンド名 → 拡張
 var _last_ran := false         # 直前の process が凍結されずに回ったか
 
 
@@ -53,10 +55,39 @@ func _enter_tree() -> void:
 	_ws.outbound_buffer_size = 16 * 1024 * 1024
 	_ws.inbound_buffer_size = 16 * 1024 * 1024
 	_ws.connect_to_url(url)
+	_load_ext()
 	var hb_port := OS.get_environment("GODRA_HB_PORT")
 	if hb_port != "":
 		_hb_thread = Thread.new()
 		_hb_thread.start(_hb_loop.bind(int(hb_port), OS.get_environment("GODRA_TOKEN")))
+
+
+# 拡張: bridge/ext/*.gd。各スクリプトは const COMMANDS := ["cmd", …] と func handle(b, id, cmd: String, args: Dictionary) -> void を持つ。
+# 任意で func setup(b) -> void（読み込み直後）と func on_frame(b, completed: bool) -> void（毎フレーム、ゲームより先）。
+# 読み込みはブリッジの起動時だけ（注入したファイルは hello のあとに外されるため）。b は、このブリッジ（b._send / b._err などが使える）。
+func _load_ext() -> void:
+	var dir_path := (get_script() as Script).resource_path.get_base_dir() + "/ext"
+	var d := DirAccess.open(dir_path)
+	if d == null:
+		return
+	var files := Array(d.get_files())
+	files.sort()
+	for fn in files:
+		if not str(fn).ends_with(".gd"):
+			continue
+		var sc = load(dir_path + "/" + str(fn))
+		if sc == null or not (sc is Script):
+			push_error("godra: 拡張を読めません: %s" % fn)
+			continue
+		var consts: Dictionary = (sc as Script).get_script_constant_map()
+		if not consts.has("COMMANDS"):
+			continue
+		var o = sc.new()
+		_ext.append(o)
+		for c in consts["COMMANDS"]:
+			_ext_cmds[str(c)] = o
+		if o.has_method("setup"):
+			o.setup(self)
 
 
 func _exit_tree() -> void:
@@ -105,6 +136,9 @@ func _process(_delta: float) -> void:
 			get_tree().quit()
 	if _said_ready:
 		_drive(completed)
+		for o in _ext:
+			if o.has_method("on_frame"):
+				o.on_frame(self, completed)
 	_last_ran = not get_tree().paused
 	# --fixed-fps のときは Engine.max_fps が効かない。凍結中に CPU を食い続けないよう、自分で待つ。
 	if get_tree().paused and _step.is_empty():
@@ -156,7 +190,11 @@ func _handle(text: String) -> void:
 			_send({"id": id, "ok": true, "result": {}})
 			get_tree().quit()
 		_:
-			_send({"id": id, "ok": false, "error": {"code": "UNKNOWN_CMD", "message": "未対応のコマンド: %s" % req.get("cmd", "")}})
+			var cname := str(req.get("cmd", ""))
+			if _ext_cmds.has(cname):
+				_ext_cmds[cname].handle(self, id, cname, args)
+			else:
+				_send({"id": id, "ok": false, "error": {"code": "UNKNOWN_CMD", "message": "未対応のコマンド: %s" % cname}})
 
 
 # ---------------------------------------------------------------- state

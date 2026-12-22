@@ -313,6 +313,22 @@ export async function supervise(arg) {
       lastCmd = { cmd, args: rest };
       return bridgeRequest(cmd, rest, timeoutMs ?? tm ?? 10_000);
     };
+    // bridge/ext/*.json の manifest: { "commands": { "<コマンド>": { "exec": true|false } } }。
+    // 登録されたコマンドは、そのままブリッジへ転送する。exec: true は、--no-exec で無効にして、exec.log に記録する
+    const extMeta = {};
+    try {
+      const extDir = path.join(packageRoot(), 'bridge', 'ext');
+      for (const file of fs.readdirSync(extDir).filter((x) => x.endsWith('.json'))) {
+        Object.assign(extMeta, JSON.parse(fs.readFileSync(path.join(extDir, file), 'utf8')).commands ?? {});
+      }
+    } catch { /* ext なし */ }
+    const extHandler = (cmd) => async (a) => {
+      if (extMeta[cmd].exec) {
+        if (p.noExec) throw Object.assign(new Error(`このセッションは --no-exec で起動されています（${cmd} は任意の処理を実行します）`), { code: 'EXEC_DISABLED', exit: EXIT.WRONG_MODE });
+        execLog(`${cmd} ${JSON.stringify(a)}`);
+      }
+      return forward(cmd, a);
+    };
     const handlers = {
       ping: async () => ({ pong: true }),
       info: async () => readSession(p.id),
@@ -374,7 +390,7 @@ export async function supervise(arg) {
           }
           if (req.cmd !== 'ping') lastActivity = Date.now();
           try {
-            const h = handlers[req.cmd];
+            const h = handlers[req.cmd] ?? (typeof req.cmd === 'string' && Object.hasOwn(extMeta, req.cmd) ? extHandler(req.cmd) : undefined);
             if (!h) throw Object.assign(new Error(`未対応のコマンド: ${req.cmd}`), { code: 'UNKNOWN_CMD', exit: EXIT.USAGE });
             conn.write(`${JSON.stringify({ id: req.id, ok: true, result: await h(req.args ?? {}) })}\n`);
           } catch (e) {

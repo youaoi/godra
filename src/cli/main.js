@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { parseArgs } from 'node:util';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { spawn } from 'node:child_process';
 import { StringDecoder } from 'node:string_decoder';
 import { EXIT, GodraError } from '../core/errors.js';
@@ -47,8 +47,10 @@ start の追加: [--allow-exec] [--no-steal | --steal] [--merge-override | --no-
 `;
 
 // HELP から、そのコマンドの行（と続きの行）だけを取り出す
+let helpText = HELP;
+
 function commandHelp(cmd) {
-  const lines = HELP.split('\n');
+  const lines = helpText.split('\n');
   const out = [];
   let on = false;
   for (const l of lines) {
@@ -61,6 +63,22 @@ function commandHelp(cmd) {
   return `${out.join('\n')}\n`;
 }
 
+// src/cli/cmd/*.js の拡張コマンド。各ファイルは export const commands = { 名前: async (args) => ({ data, text }) } と、
+// export const help = ['  名前 …  説明', …]（HELP の書式、続きの行は 8 文字インデント）を出す
+async function loadExtra() {
+  const dir = fileURLToPath(new URL('./cmd/', import.meta.url));
+  const commands = {};
+  const help = [];
+  let files = [];
+  try { files = fs.readdirSync(dir).filter((f) => f.endsWith('.js')).sort(); } catch { /* 無い */ }
+  for (const f of files) {
+    const m = await import(pathToFileURL(path.join(dir, f)).href);
+    Object.assign(commands, m.commands ?? {});
+    help.push(...(m.help ?? []));
+  }
+  return { commands, help };
+}
+
 export async function main(argv) {
   const own = argv.includes('--') ? argv.slice(0, argv.indexOf('--')) : argv; // -- の後ろはゲームへの引数
   const wantJson = own.includes('--json') || process.env.GODRA_FORMAT === 'json';
@@ -71,9 +89,11 @@ export async function main(argv) {
       return;
     }
     const [cmd, ...rest] = argv;
-    const commands = { start, data, state, find, exec, logs, freeze, thaw, step, input, shot, gui, stop, ps, doctor, clean, mcp, config };
+    const extra = await loadExtra();
+    if (extra.help.length) helpText = HELP.replace('\nstart の追加', `${extra.help.join('\n')}\n\nstart の追加`);
+    const commands = { ...extra.commands, start, data, state, find, exec, logs, freeze, thaw, step, input, shot, gui, stop, ps, doctor, clean, mcp, config };
     if (!cmd || cmd === '--help' || cmd === '-h' || cmd === 'help') {
-      process.stdout.write(HELP);
+      process.stdout.write(helpText);
       return;
     }
     if (commands[cmd] && rest.slice(0, rest.indexOf('--') < 0 ? rest.length : rest.indexOf('--')).some((a) => a === '--help' || a === '-h')) {
@@ -640,3 +660,6 @@ async function ps(args) {
     : '(no sessions)';
   return { data: rows.map(({ id, name, mode, status, startedAt, project, pid, godotPid }) => ({ id, name, mode, status, startedAt, project, pid, godotPid })), text };
 }
+
+// 拡張コマンド（src/cli/cmd/*.js）が使う共通の道具
+export { parse, target, liveSession, parseDuration, parseWhen, short, clip, stepText, fillWait };
