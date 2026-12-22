@@ -13,7 +13,9 @@ import { ctlRequest } from '../core/ctl.js';
 import { amber, blue, duration, emerald } from './format.js';
 import { acquire, checkGrace, config as guiConfig, currentLeases, extend as extendLease, queueList, release as releaseLease } from '../core/gui.js';
 import { parseDuration as parseDur } from '../core/time.js';
-import { setting, intOf, SETTINGS } from '../core/config.js';
+import { setting, intOf, SETTINGS, resolveSetting, activeProfile, projectConfig } from '../core/config.js';
+import { pluginSpec } from '../core/dx-project.js';
+import { sdkNeedsImport } from '../core/dx-init.js';
 import { checkScenario } from '../core/gui.js';
 import { clean as cleanCmd, doctor as doctorCmd } from './maint.js';
 import { recordAfter } from '../core/record.js';
@@ -55,17 +57,35 @@ const HELP = `godra — エディタなしで、ワークツリーごとに Godo
   ps [--label k=v]...   起動中のセッションの一覧（ブランチ・コミット・経過・CPU・メモリ・ラベル）
   doctor      Godot・状態ディレクトリ・残骸の確認（問題があれば exit 1）
   clean [--all]   止まったセッションの残骸を journal から元に戻す（--all でログも消す）
-  config      設定の一覧（安全側の既定と、外し方）。優先順位: フラグ > 環境変数 > config.json > 既定
+  config      設定の一覧（安全側の既定と、外し方、値の出どころ）。優先順位: フラグ > 環境変数 > プロファイル > godra.toml > config.json > 既定
   mcp         stdio の MCP サーバとして動く（各コマンドを tool として公開）。exec 系は既定で無効（GODRA_MCP_ALLOW_EXEC=1 で有効）
 
 start の追加: [--allow-exec] [--no-steal | --steal] [--merge-override | --no-merge-override] 既存の override.cfg を退避して追記し、終わったら戻す／[--ttl 30m] 操作が無ければ自動で止める（0 で無効）
 start の追加: [--rng-seed N] 乱数の種を固定する（--seed はフォルダ。別物）／[--clock <ISO 日時|now>] 時計を偽装する（godra clock で動かす）／[--net] マルチプレイヤーの接続を最初から包む（godra net で遅延・欠落・切断を入れられる）。環境変数 GODRA_RNG_SEED / GODRA_CLOCK でも可
 
-共通: --json（1 行の JSON）、-s <id|名前>（別のワークツリーを指す）
+共通: --json（1 行の JSON）、-s <id|名前>（別のワークツリーを指す）、--profile <strict|dev|ci|…>（GODRA_PROFILE）
 `;
 
 // HELP から、そのコマンドの行（と続きの行）だけを取り出す
 let helpText = HELP;
+let commandNames = [];
+
+// シェル補完が使う、コマンド名の一覧とヘルプ
+const catalog = () => ({ commands: commandNames, help: helpText });
+
+// --profile <名前> は、どのコマンドにも付けられる。環境変数にして、サブプロセス（シナリオの step など）にも引き継ぐ
+function takeProfile(argv) {
+  const end = argv.includes('--') ? argv.indexOf('--') : argv.length;
+  const out = [];
+  for (let i = 0; i < end; i++) {
+    const m = /^--profile(?:=(.*))?$/.exec(argv[i]);
+    if (!m || argv[0] === '__complete') { out.push(argv[i]); continue; }
+    const name = m[1] ?? argv[++i];
+    if (!name || name.startsWith('-') || i >= end) throw new GodraError('USAGE', '--profile には名前が必要です（strict | dev | ci | godra.toml の [profile.<名前>]）', { exit: EXIT.USAGE });
+    process.env.GODRA_PROFILE = name;
+  }
+  return [...out, ...argv.slice(end)];
+}
 
 function commandHelp(cmd) {
   const lines = helpText.split('\n');
@@ -106,10 +126,11 @@ export async function main(argv) {
       await supervise(argv[1]);
       return;
     }
-    const [cmd, ...rest] = argv;
+    const [cmd, ...rest] = takeProfile(argv);
     const extra = await loadExtra();
     if (extra.help.length) helpText = HELP.replace('\nstart の追加', `${extra.help.join('\n')}\n\nstart の追加`);
     const commands = { ...extra.commands, start, data, state, find, exec, logs, freeze, thaw, step, input, shot, gui, stop, ps, doctor, clean, mcp, config };
+    commandNames = Object.keys(commands).filter((c) => !c.startsWith('__')).sort();
     if (!cmd || cmd === '--help' || cmd === '-h' || cmd === 'help') {
       process.stdout.write(helpText);
       return;
@@ -199,7 +220,7 @@ async function start(args) {
     fresh: { type: 'boolean' },
     import: { type: 'string', default: 'auto' },
     godot: { type: 'string' },
-    timeout: { type: 'string', default: '60s' },
+    timeout: { type: 'string' },
     restart: { type: 'boolean' },
     gui: { type: 'boolean' },
     'hang-after': { type: 'string' },
@@ -224,6 +245,7 @@ async function start(args) {
     label: { type: 'string', multiple: true },
     name: { type: 'string' },
   });
+  applyStartDefaults(values);
   applyStartFlags(values);
   const labels = (values.label ?? []).map(parseLabel);
   checkName(values.name);
@@ -257,6 +279,7 @@ async function start(args) {
 
   const proj = findProject();
   if (values.name !== undefined) proj.name = values.name;
+  if (values.import === 'auto' && sdkNeedsImport(proj.dir)) values.import = 'always';
   reapStale(proj.id);
   const existing = readSession(proj.id);
   if (existing && isAlive(existing.pid)) {
@@ -305,6 +328,21 @@ async function start(args) {
   }
 }
 
+// godra.toml / config.json / プロファイルの start.* を、指定の無いフラグに入れる。
+// restore / rewind / determinism からの起動（GODRA_BOOT_JOB）は、記録した指定どおりに起動するので入れない
+function applyStartDefaults(values) {
+  values.timeout ??= process.env.GODRA_BOOT_JOB ? '60s' : setting('start.timeout');
+  if (process.env.GODRA_BOOT_JOB) return;
+  values.scene ??= setting('start.scene') || undefined;
+  values.resolution ??= setting('start.resolution') || undefined;
+  const rng = setting('start.rngSeed');
+  if (values['rng-seed'] === undefined && !process.env.GODRA_RNG_SEED && rng !== '') values['rng-seed'] = String(rng);
+  if (!values.realtime) values.frozen ||= setting('start.frozen');
+  // ユーザーデータのひな形は、隔離データのときだけ。--data や --fresh を指定したら、そちらに従う
+  const seed = setting('start.seed');
+  if (seed && values.seed === undefined && !values.fresh && (values.data ?? setting('data')) === 'isolated') values.seed = seed;
+}
+
 async function spawnAndWait(proj, values, userArgs, lease, window) {
   const nonce = crypto.randomBytes(6).toString('hex');
   const sdir = sessionDir(proj.id);
@@ -329,9 +367,14 @@ async function spawnAndWait(proj, values, userArgs, lease, window) {
   const paramFile = path.join(sdir, `start-${nonce}.json`);
   fs.writeFileSync(paramFile, JSON.stringify(params), { mode: 0o600 });
   const log = fs.openSync(path.join(sdir, 'supervisor.log'), 'a', 0o600);
+  // プロジェクトのプラグインは任意コードなので、--no-exec では読み込ませない。Godot は supervisor の環境を引き継ぐので、毎回決め直す
+  const plugins = params.noExec ? '' : pluginSpec(proj.dir, SETTINGS);
+  const env = { ...process.env, GODRA_PLUGINS: plugins };
+  if (!plugins) delete env.GODRA_PLUGINS;
   const child = spawn(process.execPath, [fileURLToPath(new URL('../../bin/godra.js', import.meta.url)), '__supervise', paramFile], {
     detached: true,
     stdio: ['ignore', log, log],
+    env,
   });
   child.unref();
   fs.closeSync(log);
@@ -423,11 +466,31 @@ async function state(args) {
     path: positionals[0] === '/' ? '/root' : positionals[0], group: values.group, fields: values.fields ? values.fields.split(',') : [],
     depth: intOf(values.depth, '--depth', { min: 0, max: 64 }), max: intOf(values.max, '--max', { min: 1, max: 10000 }), timeoutMs: parseDuration(values.timeout, '--timeout'),
   }, parseDuration(values.timeout, '--timeout') + 5000);
+  if (positionals[0] === undefined && !values.group) await addProjectState(s, r, values);
   const scene = r.scene ? path.basename(r.scene) : '(no scene)';
   const lines = [`${emerald(scene)} f=${r.frames} t=${r.time.toFixed(2)}s ${r.paused ? 'frozen' : 'running'} nodes=${r.nodes}`];
   if (r.node) flatten(r.node, 0, lines);
   for (const w of r.watched ?? r.group ?? []) lines.push(`${w.path} ${blue(w.type)} ${propsLine(w.state)}`.trimEnd());
+  for (const [name, v] of Object.entries(r.plugins ?? {})) lines.push(`plugin ${blue(name)} ${short(v)}`);
   return { data: r, text: clip(lines).join('\n') };
+}
+
+// 全体の state には、watch グループの外の _godra_state() を持つノードと、プラグインの状態も足す（bridge/ext/plugin.gd）。
+// 取れなくても（古いセッションなど）、state は止めない
+async function addProjectState(s, r, values) {
+  const ms = parseDuration(values.timeout, '--timeout');
+  const max = intOf(values.max, '--max', { min: 1, max: 10000 });
+  let extra;
+  try {
+    extra = await ctlRequest(s.sock, 'dx_state', { max, timeoutMs: ms }, ms + 5000);
+  } catch (e) {
+    if (e.code !== 'UNKNOWN_CMD') r.warnings = [`プロジェクトの状態を取れませんでした: ${e.message}`];
+    return;
+  }
+  const seen = new Set((r.watched ?? []).map((w) => w.path));
+  const more = extra.nodes.filter((n) => !seen.has(n.path)).slice(0, Math.max(0, max - seen.size));
+  if (more.length) r.watched = [...(r.watched ?? []), ...more];
+  if (Object.keys(extra.plugins).length) r.plugins = extra.plugins;
 }
 
 async function find(args) {
@@ -674,10 +737,18 @@ async function clean(args) {
 
 async function config(args) {
   parse(args, {});
-  const rows = Object.entries(SETTINGS).map(([key, d]) => ({ key, env: d.env, value: setting(key), default: d.default, doc: d.doc }));
+  const project = projectConfig();
+  const profile = activeProfile(project);
+  const rows = Object.entries(SETTINGS).map(([key, d]) => {
+    const r = resolveSetting(key);
+    return { key, env: d.env, value: r.value, default: d.default, doc: d.doc, source: r.source, ...(r.detail ? { detail: r.detail } : {}), ...(r.ignored ? { ignored: r.ignored } : {}) };
+  });
+  const from = (r) => ({ env: `環境変数 ${r.env}`, profile: `プロファイル ${r.detail}`, 'godra.toml': `godra.toml ${r.detail}`, 'config.json': 'config.json', default: '' }[r.source]);
+  const line = (r) => `${r.key.padEnd(22)} ${String(r.value === '' ? '-' : r.value).padEnd(10)} ${r.value === r.default ? '(既定)' : amber('(変更済み)')}  ${r.env}${from(r) ? `  ← ${from(r)}` : ''}${r.ignored ? `  ${amber(`（godra.toml の ${JSON.stringify(r.ignored[0])} は無視）`)}` : ''}\n    ${r.doc}`;
+  const head = [profile ? `profile: ${profile}` : '', project.file ? `godra.toml: ${project.file}` : ''].filter(Boolean);
   return {
     data: rows,
-    text: `${rows.map((r) => `${r.key.padEnd(22)} ${String(r.value).padEnd(10)} ${r.value === r.default ? '(既定)' : amber('(変更済み)')}  ${r.env}\n    ${r.doc}`).join('\n')}\n\n優先順位: フラグ > 環境変数 > ${path.join(stateDir(), 'config.json')} > 既定値`,
+    text: `${head.length ? `${head.join('\n')}\n\n` : ''}${rows.map(line).join('\n')}\n\n優先順位: フラグ > 環境変数 > プロファイル > godra.toml > ${path.join(stateDir(), 'config.json')} > 既定値`,
   };
 }
 
@@ -718,4 +789,4 @@ async function ps(args) {
 }
 
 // 拡張コマンド（src/cli/cmd/*.js）が使う共通の道具
-export { parse, target, liveSession, parseDuration, parseWhen, short, clip, stepText, fillWait };
+export { parse, target, liveSession, parseDuration, parseWhen, short, clip, stepText, fillWait, catalog };

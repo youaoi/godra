@@ -1,19 +1,22 @@
-// 設定の解決。優先順位は「コマンドラインのフラグ > 環境変数 > <state>/config.json > 既定値」。
+// 設定の解決。優先順位は「コマンドラインのフラグ > 環境変数 > プロファイル > godra.toml > <state>/config.json > 既定値」。
+// プロファイル（--profile / GODRA_PROFILE）の中は「godra.toml の [profile.<名前>] > 組み込み」。
+// godra.toml はリポジトリに入るファイルなので、安全側を緩める指定は、利用者が GODRA_TRUST_PROJECT などで信頼したときだけ効く。
 // 既定値は安全な側に置き、不便になる場合だけ、利用者が明示して外せるようにする（docs/design.md §9）。
 import fs from 'node:fs';
 import path from 'node:path';
 import { stateDir } from './paths.js';
 import { GodraError, EXIT } from './errors.js';
+import { loadProjectConfig, projectDirOf } from './dx-project.js';
 
 // key（config.json では "a.b" を { a: { b } } と書く） → { env, type, default, doc }
 export const SETTINGS = {
-  'exec.disable': { env: 'GODRA_NO_EXEC', type: 'bool', default: false, doc: 'start の既定を --no-exec にする（exec と、step の --until/--report を無効化）' },
-  'mergeOverride': { env: 'GODRA_MERGE_OVERRIDE', type: 'bool', default: false, doc: '既存の override.cfg を、毎回 --merge-override なしで退避・追記する' },
-  'data': { env: 'GODRA_DATA', type: 'string', default: 'isolated', doc: 'start --data の既定（isolated | shared | <dir>）' },
-  'hangAfter': { env: 'GODRA_HANG_AFTER', type: 'duration', default: '10s', doc: '固まりと判定するまでの時間（0 で検知しない）' },
-  'ttl': { env: 'GODRA_TTL', type: 'duration', default: '30m', doc: '無操作で自動停止するまでの時間（0 で止めない）' },
-  'shot.mkdir': { env: 'GODRA_SHOT_MKDIR', type: 'bool', default: false, doc: 'shot -o の親フォルダが無ければ作る' },
-  'logs.window': { env: 'GODRA_LOG_WINDOW', type: 'bytes', default: String(8 * 1024 * 1024), doc: 'logs が読む末尾の大きさ（--all で全体）' },
+  'exec.disable': { env: 'GODRA_NO_EXEC', type: 'bool', default: false, doc: 'start の既定を --no-exec にする（exec と、step の --until/--report を無効化）', project: true, loosens: (v) => v === false },
+  'mergeOverride': { env: 'GODRA_MERGE_OVERRIDE', type: 'bool', default: false, doc: '既存の override.cfg を、毎回 --merge-override なしで退避・追記する', project: true, loosens: (v) => v === true },
+  'data': { env: 'GODRA_DATA', type: 'string', default: 'isolated', doc: 'start --data の既定（isolated | shared | <dir>）', project: true, loosens: (v) => v !== 'isolated' },
+  'hangAfter': { env: 'GODRA_HANG_AFTER', type: 'duration', default: '10s', doc: '固まりと判定するまでの時間（0 で検知しない）', project: true },
+  'ttl': { env: 'GODRA_TTL', type: 'duration', default: '30m', doc: '無操作で自動停止するまでの時間（0 で止めない）', project: true },
+  'shot.mkdir': { env: 'GODRA_SHOT_MKDIR', type: 'bool', default: false, doc: 'shot -o の親フォルダが無ければ作る', project: true },
+  'logs.window': { env: 'GODRA_LOG_WINDOW', type: 'bytes', default: String(8 * 1024 * 1024), doc: 'logs が読む末尾の大きさ（--all で全体）', project: true },
   'gui.noSteal': { env: 'GODRA_GUI_NO_STEAL', type: 'bool', default: false, doc: 'GUI の貸出を、想定時間 × 倍率では奪われないようにする（上限まで）' },
   'gui.grace': { env: 'GODRA_GUI_GRACE', type: 'number', default: '1.2', doc: 'GUI を奪えるまでの倍率（1.0〜3.0。start --grace が優先）' },
   'gui.defaultExpect': { env: 'GODRA_GUI_DEFAULT_EXPECT', type: 'duration', default: '5m', doc: '想定時間が分からないときの GUI の想定時間' },
@@ -32,6 +35,20 @@ export const SETTINGS = {
   'mcp.sandboxAllow': { env: 'GODRA_MCP_SANDBOX_ALLOW', type: 'string', default: '', doc: 'サンドボックスで追加で許すメソッド（カンマ区切りの <クラス>.<メソッド>）' },
   'mcp.maxChars': { env: 'GODRA_MCP_MAX_CHARS', type: 'string', default: '24000', doc: 'MCP の 1 回の結果の上限の文字数（0 で無制限。続きは godra_more）' },
   'mcp.allowRelativeCwd': { env: 'GODRA_MCP_ALLOW_RELATIVE_CWD', type: 'bool', default: false, doc: 'MCP の cwd に相対パスを許す（MCP サーバの cwd 基準）' },
+  'start.scene': { env: 'GODRA_SCENE', type: 'string', default: '', doc: 'start --scene の既定（空ならプロジェクトのメインシーン）', project: true },
+  'start.rngSeed': { env: 'GODRA_RNG_SEED', type: 'number', default: '', doc: 'start --rng-seed の既定（乱数の種）', project: true },
+  'start.resolution': { env: 'GODRA_RESOLUTION', type: 'string', default: '', doc: 'start --resolution の既定（幅x高さ。--gui のとき）', project: true },
+  'start.frozen': { env: 'GODRA_START_FROZEN', type: 'bool', default: false, doc: 'start を、時間を凍結した状態で始める', project: true },
+  'start.seed': { env: 'GODRA_USERDATA_SEED', type: 'string', default: '', doc: 'start --seed の既定（隔離データのひな形のフォルダ。godra.toml ではプロジェクト内の相対パス）', project: true },
+  'start.timeout': { env: 'GODRA_START_TIMEOUT', type: 'duration', default: '60s', doc: 'start が ready を待つ時間（--timeout が優先）', project: true },
+  'project.trust': { env: 'GODRA_TRUST_PROJECT', type: 'bool', default: false, doc: 'godra.toml の、安全側を緩める指定（exec.disable=false / mergeOverride / data）も効かせる（godra.toml には書けない）' },
+};
+
+// 組み込みのプロファイル。godra.toml の [profile.<名前>] で上書き・追加できる。内容は docs/features/dx.md の表
+export const PROFILES = {
+  strict: { 'exec.disable': true, data: 'isolated', mergeOverride: false, ttl: '10m' },
+  dev: { ttl: '2h', hangAfter: '30s', 'shot.mkdir': true },
+  ci: { ttl: '5m', hangAfter: '30s', 'shot.mkdir': true },
 };
 
 const truthy = (v) => /^(1|true|yes|on)$/i.test(String(v));
@@ -58,14 +75,62 @@ export function fileConfig() {
 
 const dig = (obj, key) => key.split('.').reduce((o, k) => (o && typeof o === 'object' && Object.hasOwn(o, k) ? o[k] : undefined), obj);
 
-export function setting(key) {
+const present = (v) => v !== undefined && v !== '';
+
+// いまのプロジェクト（cwd）の godra.toml。無ければ空
+export const projectConfig = (dir = projectDirOf()) => loadProjectConfig(dir, SETTINGS);
+
+export function activeProfile(project = projectConfig()) {
+  const name = process.env.GODRA_PROFILE || '';
+  if (name && !Object.hasOwn(PROFILES, name) && !Object.hasOwn(project.profiles, name)) {
+    const known = [...new Set([...Object.keys(PROFILES), ...Object.keys(project.profiles)])];
+    throw new GodraError('USAGE', `プロファイルがありません: ${name}`, { exit: EXIT.USAGE, hint: `使えるのは ${known.join(' / ')}（godra.toml の [profile.<名前>] で足せます）` });
+  }
+  return name;
+}
+
+const warned = new Set();
+
+// 値と、どこから来たか。ignored は、godra.toml にあったが使わなかった指定
+export function resolveSetting(key) {
   const def = SETTINGS[key];
   if (!def) throw new Error(`未知の設定: ${key}`);
-  let raw = process.env[def.env];
-  if (raw === undefined || raw === '') raw = dig(fileConfig(), key);
-  if (raw === undefined || raw === '') raw = def.default;
-  if (def.type === 'bool') return typeof raw === 'boolean' ? raw : truthy(raw);
-  return raw;
+  const cast = (v) => (def.type === 'bool' ? (typeof v === 'boolean' ? v : truthy(v)) : v);
+  const env = process.env[def.env];
+  if (present(env)) return { value: cast(env), source: 'env' };
+  const ignored = [];
+  const layers = [];
+  const project = def.project ? projectConfig() : null;
+  const profile = def.project ? activeProfile(project) : '';
+  const own = profile ? project?.profiles[profile]?.[key] : undefined;
+  if (own) layers.push({ raw: own.value, source: 'godra.toml', detail: `[profile.${profile}] ${own.line} 行目`, fromRepo: true });
+  if (profile && PROFILES[profile] && Object.hasOwn(PROFILES[profile], key)) layers.push({ raw: PROFILES[profile][key], source: 'profile', detail: profile });
+  const base = project?.settings[key];
+  if (base) layers.push({ raw: base.value, source: 'godra.toml', detail: `${base.line} 行目`, fromRepo: true });
+  const trusted = key !== 'project.trust' && def.loosens ? setting('project.trust') : true;
+  let hit = null;
+  for (const l of layers) {
+    if (!present(l.raw)) continue;
+    if (l.fromRepo && !trusted && def.loosens(l.raw)) { ignored.push(l); continue; }
+    hit = l;
+    break;
+  }
+  if (!hit) {
+    const file = dig(fileConfig(), key);
+    hit = present(file) ? { raw: file, source: 'config.json' } : { raw: def.default, source: 'default' };
+  }
+  const value = cast(hit.raw);
+  // 緩める指定を無視した結果、書いた値と違っていれば、1 回だけ知らせる
+  for (const l of ignored) {
+    if (cast(l.raw) === value) continue;
+    const text = `godra.toml の ${key} = ${JSON.stringify(l.raw)} は安全側でないので無視します（効かせるには GODRA_TRUST_PROJECT=1）`;
+    if (!warned.has(text)) { warned.add(text); process.stderr.write(`godra: warning: ${text}\n`); }
+  }
+  return { value, source: hit.source, ...(hit.detail ? { detail: hit.detail } : {}), ...(ignored.length ? { ignored: ignored.map((l) => l.raw) } : {}) };
+}
+
+export function setting(key) {
+  return resolveSetting(key).value;
 }
 
 // 数値を厳密に読む（"abc"・負数・NaN は exit 2）
