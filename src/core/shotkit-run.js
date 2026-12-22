@@ -4,25 +4,21 @@ import { spawn } from 'node:child_process';
 import { EXIT, GodraError } from './errors.js';
 import { packageRoot } from './paths.js';
 import { findProject } from './project.js';
-import { loadScenario, stepLabel } from './scenario.js';
+import { loadScenario, noExecEnv, noExecProblem, noExecStartArgs, stepLabel } from './scenario.js';
 
 const fail = (message, hint) => new GodraError('SCENARIO_FAILED', message, { exit: EXIT.GAME, hint });
-
-const runsCode = (argv) => argv[0] === 'exec' || argv.some((a) => /^--(until|report|allow-exec)(=|$)/.test(a));
 
 export function openScenario(file, { noExec }) {
   const sc = loadScenario(file);
   findProject(sc.dir); // プロジェクトが無ければ、始める前に知らせる
-  if (noExec) {
-    const i = sc.steps.findIndex((s) => runsCode(s.argv));
-    if (i >= 0) throw new GodraError('EXEC_DISABLED', `steps[${i}]: 任意のコードを実行する step は、--no-exec の実行では使えません（exec / --until / --report / --allow-exec）`, { exit: EXIT.WRONG_MODE });
-    if (sc.start === null) throw new GodraError('EXEC_DISABLED', '--no-exec の実行には、シナリオの start が必要です', { exit: EXIT.WRONG_MODE });
-  }
+  const problem = noExec ? noExecProblem(sc) : null;
+  if (problem) throw new GodraError('EXEC_DISABLED', problem, { exit: EXIT.WRONG_MODE });
   return sc;
 }
 
-export function cli(argv, { cwd, timeoutMs = 300_000 }) {
-  const env = { ...process.env, NO_COLOR: '1' };
+export function cli(argv, { cwd, timeoutMs = 300_000, noExec = false }) {
+  const env = noExec ? noExecEnv({ ...process.env, NO_COLOR: '1' }) : { ...process.env, NO_COLOR: '1' };
+  if (noExec && argv[0] === 'start') argv = ['start', ...noExecStartArgs(argv.slice(1))];
   delete env.GODRA_FORMAT;
   return new Promise((resolve) => {
     let out = '';
@@ -45,8 +41,9 @@ export async function withSession(sc, { noExec, keep = false }, body) {
   let started = false;
   if (sc.start !== null) {
     let args = sc.start.includes('--gui') ? sc.start : [...sc.start, '--gui'];
-    if (noExec) args = [...args.filter((a) => a !== '--allow-exec' && a !== '--no-exec'), '--no-exec'];
-    const r = await cli(['start', ...args], { cwd: sc.dir });
+    // --gui が '--' の後ろ（ゲームへの引数）に入らないようにする
+    if (!sc.start.includes('--gui') && sc.start.includes('--')) args = [...sc.start.slice(0, sc.start.indexOf('--')), '--gui', ...sc.start.slice(sc.start.indexOf('--'))];
+    const r = await cli(['start', ...args], { cwd: sc.dir, noExec });
     if (r.code !== 0) throw fail(`start が失敗しました（exit ${r.code}）\n  ${r.err || r.out}`);
     started = true;
   }

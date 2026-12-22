@@ -322,9 +322,10 @@ export async function supervise(arg) {
         Object.assign(extMeta, JSON.parse(fs.readFileSync(path.join(extDir, file), 'utf8')).commands ?? {});
       }
     } catch { /* ext なし */ }
-    const extHandler = (cmd) => async (a) => {
+    // noExec は、セッションが --no-exec のときと、要求に印があるとき（--no-exec のシナリオの step）
+    const extHandler = (cmd) => async (a, { noExec }) => {
       if (extMeta[cmd].exec) {
-        if (p.noExec) throw Object.assign(new Error(`このセッションは --no-exec で起動されています（${cmd} は任意の処理を実行します）`), { code: 'EXEC_DISABLED', exit: EXIT.WRONG_MODE });
+        if (noExec) throw Object.assign(new Error(`このセッションは --no-exec で起動されています（${cmd} は任意の処理を実行します）`), { code: 'EXEC_DISABLED', exit: EXIT.WRONG_MODE });
         execLog(`${cmd} ${JSON.stringify(a)}`);
       }
       return forward(cmd, a);
@@ -336,19 +337,19 @@ export async function supervise(arg) {
       find: async (a) => forward('find', a),
       freeze: async (a) => forward('freeze', a),
       thaw: async (a) => forward('thaw', a),
-      step: async (a) => {
+      step: async (a, { noExec }) => {
         const code = [a.until, ...(a.reports ?? [])].filter(Boolean);
         if (code.length) {
           // until / report も GDScript の式として評価されるので、exec と同じ扱い（無効化と記録）にする
-          if (p.noExec) throw Object.assign(new Error('このセッションは --no-exec で起動されています（--until / --report は式を評価します）'), { code: 'EXEC_DISABLED', exit: EXIT.WRONG_MODE });
+          if (noExec) throw Object.assign(new Error('このセッションは --no-exec で起動されています（--until / --report は式を評価します）'), { code: 'EXEC_DISABLED', exit: EXIT.WRONG_MODE });
           execLog(`step ${JSON.stringify(code)}`);
         }
         // ブリッジ側にも実時間の期限を渡す（ゲームが自分で pause するなどで進まなくなっても、step が居座らないように）
         return forward('step', { ...a, deadlineMs: Math.max(500, (a.timeoutMs ?? 10_000) - 500) });
       },
       input: async (a) => forward('input', a),
-      exec: async (a) => {
-        if (p.noExec) throw Object.assign(new Error('このセッションは --no-exec で起動されています'), { code: 'EXEC_DISABLED', exit: EXIT.WRONG_MODE });
+      exec: async (a, { noExec }) => {
+        if (noExec) throw Object.assign(new Error('このセッションは --no-exec で起動されています'), { code: 'EXEC_DISABLED', exit: EXIT.WRONG_MODE });
         execLog(JSON.stringify(a.code));
         return forward('exec', { code: a.code }, a.timeoutMs);
       },
@@ -392,7 +393,7 @@ export async function supervise(arg) {
           try {
             const h = handlers[req.cmd] ?? (typeof req.cmd === 'string' && Object.hasOwn(extMeta, req.cmd) ? extHandler(req.cmd) : undefined);
             if (!h) throw Object.assign(new Error(`未対応のコマンド: ${req.cmd}`), { code: 'UNKNOWN_CMD', exit: EXIT.USAGE });
-            conn.write(`${JSON.stringify({ id: req.id, ok: true, result: await h(req.args ?? {}) })}\n`);
+            conn.write(`${JSON.stringify({ id: req.id, ok: true, result: await h(req.args ?? {}, { noExec: p.noExec || !!req.noExec }) })}\n`);
           } catch (e) {
             conn.write(`${JSON.stringify({ id: req.id, ok: false, error: { code: e.code ?? 'ERROR', message: e.message, hint: e.hint, exit: e.exit } })}\n`);
           }

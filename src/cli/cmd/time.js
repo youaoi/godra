@@ -2,6 +2,7 @@
 import path from 'node:path';
 import { parse, target, liveSession, parseDuration, parseWhen } from '../main.js';
 import { ctlRequest } from '../../core/ctl.js';
+import { setting } from '../../core/config.js';
 import { intOf } from '../../core/config.js';
 import { EXIT, GodraError } from '../../core/errors.js';
 import { clockAt, parseClock, parseSeed, parseSpan } from '../../core/timectl.js';
@@ -121,7 +122,7 @@ async function determinism(args) {
     frames: values.frames === undefined ? undefined : intOf(values.frames, '--frames', { min: 1, max: 1_000_000 }),
     every: values.every === undefined ? undefined : intOf(values.every, '--every', { min: 1, max: 1_000_000 }),
     seed: values['rng-seed'] === undefined ? undefined : parseSeed(values['rng-seed']), clock: values.clock, scene: values.scene,
-    seedDir: values.seed === undefined ? undefined : path.resolve(values.seed), ignore: list(values.ignore), noExec: !!values['no-exec'],
+    seedDir: values.seed === undefined ? undefined : path.resolve(values.seed), ignore: list(values.ignore), noExec: !!values['no-exec'] || setting('exec.disable'),
     godot: values.godot, timeoutMs: parseDuration(values.timeout, '--timeout'),
   });
   const limit = intOf(values.limit, '--limit', { min: 0 });

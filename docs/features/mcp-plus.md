@@ -12,7 +12,7 @@ CLI の動きは変わりません（exec のサンドボックスは、MCP か�
 | 段階 | できること |
 |---|---|
 | `read` | 見るだけ。`state` `find` `ui` `why` `logs` `shot` `diff` `perf` `watch` など。ゲームの起動・停止・時間の操作・入力はできません |
-| `input`（**既定**） | `read` ＋ 起動・停止、時間の操作、入力、シナリオの実行と保存。**任意コードは実行できません**（MCP から起動したゲームは `--no-exec`。既存のシナリオの実行に残る例外は §8） |
+| `input`（**既定**） | `read` ＋ 起動・停止、時間の操作、入力、シナリオの実行と保存。**任意コードは実行できません**（MCP から起動したゲームは `--no-exec`） |
 | `exec` | `input` ＋ 任意の GDScript（`godra_exec`、`call`、`emit`、`step` の `until` など） |
 
 **既定を `input` にした理由**: 0.3 までの既定（`GODRA_MCP_ALLOW_EXEC` なし）が、ちょうどこの範囲だからです。`read` を既定にすると、設定なしで使っている人の `godra_start` が動かなくなります。任意コードが既定で無効なのは、これまでと同じです。
@@ -204,6 +204,5 @@ godra_state { "path": "/root/Main", "depth": 3, "output": "changes" } // 前回�
 ## 8. 未対応と、今後の変更案
 
 - **「素の exec は断り、サンドボックスの式だけ通す」セッション**: supervisor の変更が要ります。案: ext の manifest の `exec` に、`true` / `false` のほか `"sandbox"` を足し、`start --exec-policy off|sandbox|full`（`--no-exec` は `off` の別名）を持つ。`sandbox` のセッションは `exec: "sandbox"` のコマンドだけを通し、`exec.log` に残す。許可リスト（`allow`）も、要求からではなく、起動時のパラメータから渡す。これで §1.3 の残る穴の 5 を塞げます。`bridge.gd` の変更は要りません。
-- **`godra run --no-exec` の抜け穴**（0.2 から。CLI を直接使うとき）: シナリオの**途中の step** に `["start", "--restart"]` があると、その `start` に `--no-exec` が足されず、続く `expect '<式>'` などが動きます。MCP の `godra_run` では、`start` の既定を `--no-exec` にする環境変数を渡して塞ぎました。CLI 側は `src/core/scenario.js` の `runScenario` で直す必要があります。
-- **`godra_run` のシナリオは、`start --godot <パス>` で別の実行ファイルを起動できます**（`input` の権限でも）。シナリオを書けるのは、もともとファイルを書けるエージェントですが、信頼できないシナリオは実行しないでください。
+- `godra_run` のシナリオは、`input` の権限でも、ファイルを書くコマンドなどを呼べます。信頼できないシナリオは実行しないでください（[scenario.md](scenario.md)）。
 - `Slider` の値やタブの指定、`structuredContent`（MCP 2025-06-18）、resources の変化の通知は、未対応です。
