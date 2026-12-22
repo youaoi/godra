@@ -61,6 +61,25 @@ godra がプロジェクトに足したものは、残りません。`override.c
 
 対応環境: macOS と Godot 4.7 で開発とテストをしています。Linux でも動く想定です（git、`ps`、Godot 4.5 以上が必要）。ただし CI（GUI のテストを除く）で確かめているだけなので、実験的な扱いにしてください。Linux で `--gui` を使うにはディスプレイが必要です。また godra は、`--data shared` を付けない限り、Godot に渡す `HOME` を分離します。
 
+## godra でゲームをテストする
+
+動いているゲームを触るだけでなく、記録・表明・再生ができます。
+
+```sh
+godra record start --name smoke
+godra start --frozen && godra press 'Start' --then-step 5
+godra expect node /root/Main/Hud --visible && godra expect 'get_tree().current_scene.score == 0'
+godra shot --compare baseline/title.png --diff-out diff.png      # --gui が必要
+godra stop && godra record stop                                   # → ./smoke.scenario.json
+godra test tests --jobs 2 --junit out/junit.xml --retries 1       # 全シナリオを実行（CI 向け）
+```
+
+- 入力の種類（クリック・ダブルクリック・長押し・ドラッグ・スクロール・タッチ・スワイプ・ピンチ・ゲームパッド、各 `*_node`）: [docs/features/input-kinds.md](docs/features/input-kinds.md)
+- 操作系（`wait_for` / `emit` / `call` / `type_into` / `press` / `monkey`）: [docs/features/ops.md](docs/features/ops.md)
+- 表明と画像の比較（`expect` / `shot --compare`）: [docs/features/expect.md](docs/features/expect.md)
+- スナップショットと差分、`ui`、`why`: [docs/features/snapshot.md](docs/features/snapshot.md)
+- シナリオ（`run` / `record`）: [docs/features/scenario.md](docs/features/scenario.md)、`godra test`: [docs/features/test.md](docs/features/test.md)、GitHub Action: [docs/ci.md](docs/ci.md)
+
 ## 安全性
 
 `exec` は、ゲームの中で任意の GDScript を実行します。セッションに届くのは、`0600` の UNIX ソケットと、一度きりのループバックのトークンだけです。`exec` はすべて `exec.log` に記録されます。`--no-exec` で無効にできます。

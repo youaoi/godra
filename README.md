@@ -72,6 +72,25 @@ Nothing godra adds is left in your project: `override.cfg` and the bridge symlin
 
 Platform: developed and tested on macOS with Godot 4.7. Linux is expected to work (it needs git, `ps` and Godot 4.5+) but is only exercised by the CI workflow (without the GUI tests); treat it as experimental. On Linux, `--gui` needs a display, and godra isolates `HOME` for Godot unless you pass `--data shared`.
 
+## Testing your game with godra
+
+Beyond poking at a running game, godra can record, assert and replay.
+
+```sh
+godra record start --name smoke
+godra start --frozen && godra press 'Start' --then-step 5
+godra expect node /root/Main/Hud --visible && godra expect 'get_tree().current_scene.score == 0'
+godra shot --compare baseline/title.png --diff-out diff.png      # needs --gui
+godra stop && godra record stop                                   # → ./smoke.scenario.json
+godra test tests --jobs 2 --junit out/junit.xml --retries 1       # run every scenario, CI-friendly
+```
+
+- Input kinds: click, double click, long press, drag, scroll, touch, swipe, pinch, gamepad, and `*_node` variants — [docs/features/input-kinds.md](docs/features/input-kinds.md)
+- Operations: `wait_for`, `emit`, `call`, `type_into`, `press`, `monkey` — [docs/features/ops.md](docs/features/ops.md)
+- Assertions and image comparison: `expect`, `shot --compare` — [docs/features/expect.md](docs/features/expect.md)
+- Snapshots, `diff`, `ui`, `why` — [docs/features/snapshot.md](docs/features/snapshot.md)
+- Scenarios (`run`, `record`) — [docs/features/scenario.md](docs/features/scenario.md); `godra test` — [docs/features/test.md](docs/features/test.md); GitHub Action — [docs/ci.md](docs/ci.md)
+
 ## Safety
 
 `exec` runs arbitrary GDScript in your game. Sessions are reachable only through a `0600` UNIX socket and a one-time loopback token, and every `exec` is logged to `exec.log`. Use `--no-exec` to turn it off.

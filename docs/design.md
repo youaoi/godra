@@ -340,6 +340,18 @@ neon と Astra が使えなかったため、最終監査は Claude Fable 5.2 �
 
 **対応しないもの**: `m2` の凍結中 CPU のテストは、Linux では `ps %cpu` が起動からの平均になるため、遅い環境でゆらぐことがあります（CI は `GODRA_SKIP_GUI=1` の `test:fast`）。
 
+### 7.9 0.2.0 の追加（未リリース）
+
+並列に 6 担当で作り、拡張点（`src/cli/cmd/*.js`、`src/mcp/tools/*.js`、`bridge/ext/*.gd` + `.json`）に差すだけで衝突しないようにした。共通の約束は `docs/dev/parallel-brief.md`、各機能は `docs/features/*.md`。
+
+- **シナリオ**（`run` / `record`）: JSON の step 列。`start` / `stop` は自動、`allowFail`、失敗の成果物。MCP の `godra_run` は ALLOW_EXEC が無ければ常に `--no-exec`。
+- **入力の種類**: ドラッグ・スクロール・タッチ・ピンチ・ゲームパッドなど。検証は送る前に行い、不正な値は exit 2。`seq` の `note` は注釈として読み飛ばす。
+- **表明**（`expect` / `expect node` / `shot --compare`）: 式の表明は exec 扱い。ノード検査は式を評価しないので `--no-exec` でも使える。PNG は Node だけで読み書きする（8bit RGB/RGBA）。
+- **スナップショット**（`snapshot` / `diff` / `ui` / `why`）: 保存先は `<state>/snapshots/<セッション id>/`（0600）。
+- **操作系**（`wait_for` / `emit` / `call` / `type_into` / `press` / `monkey`）: `emit` / `call` / `wait_for --expr` は exec 扱い。`monkey` は seed 固定で、エラー時に再生できる列を保存する。
+- **`godra test` と Action**: `--jobs` はシナリオごとにプロジェクトのコピーと別の `GODRA_HOME` で並列に動かす。`action.yml` は未実機検証。
+- **統合で直したこと**: `monkey` が付ける `note` を `seq` の検証が拒否していた／step の番号を 1 始まりに揃えた／`test` の成果物名を実装に合わせた。
+
 ### 7.8 0.1.2 のあと（未リリース）
 
 - **`click_node <path>`**: ノードの中心（`get_global_transform_with_canvas() * size/2`、画面座標）を、座標の換算つきで押す。位置は、送った時点のもの（`--at` で遅らせても変わらない）。ルートの Viewport に属さないノード（SubViewport 内）は `NOT_IN_ROOT_VIEWPORT`、`CanvasItem` でないものは `NOT_CLICKABLE`、見えないものは `NOT_VISIBLE`、無ければ `NODE_NOT_FOUND`。disabled や `mouse_filter=IGNORE` は、押す操作は送ったうえで警告する。

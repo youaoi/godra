@@ -5,6 +5,13 @@
 - `input click_node <nodepath>` (also `kind: click_node` in `seq` and MCP): click the centre of a Control by node path. Errors with a reason for a missing / hidden / non-`CanvasItem` / SubViewport node; warns for disabled buttons and `mouse_filter=IGNORE`.
 - `data export` now writes a slim seed by default (skips `shader_cache`, `vulkan` and `logs`, which are rebuilt on demand); `--full` keeps everything.
 - `godra doctor` shows the godra version.
+- `godra run <scenario.json>` and `godra record start|stop|status`: replay a JSON scenario (a list of godra CLI invocations) with automatic start/stop, `allowFail` and failure artifacts; record the state-changing commands of a session into a scenario. MCP: `godra_run`, `godra_record` (`godra_run` always runs with `--no-exec` unless `GODRA_MCP_ALLOW_EXEC` is set).
+- `input` gains `double_click`, `long_press`, `mouse_move`, `drag`, `scroll`, `touch`/`touch_down`/`touch_move`/`touch_up`, `swipe`, `pinch`, `joy_button`, `joy_axis`, and `*_node` variants. `*_node` also works for nodes inside a `SubViewport`. Invalid values are rejected up front with exit 2.
+- `godra expect '<expr>'` (waits with `--timeout`/`--frames`, steps a frozen game) and `godra expect node <path>` (exists/missing/visible/hidden/prop/text/count). Expression asserts are refused under `--no-exec`.
+- `godra shot --compare <baseline.png>` (`--tolerance`, `--pixel-tolerance`, `--mask`, `--update`, `--diff-out`) with a dependency-free PNG decoder/encoder. MCP: `godra_expect`.
+- `godra snapshot save|ls|rm|show`, `godra diff <A> <B>` and `godra state --diff <name>`; `godra ui` (operable Controls with screen-space centers and `blocked_by`) and `godra why <path>` (why a Control cannot be clicked). MCP: `godra_snapshot`, `godra_diff`, `godra_ui`, `godra_why`.
+- `godra wait_for`, `emit`, `call`, `type_into`, `press` and `monkey` (seeded, reproducible random UI testing that saves a replayable `input seq`). `emit`, `call` and `wait_for --expr` count as exec (refused under `--no-exec`, logged in `exec.log`).
+- `godra test`: run `*.scenario.json` in bulk with `--jobs`, `--retries`, `--bail`, `--filter`, and JUnit / TAP / JSON reports. A composite GitHub Action (`action.yml`, see `docs/ci.md`). MCP: `godra_test` (only with `GODRA_MCP_ALLOW_EXEC=1`).
 
 ## 0.1.2 — 2026-12-22
 
