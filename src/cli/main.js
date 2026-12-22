@@ -18,6 +18,7 @@ import { checkScenario } from '../core/gui.js';
 import { clean as cleanCmd, doctor as doctorCmd } from './maint.js';
 import { recordAfter } from '../core/record.js';
 import { KINDS, OPTION_DEFS, eventFromCli, normalizeEvent, protectNegatives } from '../core/input-kinds.js';
+import { readCompareOptions, finishCompare } from '../core/shotcompare.js';
 
 const HELP = `godra — エディタなしで、ワークツリーごとに Godot を動かして操作・観測する CLI
 
@@ -31,6 +32,7 @@ const HELP = `godra — エディタなしで、ワークツリーごとに Godo
   exec '<式>' | -f file.gd | -        実行中のゲームで GDScript を実行する
   logs [-n 50] [--since <mark>] [--errors] [-f] [--all | --max-bytes N]
   shot [-o path [--mkdir]] [--max-width 960] [--node path]     （--gui のセッションのみ）
+        [--compare <基準.png> [--tolerance 0.01] [--pixel-tolerance 2] [--mask x,y,w,h]... [--update] [--diff-out <差分.png>]]   基準画像と比べる（違えば exit 1、--update で基準を作る・更新する）
   gui ls | gui extend <時間>        GUI の貸出状況 / 延長
   freeze | thaw                      時間の凍結と再開（start --frozen で最初から凍結）
   step [N] [--ms M] [--until '<式>' --max-ms M] [--report '<式>']...
@@ -467,7 +469,11 @@ async function input(args) {
 }
 
 async function shot(args) {
-  const { values } = parse(args, { o: { type: 'string', short: 'o' }, mkdir: { type: 'boolean' }, 'no-mkdir': { type: 'boolean' }, 'max-width': { type: 'string' }, node: { type: 'string' }, timeout: { type: 'string', default: '15s' } });
+  const { values } = parse(args, {
+    o: { type: 'string', short: 'o' }, mkdir: { type: 'boolean' }, 'no-mkdir': { type: 'boolean' }, 'max-width': { type: 'string' }, node: { type: 'string' }, timeout: { type: 'string', default: '15s' },
+    compare: { type: 'string' }, tolerance: { type: 'string' }, 'pixel-tolerance': { type: 'string' }, mask: { type: 'string', multiple: true }, update: { type: 'boolean' }, 'diff-out': { type: 'string' },
+  });
+  const cmp = readCompareOptions(values); // 撮る前に、フラグのおかしさを知らせる
   const proj = target(values);
   const s = liveSession(proj);
   const out = path.resolve(values.o ?? path.join(sessionDir(proj.id), 'shots', `${new Date().toISOString().replace(/[:.]/g, '-')}.png`));
@@ -478,7 +484,9 @@ async function shot(args) {
   }
   const ms = parseDuration(values.timeout, '--timeout');
   const r = await ctlRequest(s.sock, 'shot', { path: out, maxWidth: values['max-width'] ? intOf(values['max-width'], '--max-width', { min: 1, max: 16384 }) : 0, node: values.node, timeoutMs: ms }, ms + 5000);
-  return { data: r, text: r.path };
+  if (!cmp) return { data: r, text: r.path };
+  const c = finishCompare(cmp, r.path);
+  return { data: { ...r, ...c.data }, text: `${r.path}\n${c.text}` };
 }
 
 async function gui(args) {

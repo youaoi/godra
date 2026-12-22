@@ -71,9 +71,15 @@ export const TOOLS = {
   godra_freeze: { description: '時間を凍結する', props: {}, argv: () => ['freeze'] },
   godra_thaw: { description: '凍結を解いて進める', props: {}, argv: () => ['thaw'] },
   godra_shot: {
-    description: 'スクリーンショットを撮る（GUI セッションのみ）。画像を返す',
-    props: { maxWidth: num('縮小する最大幅'), node: str('Control ノードだけ切り出す') },
-    argv: (a, tmp) => ['shot', f('o', tmp), ...(a.maxWidth ? [f('max-width', a.maxWidth)] : []), ...(a.node ? [f('node', a.node)] : [])],
+    description: 'スクリーンショットを撮る（GUI セッションのみ）。画像を返す。compare を付けると基準画像と比べる（違えば SHOT_MISMATCH。update で基準を作る・更新する）',
+    props: {
+      maxWidth: num('縮小する最大幅'), node: str('Control ノードだけ切り出す'),
+      compare: str('比べる基準画像（PNG）のパス'), tolerance: str('違うピクセルの割合の許容（0〜1、既定 0.01）'), pixelTolerance: num('1 ピクセルあたりの色差の許容（0〜255、既定 2）'),
+      mask: { type: 'array', items: 'string', description: '比べない範囲（x,y,w,h。複数可）' }, update: bool('基準画像を、いまの画面で作る・更新する（compare と一緒に）'), diffOut: str('差分画像（違うピクセルを赤で塗る）の出力先'),
+    },
+    argv: (a, tmp) => ['shot', f('o', tmp), ...(a.maxWidth ? [f('max-width', a.maxWidth)] : []), ...(a.node ? [f('node', a.node)] : []),
+      ...(a.compare ? [f('compare', a.compare)] : []), ...(a.tolerance ? [f('tolerance', a.tolerance)] : []), ...(a.pixelTolerance !== undefined ? [f('pixel-tolerance', a.pixelTolerance)] : []),
+      ...(a.mask ?? []).map((m) => f('mask', m)), ...(a.update ? ['--update'] : []), ...(a.diffOut ? [f('diff-out', a.diffOut)] : [])],
     image: true,
   },
   godra_stop: { description: 'セッションを止める', props: { force: bool('強制終了') }, argv: (a) => ['stop', ...(a.force ? ['--force'] : [])] },
