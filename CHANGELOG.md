@@ -6,6 +6,7 @@
 - `state /` now means the root node (`/root`).
 - `godra <command> --help` prints just that command's usage.
 - `exec` no longer writes a `Parse Error` to `godot.log` for every statement (it detects statements up front instead of trying an expression first).
+- Hang reports now show the real hang location (`at run (…) = exec の N 行目`): the report waits up to 15s for Godot's crash dump (slow on macOS) and reads its GDScript backtrace. Before, the location could come from an unrelated parse-error trace.
 
 ## 0.1.0 — 2026-12-22
 

@@ -216,11 +216,17 @@ export async function supervise(arg) {
       shuttingDown = true;
       const exited = godotExited();
       try { process.kill(godot.pid, 'SIGSEGV'); } catch { /* 無視 */ }
-      const killer = setTimeout(() => { try { godot.kill('SIGKILL'); } catch { /* 無視 */ } }, 3000);
+      // クラッシュダンプは、macOS では記号解決（atos）で数秒かかる。GDScript のバックトレースは最後に出るので、十分待つ
+      const killer = setTimeout(() => { try { godot.kill('SIGKILL'); } catch { /* 無視 */ } }, 15_000);
       await exited;
       clearTimeout(killer);
-      const log = tail(logFile, 60);
-      const where = /GDScript backtrace[^\n]*\n\s*\[0\]\s*(.+)/.exec(log)?.[1] ?? null;
+      const log = tail(logFile, 400);
+      // クラッシュダンプの GDScript backtrace（最後のもの）の先頭の行が、固まっている場所
+      const all = [...log.matchAll(/GDScript backtrace[^\n]*\n\s*\[0\]\s*(.+)/g)];
+      let where = all.length ? all[all.length - 1][1] : null;
+      // exec で渡したコードの中なら、生成スクリプトの行（ヘッダが 6 行）を、書いた行に直す
+      const ex = where && /^run \(gdscript:\/\/[^:]+:(\d+)\)/.exec(where);
+      if (ex && Number(ex[1]) > 6) where += ` = exec の ${Number(ex[1]) - 6} 行目`;
       hung = {
         message: `メインスレッドが ${stalled} 秒以上止まっています（CPU ${cpu}%）${where ? ` at ${where}` : ''}`,
         where, stalled, cpu,

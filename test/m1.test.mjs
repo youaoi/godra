@@ -107,6 +107,7 @@ test('無限ループは HUNG と判定され exit 6。行番号つきのレポ�
   const report = fs.readFileSync(path.join(sessionDir(), 'hang-report.txt'), 'utf8');
   assert.match(report, /HUNG: メインスレッドが/);
   assert.match(report, /GDScript backtrace/);
+  assert.match(r.err, /exec の 3 行目/); // `i += 1`（1 行目は var、2 行目は while）
   assert.ok(!fs.existsSync(path.join(proj, 'override.cfg')));
   for (let i = 0; i < 30 && godra(['ps']).out !== '(no sessions)'; i++) await new Promise((r) => setTimeout(r, 100));
   assert.equal(godra(['ps']).out, '(no sessions)');
