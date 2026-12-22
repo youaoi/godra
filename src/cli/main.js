@@ -17,6 +17,7 @@ import { setting, intOf, SETTINGS } from '../core/config.js';
 import { checkScenario } from '../core/gui.js';
 import { clean as cleanCmd, doctor as doctorCmd } from './maint.js';
 import { recordAfter } from '../core/record.js';
+import { KINDS, OPTION_DEFS, eventFromCli, normalizeEvent, protectNegatives } from '../core/input-kinds.js';
 
 const HELP = `godra — エディタなしで、ワークツリーごとに Godot を動かして操作・観測する CLI
 
@@ -33,8 +34,13 @@ const HELP = `godra — エディタなしで、ワークツリーごとに Godo
   gui ls | gui extend <時間>        GUI の貸出状況 / 延長
   freeze | thaw                      時間の凍結と再開（start --frozen で最初から凍結）
   step [N] [--ms M] [--until '<式>' --max-ms M] [--report '<式>']...
-  input key <Key> | action <name> | click x,y（画面座標。--space window でウィンドウのピクセル） | click_node <nodepath>（Control の中心を押す） | text "<str>" | seq <file|->
-        [--at 3f] [--hold 2f|200ms] [--button N] [--then-step N]
+  input <種類> <引数> [--at 3f] [--hold 2f|200ms] [--then-step N]     入力を送る（座標は画面＝ビューポート座標。--space window でウィンドウのピクセル）
+        key <Key> | action <name> | text "<str>"
+        click x,y | double_click x,y | long_press x,y [--hold 1s] | mouse_move x,y        [--button N]（各 *_node <nodepath> でノードの中心。SubViewport の中も可）
+        drag x1,y1 x2,y2 [--steps N] | drag_node <pathA> <pathB> | scroll x,y up|down|left|right [--amount N] | scroll_node <path> <dir>
+        touch x,y | swipe x1,y1 x2,y2 [--steps N] | pinch cx,cy --from D1 --to D2 [--mode both|gesture|touches] [--angle deg]   [--index N]（touch_down / touch_move / touch_up で多点）
+        joy_button <index> [--device N] | joy_axis <axis> <-1..1> [--device N]
+        seq <file|->（{ kind, … } の配列。どの種類も入る）。詳しくは docs/features/input-kinds.md
   stop [--force] [--all]
   ps          起動中のセッションの一覧
   doctor      Godot・状態ディレクトリ・残骸の確認（問題があれば exit 1）
@@ -430,56 +436,31 @@ function stepText(r) {
 }
 
 async function input(args) {
-  const { values, positionals } = parse(args, {
-    at: { type: 'string' }, hold: { type: 'string' }, button: { type: 'string', default: '1' },
-    'then-step': { type: 'string' }, timeout: { type: 'string', default: '20s' }, space: { type: 'string', default: 'viewport' },
+  const prot = protectNegatives(args);
+  const { values, positionals: rawPositionals } = parse(prot.args, {
+    ...OPTION_DEFS, 'then-step': { type: 'string' }, timeout: { type: 'string', default: '20s' },
   }, true);
-  if (!['viewport', 'window'].includes(values.space)) throw new GodraError('USAGE', '--space は viewport | window', { exit: EXIT.USAGE, hint: 'viewport（既定）は godra state の座標。window は、ウィンドウのピクセル座標をそのまま使う' });
+  const positionals = rawPositionals.map(prot.restore);
+  if (values.space !== undefined && !['viewport', 'window'].includes(values.space)) throw new GodraError('USAGE', '--space は viewport | window', { exit: EXIT.USAGE, hint: 'viewport（既定）は godra state の座標。window は、ウィンドウのピクセル座標をそのまま使う' });
   const [kind, ...rest] = positionals;
-  const when = { ...(values.at ? { at: parseWhen(values.at, '--at') } : {}), ...(values.hold ? { hold: parseWhen(values.hold, '--hold') } : {}) };
   let events;
-  if (kind === 'key') events = [{ kind, key: rest[0], ...when }];
-  else if (kind === 'action') events = [{ kind, action: rest[0], ...when }];
-  else if (kind === 'text') events = [{ kind, text: rest.join(' '), ...when }];
-  else if (kind === 'click_node') {
-    if (!rest[0] || !rest[0].startsWith('/')) throw new GodraError('USAGE', 'click_node はノードのパスで指定してください（例: click_node /root/Main/PlayButton）', { exit: EXIT.USAGE, hint: 'godra find <pattern> で探せます' });
-    events = [{ kind, path: rest[0], button: intOf(values.button, '--button', { min: 1, max: 9 }), ...when }];
-  } else if (kind === 'click') {
-    const parts = (rest[0] ?? '').split(',');
-    const [x, y] = parts.map((v) => (v.trim() === '' ? NaN : Number(v)));
-    if (parts.length !== 2 || !Number.isFinite(x) || !Number.isFinite(y)) throw new GodraError('USAGE', 'click は x,y で指定してください（例: click 120,80）', { exit: EXIT.USAGE });
-    events = [{ kind, x, y, space: values.space, button: intOf(values.button, '--button', { min: 1, max: 9 }), ...when }];
-  } else if (kind === 'seq') {
+  if (kind === 'seq') {
     const file = rest[0];
     let body;
     try { body = JSON.parse(file === '-' || !file ? fs.readFileSync(0, 'utf8') : fs.readFileSync(file, 'utf8')); } catch (e) {
       throw new GodraError('USAGE', `seq の JSON を読めません（${e.message}）`, { exit: EXIT.USAGE });
     }
-    if (!Array.isArray(body) || body.some((e) => typeof e !== 'object' || e === null || Array.isArray(e) || !['key', 'action', 'click', 'click_node', 'text'].includes(e.kind))) {
-      throw new GodraError('USAGE', 'seq は { kind: key|action|click|click_node|text, … } の配列です', { exit: EXIT.USAGE });
-    }
-    for (const e of body) {
-      for (const k of ['at', 'hold']) {
-        const v = e[k];
-        if (v === undefined) continue;
-        const ok = typeof v === 'string' || typeof v === 'number' || (typeof v === 'object' && v !== null && (Number.isFinite(v.f) || Number.isFinite(v.ms)));
-        if (!ok) throw new GodraError('USAGE', `seq の ${k} は "3f" / "200ms" / 数値 / { f } / { ms } のどれかです`, { exit: EXIT.USAGE });
-      }
-      if (e.button !== undefined) intOf(e.button, 'button', { min: 1, max: 9 });
-      if (e.space !== undefined && !['viewport', 'window'].includes(e.space)) throw new GodraError('USAGE', 'seq の space は viewport | window です', { exit: EXIT.USAGE });
-    }
-    events = body.map((e) => ({ ...e, ...(e.at !== undefined ? { at: typeof e.at === 'object' ? e.at : parseWhen(e.at, 'at') } : {}), ...(e.hold !== undefined ? { hold: typeof e.hold === 'object' ? e.hold : parseWhen(e.hold, 'hold') } : {}) }));
+    if (!Array.isArray(body)) throw new GodraError('USAGE', 'seq は { kind, … } の配列です', { exit: EXIT.USAGE, hint: `kind: ${KINDS.join(' | ')}` });
+    events = body.map((e) => normalizeEvent(e, 'seq'));
   } else {
-    throw new GodraError('USAGE', 'input は key | action | click | click_node | text | seq のどれかです', { exit: EXIT.USAGE, hint: 'godra --help' });
-  }
-  if (events.some((e) => (e.kind === 'key' && !e.key) || (e.kind === 'action' && !e.action))) {
-    throw new GodraError('USAGE', '入力の対象（キー名・アクション名）がありません', { exit: EXIT.USAGE });
+    events = [eventFromCli(kind, rest, values)];
   }
   const s = liveSession(target(values));
   const ms = parseDuration(values.timeout, '--timeout');
   const q = await ctlRequest(s.sock, 'input', { events, timeoutMs: ms }, ms + 5000);
+  const queuedLine = `queued ${q.queued} ev${q.frozen ? ' (use step)' : ''}${q.span >= 2 ? ` [last +${q.span}f]` : ''}`;
   if (!values['then-step']) {
-    return { data: q, text: [q.frozen ? `queued ${q.queued} ev (use step)` : `queued ${q.queued} ev`, ...(q.warnings ?? []).map((w) => `warning: ${w}`)].join('\n') };
+    return { data: q, text: [queuedLine, ...(q.warnings ?? []).map((w) => `warning: ${w}`)].join('\n') };
   }
   const r = await ctlRequest(s.sock, 'step', { n: parseWhen(values['then-step'], '--then-step'), reports: [], timeoutMs: ms }, ms + 5000);
   return { data: { ...q, step: r }, text: [`queued ${q.queued} ev`, ...(q.warnings ?? []).map((w) => `warning: ${w}`), stepText(r)].join('\n') };

@@ -549,22 +549,69 @@ func _drive(completed: bool) -> void:
 
 # ---------------------------------------------------------------- 入力
 
+const POINT_KINDS := ["click", "double_click", "long_press", "mouse_move", "scroll", "drag"]  # 末尾に _node を付けると、ノードのパスで指す
+const PLAIN_KINDS := ["key", "action", "text", "touch", "touch_down", "touch_move", "touch_up", "swipe", "pinch", "joy_button", "joy_axis"]
+const LONG_PRESS_FRAMES := 30   # long_press の既定の長さ（60fps で 0.5 秒）
+const WHEEL_BUTTONS := {"up": MOUSE_BUTTON_WHEEL_UP, "down": MOUSE_BUTTON_WHEEL_DOWN, "left": MOUSE_BUTTON_WHEEL_LEFT, "right": MOUSE_BUTTON_WHEEL_RIGHT}
+
+var _mouse_last: Dictionary = {}   # 送り先（0=ルート、それ以外は SubViewport の instance id）→ 直前のマウス位置（relative の計算用）
+var _touch_last: Dictionary = {}   # "送り先:index" → 直前のタッチ位置
+
+
 func _inject_due() -> void:
 	var rest: Array = []
 	for q in _queue:
 		if int(q["at"]) <= _clock:
-			Input.parse_input_event(q["ev"])
+			_dispatch(q)
 		else:
 			rest.append(q)
 	_queue = rest
+
+
+# 1 つのイベントを送る。relative は、直前の位置との差で、送る時点に決める（--at で順序が入れ替わっても、実際に届いた順で正しい）
+func _dispatch(q: Dictionary) -> void:
+	var ev: InputEvent = q["ev"]
+	var key := int(q.get("vp", 0))
+	if ev is InputEventMouseMotion:
+		var mm := ev as InputEventMouseMotion
+		var last: Vector2 = _mouse_last.get(key, mm.position)
+		mm.relative = mm.position - last
+		mm.screen_relative = mm.relative
+		_mouse_last[key] = mm.position
+	elif ev is InputEventMouseButton:
+		_mouse_last[key] = (ev as InputEventMouseButton).position
+	elif ev is InputEventScreenDrag:
+		var sd := ev as InputEventScreenDrag
+		var tk := "%d:%d" % [key, sd.index]
+		var tl: Vector2 = _touch_last.get(tk, sd.position)
+		sd.relative = sd.position - tl
+		sd.screen_relative = sd.relative
+		_touch_last[tk] = sd.position
+	elif ev is InputEventScreenTouch:
+		var st := ev as InputEventScreenTouch
+		_touch_last["%d:%d" % [key, st.index]] = st.position
+	if key == 0 and ev is InputEventGesture:
+		# Input.parse_input_event にジェスチャを渡すと、ゲームの _input に 2 回届く（Godot 4.7 で確認）。ルートのビューポートに直接渡すと 1 回で届く
+		get_tree().root.push_input(ev, false)
+	elif key == 0:
+		Input.parse_input_event(ev)
+	else:
+		var vp = instance_from_id(key)
+		if vp is Viewport:
+			(vp as Viewport).push_input(ev, true)
 
 
 # まだ離していない入力（押しっぱなし）を、終了時にすべて離す。後始末が無いと、入力状態が残ってしまう。
 func _release_pending_input() -> void:
 	for q in _queue:
 		var ev: InputEvent = q["ev"]
-		if (ev is InputEventKey or ev is InputEventAction or ev is InputEventMouseButton) and not ev.pressed:
-			Input.parse_input_event(ev)
+		var release := false
+		if ev is InputEventKey or ev is InputEventAction or ev is InputEventMouseButton or ev is InputEventJoypadButton or ev is InputEventScreenTouch:
+			release = not ev.pressed
+		elif ev is InputEventJoypadMotion:
+			release = is_zero_approx((ev as InputEventJoypadMotion).axis_value)
+		if release:
+			_dispatch(q)
 	_queue = []
 
 
@@ -587,103 +634,332 @@ func _num(v: float) -> String:
 	return str(int(v)) if v == floorf(v) else String.num(v, 2)
 
 
+func _is_num(v) -> bool:
+	return (typeof(v) == TYPE_FLOAT or typeof(v) == TYPE_INT) and is_finite(float(v))
+
+
+func _in_err(code: String, msg: String, hint: String = "") -> Dictionary:
+	return {"err": [code, msg, hint]}
+
+
+func _warn_outside(pos: Vector2, label: String, space: String, warnings: Array) -> void:
+	var wsz := Vector2(get_tree().root.size)
+	if pos.x < 0.0 or pos.y < 0.0 or pos.x > wsz.x or pos.y > wsz.y:
+		warnings.append("%s はウィンドウの外です（座標系=%s。ウィンドウ %dx%d、画面 %dx%d、画面→ウィンドウの倍率 %.4f）" % [label, space, int(wsz.x), int(wsz.y), int(get_tree().root.get_visible_rect().size.x), int(get_tree().root.get_visible_rect().size.y), get_tree().root.get_final_transform().get_scale().x])
+
+
+# 画面（ビューポート）座標の「向き」を、ウィンドウ座標の向きに直す（平行移動は含めない）。space=window のときはそのまま
+func _xf_vec(v: Vector2, space: String) -> Vector2:
+	return v if space == "window" else get_tree().root.get_final_transform().basis_xform(v)
+
+
+# 座標の指定 → 送る位置。既定は「画面（ビューポート）座標」。godra_state の座標と同じで、stretch の拡大を含めてウィンドウ座標へ直す。
+# space=window のときだけ、渡した値をそのまま使う。
+func _coord_point(spec: Dictionary, kx: String, ky: String, name: String, warnings: Array) -> Dictionary:
+	if not _is_num(spec.get(kx)) or not _is_num(spec.get(ky)):
+		return _in_err("BAD_ARGS", "%s には x,y の数値が必要です" % name)
+	var p := Vector2(float(spec[kx]), float(spec[ky]))
+	var space := str(spec.get("space", "viewport"))
+	var label := "%s %s,%s" % [name, _num(p.x), _num(p.y)]
+	var w := p if space == "window" else get_tree().root.get_final_transform() * p
+	_warn_outside(w, label, space, warnings)
+	return {"pos": w, "vp": 0, "label": label}
+
+
+# ノードのパス → 送る位置（ノードの中心。いま計算する。--at で遅らせても、押す位置は送った時点のもの）。
+# SubViewport の中のノードは、SubViewportContainer を通る座標（実際のユーザーの操作と同じ経路）に直す。
+# 通れないとき（コンテナが無い・見えない・IGNORE など）は、SubViewport.push_input でローカル座標のまま直接送り、警告する。
+func _node_point(path: String, name: String, warnings: Array) -> Dictionary:
+	var cn := get_node_or_null(path)
+	if cn == null:
+		return _in_err("NODE_NOT_FOUND", "ノードが見つかりません: %s" % path, "godra find <pattern> で探せます")
+	if not (cn is CanvasItem):
+		return _in_err("NOT_CLICKABLE", "%s は Control / Node2D ではありません（%s）" % [path, cn.get_class()], "指したい Control のパスを指定してください")
+	var root := get_tree().root
+	var vp := cn.get_viewport()
+	if vp != root and not (vp is SubViewport):
+		return _in_err("NOT_IN_ROOT_VIEWPORT", "%s は %s の中にあります（ルートでも SubViewport でもありません）" % [path, vp.get_class() if vp != null else "ビューポート無し"], "Window の中のノードは未対応です。画面座標を調べて x,y で指してください")
+	if not (cn as CanvasItem).is_visible_in_tree():
+		return _in_err("NOT_VISIBLE", "%s は表示されていません（自分か親が visible=false）" % path, "押せる状態になってから、もう一度")
+	var local_center := (cn as Control).size / 2.0 if cn is Control else Vector2.ZERO
+	var cpos: Vector2 = (cn as CanvasItem).get_global_transform_with_canvas() * local_center
+	var label := "%s %s（中心 %s,%s）" % [name, path, _num(cpos.x), _num(cpos.y)]
+	if cn is BaseButton and (cn as BaseButton).disabled:
+		warnings.append("%s は disabled です（押しても反応しません）" % path)
+	elif cn is Control and (cn as Control).mouse_filter == Control.MOUSE_FILTER_IGNORE:
+		warnings.append("%s は mouse_filter=IGNORE です（押しても届きません）" % path)
+	if vp == root:
+		var w := root.get_final_transform() * cpos
+		_warn_outside(w, label, "viewport", warnings)
+		return {"pos": w, "vp": 0, "label": label}
+	var sv := vp as SubViewport
+	if sv.gui_disable_input:
+		return _in_err("VIEWPORT_INPUT_DISABLED", "%s の SubViewport（%s）は gui_disable_input=true で、入力を受け取りません" % [path, sv.name], "SubViewport の Disable Input を外してください")
+	var cont := sv.get_parent() as SubViewportContainer
+	var why := ""
+	if cont != null:
+		if cont.get_viewport() != root:
+			why = "SubViewportContainer がルートのビューポートの外にあります（入れ子の SubViewport）"
+		elif not cont.is_visible_in_tree():
+			why = "SubViewportContainer が表示されていません"
+		elif cont.mouse_filter == Control.MOUSE_FILTER_IGNORE:
+			why = "SubViewportContainer が mouse_filter=IGNORE です"
+		if why != "":
+			# コンテナの子の SubViewport は、ホバー（Button の押下など）をルート側の通常のマウス位置で決めるので、push_input で直接送っても反応しない（Godot の仕様）
+			return _in_err("SUBVIEWPORT_UNREACHABLE", "%s は SubViewport（%s）の中にあり、%s。実際のマウス操作でも届かない状態です" % [path, sv.name, why], "SubViewportContainer を表示して mouse_filter を STOP か PASS にするか、ルートの外にある場合はその外側のコンテナから順に操作してください")
+		# コンテナ → SubViewport の変換は、stretch のとき 1/stretch_shrink。逆にたどる
+		var shrink := float(cont.stretch_shrink) if cont.stretch else 1.0
+		var clocal := cpos * shrink
+		if not Rect2(Vector2.ZERO, cont.size).has_point(clocal):
+			warnings.append("%s は SubViewportContainer の外にあります（コンテナ内の位置 %s,%s、コンテナ %dx%d）" % [path, _num(clocal.x), _num(clocal.y), int(cont.size.x), int(cont.size.y)])
+		var w2 := root.get_final_transform() * (cont.get_global_transform_with_canvas() * clocal)
+		_warn_outside(w2, label, "viewport", warnings)
+		return {"pos": w2, "vp": 0, "label": label + "（SubViewportContainer 経由）"}
+	# コンテナの無い SubViewport。ルートの入力は届かないので、SubViewport.push_input でローカル座標のまま直接送る
+	warnings.append("%s は SubViewportContainer の無い SubViewport（%s）の中にあるので、SubViewport.push_input で直接送ります（Input の押下状態やルート側の UI には反映されません）" % [path, sv.name])
+	if not Rect2(Vector2.ZERO, Vector2(sv.size)).has_point(cpos):
+		warnings.append("%s は SubViewport の外にあります（位置 %s,%s、SubViewport %dx%d）" % [path, _num(cpos.x), _num(cpos.y), sv.size.x, sv.size.y])
+	return {"pos": cpos, "vp": sv.get_instance_id(), "label": label + "（push_input）"}
+
+
+func _ent(at: int, ev: InputEvent, vp: int = 0) -> Dictionary:
+	return {"at": at, "ev": ev, "vp": vp}
+
+
+func _mb(pos: Vector2, btn: int, pressed: bool, dbl: bool = false, factor: float = 1.0) -> InputEventMouseButton:
+	var e := InputEventMouseButton.new()
+	e.position = pos
+	e.global_position = pos
+	e.button_index = btn
+	e.pressed = pressed
+	e.double_click = dbl
+	e.factor = factor
+	var is_wheel := btn >= MOUSE_BUTTON_WHEEL_UP and btn <= MOUSE_BUTTON_WHEEL_RIGHT
+	e.button_mask = (1 << (btn - 1)) if (pressed and not is_wheel) else 0
+	return e
+
+
+func _mm(pos: Vector2, held_btn: int = 0) -> InputEventMouseMotion:
+	var e := InputEventMouseMotion.new()
+	e.position = pos
+	e.global_position = pos
+	e.button_mask = (1 << (held_btn - 1)) if held_btn > 0 else 0
+	return e
+
+
+func _touch(pos: Vector2, index: int, pressed: bool) -> InputEventScreenTouch:
+	var e := InputEventScreenTouch.new()
+	e.position = pos
+	e.index = index
+	e.pressed = pressed
+	return e
+
+
+func _drag_ev(pos: Vector2, index: int) -> InputEventScreenDrag:
+	var e := InputEventScreenDrag.new()
+	e.position = pos
+	e.index = index
+	return e
+
+
+# 1 つの入力（spec）を、staged（{at, ev, vp}）に積む。失敗したら {"err": [code, message, hint]} を返す（成功は {}）
+func _stage(spec: Dictionary, staged: Array, warnings: Array) -> Dictionary:
+	var kind := str(spec.get("kind", ""))
+	var is_node := kind.ends_with("_node")
+	var bk := kind.trim_suffix("_node") if is_node else kind
+	if not ((is_node and POINT_KINDS.has(bk)) or (not is_node and (POINT_KINDS.has(bk) or PLAIN_KINDS.has(bk)))):
+		return _in_err("INPUT_UNKNOWN", "不明な入力の種類: %s" % kind, "key | action | text | click | double_click | long_press | mouse_move | drag | scroll（各 *_node あり）| touch | swipe | pinch | joy_button | joy_axis | seq")
+	var at := _to_frames(spec.get("at"), 0)
+	var hold := _to_frames(spec.get("hold"), LONG_PRESS_FRAMES if bk == "long_press" else 1)
+	if at < 0 or hold < 0:
+		return _in_err("NO_FIXED_FPS", "ms 指定には --fixed-fps が必要です", "--realtime を付けずに start してください")
+	var base := _clock + at
+	var btn := int(spec.get("button", 1))
+	var steps := maxi(1, int(spec.get("steps", 8 if bk == "pinch" else 5)))
+	var index := int(spec.get("index", 0))
+	var device := int(spec.get("device", 0))
+	var pt := {}
+	var pt2 := {}
+	if POINT_KINDS.has(bk):
+		pt = _node_point(str(spec.get("path", "")), kind, warnings) if is_node else _coord_point(spec, "x", "y", kind, warnings)
+		if pt.has("err"):
+			return pt
+		if bk == "drag":
+			pt2 = _node_point(str(spec.get("path2", "")), kind, warnings) if is_node else _coord_point(spec, "x2", "y2", kind + " の終点", warnings)
+			if pt2.has("err"):
+				return pt2
+			if int(pt2["vp"]) != int(pt["vp"]):
+				return _in_err("DIFFERENT_VIEWPORTS", "drag の始点と終点が、別の SubViewport（または、ルートと SubViewport）にあります", "同じ Viewport の中のノード同士を指定してください")
+	var vp: int = int(pt.get("vp", 0))
+	match bk:
+		"key":
+			var down := _key_event(str(spec.get("key", "")), true)
+			if down == null:
+				return _in_err("KEY_UNKNOWN", "不明なキー: %s" % spec.get("key", ""), "例: Space, Enter, A, Ctrl+S, Left")
+			staged.append(_ent(base, down))
+			staged.append(_ent(base + hold, _key_event(str(spec.get("key", "")), false)))
+		"action":
+			var name := str(spec.get("action", ""))
+			if not InputMap.has_action(name):
+				return _in_err("ACTION_UNKNOWN", "不明なアクション: %s" % name, "InputMap にあるアクション名を指定してください")
+			var a1 := InputEventAction.new()
+			a1.action = name
+			a1.pressed = true
+			a1.strength = float(spec.get("strength", 1.0))
+			var a2 := InputEventAction.new()
+			a2.action = name
+			a2.pressed = false
+			staged.append(_ent(base, a1))
+			staged.append(_ent(base + hold, a2))
+		"text":
+			var s := str(spec.get("text", ""))
+			for i in s.length():
+				var ch := s.substr(i, 1)
+				var k := InputEventKey.new()
+				k.unicode = ch.unicode_at(0)
+				k.keycode = OS.find_keycode_from_string(ch) & KEY_CODE_MASK
+				k.pressed = true
+				var k2 := InputEventKey.new()
+				k2.unicode = ch.unicode_at(0)
+				k2.keycode = k.keycode
+				k2.pressed = false
+				staged.append(_ent(base + i * 2, k))
+				staged.append(_ent(base + i * 2 + 1, k2))
+		"click", "long_press":
+			var p: Vector2 = pt["pos"]
+			staged.append(_ent(base, _mm(p), vp))
+			staged.append(_ent(base, _mb(p, btn, true), vp))
+			staged.append(_ent(base + hold, _mb(p, btn, false), vp))
+		"double_click":
+			# 1 回目の press、release、（1 フレームあけて）2 回目の press（double_click=true）、release
+			var p: Vector2 = pt["pos"]
+			var t2 := base + hold + 1
+			staged.append(_ent(base, _mm(p), vp))
+			staged.append(_ent(base, _mb(p, btn, true), vp))
+			staged.append(_ent(base + hold, _mb(p, btn, false), vp))
+			staged.append(_ent(t2, _mb(p, btn, true, true), vp))
+			staged.append(_ent(t2 + hold, _mb(p, btn, false), vp))
+		"mouse_move":
+			staged.append(_ent(base, _mm(pt["pos"]), vp))
+		"scroll":
+			var dir := str(spec.get("direction", ""))
+			if not WHEEL_BUTTONS.has(dir):
+				return _in_err("BAD_ARGS", "scroll の方向は up | down | left | right です（指定: %s）" % dir)
+			var amount := float(spec.get("amount", 1.0))
+			var p: Vector2 = pt["pos"]
+			var wb: int = WHEEL_BUTTONS[dir]
+			# 実機のホイールと同じく、press と release を同じフレームで送る。factor が、回した量
+			staged.append(_ent(base, _mm(p), vp))
+			staged.append(_ent(base, _mb(p, wb, true, false, amount), vp))
+			staged.append(_ent(base, _mb(p, wb, false, false, amount), vp))
+		"drag":
+			var a: Vector2 = pt["pos"]
+			var b: Vector2 = pt2["pos"]
+			staged.append(_ent(base, _mm(a), vp))
+			staged.append(_ent(base, _mb(a, btn, true), vp))
+			for i in range(1, steps + 1):
+				staged.append(_ent(base + i, _mm(a.lerp(b, float(i) / steps), btn), vp))
+			staged.append(_ent(base + steps + hold, _mb(b, btn, false), vp))
+		"touch", "touch_down", "touch_move", "touch_up", "swipe":
+			var tp := _coord_point(spec, "x", "y", kind, warnings)
+			if tp.has("err"):
+				return tp
+			var p: Vector2 = tp["pos"]
+			match bk:
+				"touch":
+					staged.append(_ent(base, _touch(p, index, true)))
+					staged.append(_ent(base + hold, _touch(p, index, false)))
+				"touch_down":
+					staged.append(_ent(base, _touch(p, index, true)))
+				"touch_move":
+					staged.append(_ent(base, _drag_ev(p, index)))
+				"touch_up":
+					staged.append(_ent(base, _touch(p, index, false)))
+				"swipe":
+					var tp2 := _coord_point(spec, "x2", "y2", kind + " の終点", warnings)
+					if tp2.has("err"):
+						return tp2
+					var b2: Vector2 = tp2["pos"]
+					staged.append(_ent(base, _touch(p, index, true)))
+					for i in range(1, steps + 1):
+						staged.append(_ent(base + i, _drag_ev(p.lerp(b2, float(i) / steps), index)))
+					staged.append(_ent(base + steps + hold, _touch(b2, index, false)))
+		"pinch":
+			var pp := _coord_point(spec, "x", "y", kind, warnings)
+			if pp.has("err"):
+				return pp
+			var c: Vector2 = pp["pos"]
+			var space := str(spec.get("space", "viewport"))
+			var d1 := float(spec.get("from", 0))
+			var d2 := float(spec.get("to", 0))
+			if not (d1 > 0.0 and d2 > 0.0):
+				return _in_err("BAD_ARGS", "pinch の --from / --to は 0 より大きい距離（ピクセル）です")
+			var mode := str(spec.get("mode", "both"))
+			var ang := deg_to_rad(float(spec.get("angle", 0)))
+			var dir2 := Vector2(cos(ang), sin(ang))
+			var use_touch := mode != "gesture"
+			var use_gesture := mode != "touches"
+			if use_touch:
+				staged.append(_ent(base, _touch(c - _xf_vec(dir2 * d1 / 2.0, space), 0, true)))
+				staged.append(_ent(base, _touch(c + _xf_vec(dir2 * d1 / 2.0, space), 1, true)))
+			var prev := d1
+			for i in range(1, steps + 1):
+				var d := lerpf(d1, d2, float(i) / steps)
+				if use_touch:
+					staged.append(_ent(base + i, _drag_ev(c - _xf_vec(dir2 * d / 2.0, space), 0)))
+					staged.append(_ent(base + i, _drag_ev(c + _xf_vec(dir2 * d / 2.0, space), 1)))
+				if use_gesture:
+					var g := InputEventMagnifyGesture.new()
+					g.position = c
+					g.factor = d / prev
+					staged.append(_ent(base + i, g))
+				prev = d
+			if use_touch:
+				staged.append(_ent(base + steps + hold, _touch(c - _xf_vec(dir2 * d2 / 2.0, space), 0, false)))
+				staged.append(_ent(base + steps + hold, _touch(c + _xf_vec(dir2 * d2 / 2.0, space), 1, false)))
+		"joy_button":
+			var jb := InputEventJoypadButton.new()
+			jb.device = device
+			jb.button_index = index
+			jb.pressed = true
+			jb.pressure = 1.0
+			var jb2 := InputEventJoypadButton.new()
+			jb2.device = device
+			jb2.button_index = index
+			jb2.pressed = false
+			staged.append(_ent(base, jb))
+			staged.append(_ent(base + hold, jb2))
+		"joy_axis":
+			var v := float(spec.get("value", 0))
+			if not (v >= -1.0 and v <= 1.0):
+				return _in_err("BAD_ARGS", "joy_axis の値は -1.0〜1.0 です（指定: %s）" % v)
+			var jm := InputEventJoypadMotion.new()
+			jm.device = device
+			jm.axis = int(spec.get("axis", 0)) as JoyAxis
+			jm.axis_value = v
+			var jm2 := InputEventJoypadMotion.new()
+			jm2.device = device
+			jm2.axis = jm.axis
+			jm2.axis_value = 0.0
+			staged.append(_ent(base, jm))
+			staged.append(_ent(base + hold, jm2))
+	return {}
+
+
 func _queue_input(id, args: Dictionary) -> void:
 	var staged: Array = []
 	var warnings: Array = []
 	for spec in args.get("events", []):
-		var at := _to_frames(spec.get("at"), 0)
-		var hold := _to_frames(spec.get("hold"), 1)
-		if at < 0 or hold < 0:
-			return _err(id, "NO_FIXED_FPS", "ms 指定には --fixed-fps（既定）が必要です")
-		var base := _clock + at
-		match str(spec.get("kind", "")):
-			"key":
-				var down := _key_event(str(spec.get("key", "")), true)
-				if down == null:
-					return _err(id, "KEY_UNKNOWN", "不明なキー: %s" % spec.get("key", ""), "例: Space, Enter, A, Ctrl+S, Left")
-				var up := _key_event(str(spec.get("key", "")), false)
-				staged.append({"at": base, "ev": down})
-				staged.append({"at": base + hold, "ev": up})
-			"action":
-				var name := str(spec.get("action", ""))
-				if not InputMap.has_action(name):
-					return _err(id, "ACTION_UNKNOWN", "不明なアクション: %s" % name, "InputMap にあるアクション名を指定してください")
-				var a1 := InputEventAction.new()
-				a1.action = name
-				a1.pressed = true
-				a1.strength = float(spec.get("strength", 1.0))
-				var a2 := InputEventAction.new()
-				a2.action = name
-				a2.pressed = false
-				staged.append({"at": base, "ev": a1})
-				staged.append({"at": base + hold, "ev": a2})
-			"click", "click_node":
-				var pos := Vector2(float(spec.get("x", 0)), float(spec.get("y", 0)))
-				var label := "click %s,%s" % [_num(pos.x), _num(pos.y)]
-				# 既定は「画面（ビューポート）座標」。godra_state の座標と同じで、stretch の拡大を含めてウィンドウ座標へ直す。
-				# space=window のときだけ、渡した値をそのまま使う
-				var space := str(spec.get("space", "viewport"))
-				if str(spec.get("kind", "")) == "click_node":
-					# ノードの中心（画面座標）を、いま計算する（--at で遅らせても、押す位置は送った時点のもの）
-					var np := str(spec.get("path", ""))
-					var cn := get_node_or_null(np)
-					if cn == null:
-						return _err(id, "NODE_NOT_FOUND", "ノードが見つかりません: %s" % np, "godra find <pattern> で探せます")
-					if not (cn is CanvasItem):
-						return _err(id, "NOT_CLICKABLE", "%s は Control / Node2D ではありません（%s）" % [np, cn.get_class()], "押したい Control のパスを指定してください")
-					if cn.get_viewport() != get_tree().root:
-						return _err(id, "NOT_IN_ROOT_VIEWPORT", "%s は SubViewport の中にあります" % np, "SubViewport 内のノードは、画面座標を調べて click x,y で押してください")
-					if not (cn as CanvasItem).is_visible_in_tree():
-						return _err(id, "NOT_VISIBLE", "%s は表示されていません（自分か親が visible=false）" % np, "押せる状態になってから、もう一度")
-					var local_center := (cn as Control).size / 2.0 if cn is Control else Vector2.ZERO
-					pos = (cn as CanvasItem).get_global_transform_with_canvas() * local_center
-					space = "viewport"
-					label = "click_node %s（中心 %s,%s）" % [np, _num(pos.x), _num(pos.y)]
-					if cn is BaseButton and (cn as BaseButton).disabled:
-						warnings.append("%s は disabled です（押しても反応しません）" % np)
-					elif cn is Control and (cn as Control).mouse_filter == Control.MOUSE_FILTER_IGNORE:
-						warnings.append("%s は mouse_filter=IGNORE です（押しても届きません）" % np)
-				if space != "window":
-					pos = get_tree().root.get_final_transform() * pos
-				var wsz := Vector2(get_tree().root.size)
-				if pos.x < 0.0 or pos.y < 0.0 or pos.x > wsz.x or pos.y > wsz.y:
-					warnings.append("%s はウィンドウの外です（座標系=%s。ウィンドウ %dx%d、画面 %dx%d、画面→ウィンドウの倍率 %.4f）" % [label, space, int(wsz.x), int(wsz.y), int(get_tree().root.get_visible_rect().size.x), int(get_tree().root.get_visible_rect().size.y), get_tree().root.get_final_transform().get_scale().x])
-				var btn := int(spec.get("button", 1))
-				var mv := InputEventMouseMotion.new()
-				mv.position = pos
-				mv.global_position = pos
-				var d := InputEventMouseButton.new()
-				d.position = pos
-				d.global_position = pos
-				d.button_index = btn
-				d.button_mask = 1 << (btn - 1)
-				d.pressed = true
-				var u := InputEventMouseButton.new()
-				u.position = pos
-				u.global_position = pos
-				u.button_index = btn
-				u.pressed = false
-				staged.append({"at": base, "ev": mv})
-				staged.append({"at": base, "ev": d})
-				staged.append({"at": base + hold, "ev": u})
-			"text":
-				var s := str(spec.get("text", ""))
-				for i in s.length():
-					var ch := s.substr(i, 1)
-					var k := InputEventKey.new()
-					k.unicode = ch.unicode_at(0)
-					k.keycode = OS.find_keycode_from_string(ch) & KEY_CODE_MASK
-					k.pressed = true
-					var k2 := InputEventKey.new()
-					k2.unicode = ch.unicode_at(0)
-					k2.keycode = k.keycode
-					k2.pressed = false
-					staged.append({"at": base + i * 2, "ev": k})
-					staged.append({"at": base + i * 2 + 1, "ev": k2})
-			_:
-				return _err(id, "INPUT_UNKNOWN", "不明な入力の種類: %s" % spec.get("kind", ""))
+		if typeof(spec) != TYPE_DICTIONARY:
+			return _err(id, "BAD_ARGS", "events の各要素はオブジェクトです")
+		var e := _stage(spec, staged, warnings)
+		if e.has("err"):
+			return _err(id, e["err"][0], e["err"][1], e["err"][2])
+	var last := _clock
+	for q in staged:
+		last = maxi(last, int(q["at"]))
 	_queue.append_array(staged)
-	_send({"id": id, "ok": true, "result": {"queued": staged.size(), "frozen": get_tree().paused, "warnings": warnings}})
+	_send({"id": id, "ok": true, "result": {"queued": staged.size(), "frozen": get_tree().paused, "warnings": warnings, "span": last - _clock}})
 
 
 # ---------------------------------------------------------------- スクリーンショット（GUI のみ）
