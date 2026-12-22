@@ -109,13 +109,14 @@ function ensureExcluded(projectDir) {
   let exclude, prefix;
   try {
     const git = (args) => execFileSync('git', ['-C', projectDir, ...args], { stdio: ['ignore', 'pipe', 'ignore'] }).toString().trim();
-    exclude = git(['rev-parse', '--path-format=absolute', '--git-path', 'info/exclude']);
+    // --path-format=absolute は git 2.31 以降。古い git でも動くよう、相対で受けて自分で解決する
+    exclude = path.resolve(projectDir, git(['rev-parse', '--git-path', 'info/exclude']));
     prefix = git(['rev-parse', '--show-prefix']);
   } catch {
     return; // git の外
   }
   const esc = escapeGlob(prefix);
-  const lines = [`/${esc}override.cfg`, `/${esc}${LINK}`];
+  const lines = [`/${esc}override.cfg`, `/${esc}${LINK}`, `/${esc}override.cfg.godra-*.tmp`];
   let body = '';
   try {
     body = fs.readFileSync(exclude, 'utf8');

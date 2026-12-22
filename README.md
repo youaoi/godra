@@ -44,7 +44,12 @@ godra stop
 
 Run `godra --help` for every command, and `godra doctor` if something looks wrong. `godra mcp` serves the same commands as a stdio MCP server.
 
-Nothing is left in your project: `override.cfg` and the bridge symlink exist only until the game says hello, and `git status` stays clean.
+Nothing godra adds is left in your project: `override.cfg` and the bridge symlink exist only until the game says hello, and godra's own files never show up in `git status`. Two things to know:
+
+- On a fresh worktree without `.godot/`, the first `start` runs Godot's `--import`, which can create files such as `*.gd.uid`. Those are Godot's, not godra's (use `--import never` to skip the import).
+- The bridge changes a few engine settings while it runs: it sets `Engine.max_fps` (60 running, 10 frozen) and `Input.use_accumulated_input = false`, so injected input reaches `_input` immediately. godra adds `/override.cfg`, `/.godra_bridge` and `/override.cfg.godra-*.tmp` to the repository's `.git/info/exclude`; remove those lines if you later want to track your own `override.cfg`.
+
+Platform: developed and tested on macOS with Godot 4.7. Linux is expected to work (it needs git, `ps` and Godot 4.5+) but is only exercised by the CI workflow; treat it as experimental until that has run. On Linux, `--gui` needs a display, and godra isolates `HOME` for Godot unless you pass `--data shared`.
 
 ## Safety
 

@@ -135,7 +135,7 @@ Godot（--headless / --gui）── autoload: bridge.gd
 2. 必要なら import します。`.godot/` が無いとき、または `always` のときは、注入の前に `--headless --import` を走らせます。
 3. journal を書きます。
 4. 注入します。`override.cfg`（先頭に `; godra-managed id=… pid=…`）と、`.godra_bridge` → `<pkg>/bridge/` の symlink です。
-5. Godot を spawn します（detached、プロセスグループごと）。
+5. Godot を spawn します（supervisor が detached なので、その子として同じプロセスグループに入ります。別の group にはしません）。
 6. hello を受けたら、すぐ引き上げます。
 
 - **既存の `override.cfg`**: 既定では拒否して exit 7 です。`--merge-override` のときは、元を session dir に退避し、`[autoload]` に追記したもので起動して、引き上げ時に戻します。
@@ -325,6 +325,17 @@ neon（Gemini Neon）による独立監査の指摘は、次のとおり直し�
 - **`logs`**: 末尾の窓の途中から読むときは、欠けた先頭行を捨てます。`-f --errors` は、読む塊をまたいでも `at:` 行を拾います。
 - **`ps -o lstart`** は `LC_ALL=C TZ=UTC` で呼びます。`stopSession` も、PID が使い回されていたら Godot を殺しません。
 
+### 7.5 Fable による最終監査への対応
+
+neon と Astra が使えなかったため、最終監査は Claude Fable 5.2 のサブエージェントが行いました（`test/m8.test.mjs`）。
+
+- **認証前の入力で supervisor が落ちる**（UDP の心拍、WebSocket の認証前、制御ソケットに JSON の `null` や配列を 1 つ送るだけ）件を直しました。3 か所とも、オブジェクトでなければ捨てます。さらに `uncaughtException` / `unhandledRejection` では、理由を `supervisor.log` と墓標（`SUPERVISOR_ERROR`）に残して片付けます（注入したものは `retract` が戻します）。`godot` の spawn の `error` も同じ扱いです。
+- **ゲーム自身が `get_tree().paused = true` にすると step が固着する**件を直しました。step に実時間の期限（コマンドの `--timeout` − 0.5 秒）を持たせ、期限切れか、step の途中でゲームが pause したときは、`STEP_TIMEOUT` / `STEP_INTERRUPTED` で中断して凍結に戻します。
+- **古い git**（2.31 より前）でも `info/exclude` が正しく決まるよう、`--path-format=absolute` をやめて、相対のパスを自分で解決します。一時ファイル `override.cfg.godra-*.tmp` も exclude に入れます。
+- **headless に作り直したプロジェクト**の古い GUI の貸出は、居座らせません（`mode` を見ます）。心拍が 3 秒以上途切れたあとの最初の心拍では、止まっていた時間を数えません（スリープ復帰の誤判定を防ぎます）。
+- **Godot 4.5 未満**では、60 秒待たずに、起動前に `GODOT_TOO_OLD`（exit 2）で断ります。
+- **README**: `.godot/` の無い新しいワークツリーの初回 `start` で、Godot が `*.gd.uid` を作ること、ブリッジが `Engine.max_fps` と入力の蓄積を変えること、Linux が未検証であることを書きました。
+
 **最終確認**: neon が利用枠の上限で使えなかったため、最終確認は独立した Claude のサブエージェントが行いました（neon による監査ではありません）。3 回目の指摘はすべて修正済みと確認され、新しい低重大度の指摘（最初の `exec` が `--hang-after` と同じ 10 秒で TIMEOUT になる件、空ロックの取り直しの競合）も直しました。リリースの阻害要因はありません。CI（Godot 4.5.1、Linux）は、GitHub での初回実行が確認になります。
 
 **対応しないもの**: `m2` の凍結中 CPU のテストは、Linux では `ps %cpu` が起動からの平均になるため、遅い環境でゆらぐことがあります（CI は `GODRA_SKIP_GUI=1` の `test:fast`）。
@@ -353,7 +364,7 @@ neon（Gemini Neon）による独立監査の指摘は、次のとおり直し�
 
 1. **Node 側の WebSocket サーバー**: 依存を `ws` 1 つだけにします。推移的な依存が無く、自作すると framing の不具合を抱えるためです。CLI 側は `node:util` の `parseArgs` と `net` だけで足ります。
 2. **`exec` の安全**: 既定で有効にします。守りは、トークン、0600 のソケット、`exec.log` への全記録、`start --no-exec` です。同じユーザーのローカルのデバッグ用途で、止める意味が薄いためです。
-3. **GUI の排他**: 同時に 1 つまでです（`GODRA_MAX_GUI` で変更）。GUI は「貸出（lease）」として借り、シナリオ名か想定時間を申告します（6.1 参照）。headless 中の `shot` は exit 4 にして、`start --gui --restart` を案内します。自動で再起動すると状態が消えて、エージェントを混乱させるためです。
+3. **GUI の排他**: 同時に 1 つまでです（複数にする `GODRA_MAX_GUI` は未実装です）。GUI は「貸出（lease）」として借り、シナリオ名か想定時間を申告します（6.1 参照）。headless 中の `shot` は exit 4 にして、`start --gui --restart` を案内します。自動で再起動すると状態が消えて、エージェントを混乱させるためです。
 4. **ステップ境界の正確さ**（paused を切り替える時刻と、入力が flush される時刻）: M2 の fixture で数値として固め、ずれたら仕様（「何フレーム目に見えるか」）の側を直します。5.2・5.3 は推論で、実機では確かめていません。
 5. **実装言語**: Node で決定しました（2026-12-22）。ブリッジのプロトコルと `bridge.gd` は言語に依存しないので、設計が固まってから CLI と supervisor だけ Rust に移すこともできます。
 6. **対応 OS とファイル構成**: macOS と Linux を先に出します。Windows は、パス層（named pipe と junction）だけ抽象化しておきます。

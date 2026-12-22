@@ -82,6 +82,15 @@ export async function supervise(arg) {
     fs.rmSync(path.join(sdir, 'session.json'), { force: true });
     fs.rmSync(lockFile, { force: true });
   };
+  const crashed = (e) => {
+    // 想定外の例外。黙って落ちず、理由を残して片付ける
+    try { fs.appendFileSync(path.join(sdir, 'supervisor.log'), `uncaught: ${e?.stack ?? e}\n`); } catch { /* 無視 */ }
+    writeTombstone({ reason: 'SUPERVISOR_ERROR', message: `supervisor で想定外のエラーが起きました: ${e?.message ?? e}`, hint: `ログ: ${path.join(sdir, 'supervisor.log')}` });
+    try { if (godot && godot.exitCode === null) godot.kill('SIGKILL'); } catch { /* 無視 */ }
+    die(1);
+  };
+  process.on('uncaughtException', crashed);
+  process.on('unhandledRejection', crashed);
   const die = (code = 0) => {
     cleanup();
     process.exit(code);
@@ -106,7 +115,8 @@ export async function supervise(arg) {
     udp.on('message', (buf) => {
       let m;
       try { m = JSON.parse(buf.toString()); } catch { return; }
-      if (m.t !== token) return;
+      if (typeof m !== 'object' || m === null || m.t !== token || !Number.isFinite(m.f)) return; // 認証前に届くので、形を確かめる
+      if (Date.now() - hb.beatAt > 3000) hb.changedAt = Date.now(); // 心拍が途切れていた（スリープ復帰など）。止まっていた時間は数えない
       const now = Date.now();
       if (m.f !== hb.frames) hb = { frames: m.f, changedAt: now, beatAt: now };
       else hb.beatAt = now;
@@ -129,6 +139,7 @@ export async function supervise(arg) {
       ws.on('message', (data) => {
         let msg;
         try { msg = JSON.parse(data.toString()); } catch { if (!authed) ws.terminate(); return; }
+        if (typeof msg !== 'object' || msg === null || Array.isArray(msg)) { if (!authed) ws.terminate(); return; }
         if (!authed) {
           if (msg.ev === 'hello' && typeof msg.token === 'string' && tokenOk(msg.token) && !bridge) {
             authed = true;
@@ -216,6 +227,17 @@ export async function supervise(arg) {
       return hung;
     }
 
+    // Godot 4.5 以上が必要（Logger を使うため）。古いと、60 秒待って TIMEOUT になるので先に断る
+    try {
+      const ver = execFileSync(godotPath, ['--version'], { stdio: ['ignore', 'pipe', 'ignore'], timeout: 15_000 }).toString().trim();
+      const m = /^(\d+)\.(\d+)/.exec(ver);
+      if (m && (Number(m[1]) < 4 || (Number(m[1]) === 4 && Number(m[2]) < 5))) {
+        throw Object.assign(new Error(`Godot ${ver} は古すぎます（4.5 以上が必要です）`), { code: 'GODOT_TOO_OLD', exit: EXIT.USAGE, hint: '--godot / GODRA_GODOT で新しい Godot を指定してください' });
+      }
+    } catch (e) {
+      if (e.code === 'GODOT_TOO_OLD') throw e;
+    }
+
     // --- 注入して Godot を起動
     inject({ projectDir: p.projectDir, bridgeDir: path.join(packageRoot(), 'bridge'), sessionId: p.id, journalFile, mergeOverride: !!p.mergeOverride });
     const out = fs.openSync(logFile, 'w');
@@ -228,11 +250,12 @@ export async function supervise(arg) {
       stdio: ['ignore', out, out],
     });
     fs.closeSync(out);
+    godot.on('error', (e) => crashed(e)); // 起動できなかった（実行権限・ENOENT など）
 
     sock = socketPath(p.id);
     writeSession(p.id, {
       id: p.id, name: p.name, project: p.projectDir, pid: process.pid, godotPid: godot.pid,
-      mode: p.gui ? 'gui' : 'headless', godotStart: startTimeOf(godot.pid), status: 'starting', startedAt: new Date().toISOString(), sock, godot: godotPath,
+      mode: p.gui ? 'gui' : 'headless', godotStart: startTimeOf(godot.pid), ports: { ws: port, hb: hbPort }, status: 'starting', startedAt: new Date().toISOString(), sock, godot: godotPath,
     });
 
     godot.on('exit', (code, signal) => {
@@ -292,7 +315,8 @@ export async function supervise(arg) {
           if (p.noExec) throw Object.assign(new Error('このセッションは --no-exec で起動されています（--until / --report は式を評価します）'), { code: 'EXEC_DISABLED', exit: EXIT.WRONG_MODE });
           execLog(`step ${JSON.stringify(code)}`);
         }
-        return forward('step', a);
+        // ブリッジ側にも実時間の期限を渡す（ゲームが自分で pause するなどで進まなくなっても、step が居座らないように）
+        return forward('step', { ...a, deadlineMs: Math.max(500, (a.timeoutMs ?? 10_000) - 500) });
       },
       input: async (a) => forward('input', a),
       exec: async (a) => {
@@ -331,6 +355,7 @@ export async function supervise(arg) {
         {
           let req;
           try { req = JSON.parse(line); } catch { return; }
+          if (typeof req !== 'object' || req === null || Array.isArray(req)) return;
           if (draining && req.cmd !== 'ping') {
             conn.write(`${JSON.stringify({ id: req.id, ok: false, error: { code: 'DEAD', message: 'セッションは停止中です', exit: EXIT.DEAD } })}\n`);
             return;

@@ -99,7 +99,7 @@ export function computeExpect({ scenario, declaredMs }) {
 
 const holderAlive = (l) => {
   const s = readSession(l.holder);
-  if (s && isAlive(s.pid)) return true;
+  if (s && isAlive(s.pid) && s.mode === 'gui') return true; // headless に作り直された貸出は、居座らせない
   // 起動の途中は、借りた CLI が生きている間だけ有効（CLI が死んだら即座に空く）
   return !!(l.pending && l.cliPid && isAlive(l.cliPid) && Date.now() - l.startedAt < 8 * 60_000);
 };

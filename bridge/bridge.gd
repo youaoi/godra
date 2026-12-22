@@ -429,6 +429,8 @@ func _start_step(id, args: Dictionary) -> void:
 			return _err(id, "RUNTIME_ERROR", "--report: " + b["error"])
 		step["reports"].append({"expr": str(code), "obj": ev["obj"], "before": _ser(b["value"], 0)})
 	step["t0"] = _clock
+	step["started_ms"] = Time.get_ticks_msec()
+	step["deadline_ms"] = int(args.get("deadlineMs", 0))
 	_step = step
 	_pace()
 
@@ -461,6 +463,19 @@ func _drive(completed: bool) -> void:
 		_pace()
 		_inject_due()
 		return
+	# 進まなくなった step を、居座らせない（実時間の期限、または、ゲームが自分で pause した）
+	var why := ""
+	if int(_step.get("deadline_ms", 0)) > 0 and Time.get_ticks_msec() - int(_step["started_ms"]) > int(_step["deadline_ms"]):
+		why = "STEP_TIMEOUT"
+	elif get_tree().paused:
+		why = "STEP_INTERRUPTED"
+	if why != "":
+		var sid = _step["id"]
+		get_tree().paused = true
+		_step = {}
+		_pace()
+		var msg := "step が期限内に終わりませんでした" if why == "STEP_TIMEOUT" else "step の途中で、ゲーム自身が pause しました"
+		return _err(sid, why, msg, "ゲームのポーズ処理を確認してください。時間は凍結したままです")
 	if not completed:
 		return
 	_step["done"] += 1
