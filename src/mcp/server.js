@@ -17,8 +17,8 @@ export const TOOLS = {
   },
   godra_state: {
     description: 'ノードツリー・プロパティ・watch グループの状態を読む',
-    props: { path: str('ノードのパス（例 /root/Main/Player）'), group: str('グループ名'), fields: str('カンマ区切りのプロパティ名'), depth: num('深さ'), max: num('最大件数') },
-    argv: (a) => ['state', ...(a.path ? [pos(a.path)] : []), ...(a.group ? [f('group', a.group)] : []), ...(a.fields ? [f('fields', a.fields)] : []), ...(a.depth !== undefined ? [f('depth', a.depth)] : []), ...(a.max !== undefined ? [f('max', a.max)] : [])],
+    props: { path: str('ノードのパス（例 /root/Main/Player）'), group: str('グループ名'), fields: str('カンマ区切りのプロパティ名'), depth: num('深さ'), max: num('最大件数'), diff: str('保存したスナップショットの名前。いまの状態との差分を返す（godra_snapshot で保存）') },
+    argv: (a) => ['state', ...(a.path ? [pos(a.path)] : []), ...(a.group ? [f('group', a.group)] : []), ...(a.fields ? [f('fields', a.fields)] : []), ...(a.depth !== undefined ? [f('depth', a.depth)] : []), ...(a.max !== undefined ? [f('max', a.max)] : []), ...(a.diff ? [f('diff', a.diff)] : [])],
   },
   godra_find: {
     description: '名前のパターンでノードを探す',
