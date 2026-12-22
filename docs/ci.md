@@ -3,7 +3,8 @@
 GitHub Actions では、リポジトリの根の `action.yml`（composite action）で、Godot の用意から `godra test`・結果のアップロードまでを 1 行で書けます。
 Linux のランナーでは GUI なしの headless だけで動かします（`godra start` の既定のままです）。
 
-> この Action は、実際の GitHub 上では、まだ動かして確かめていません。書式の検査と、ローカルでの `godra test` の動作は確かめています。
+> この Action は、実際の GitHub 上では、まだ動かして確かめていません。各 step のシェルは、ダミーの入力で手元の bash で確かめています（`test/m18.test.mjs`）。
+> 実ランナーでは、このリポジトリの `action-check` ワークフロー（手動実行）で確かめます（`gh workflow run action-check`）。
 
 ## 最小の例
 
@@ -99,6 +100,17 @@ jobs:
 セッションがワークツリーごとに 1 つなので、同じプロジェクトでは並列にできないためです。
 ランナーの CPU に合わせて決めてください（GitHub のホステッドランナーは、Linux で 4 コアが目安です）。コピーの分だけディスクを使うので、プロジェクトが大きいときは `jobs` を小さくします。
 詳しくは [docs/features/test.md](features/test.md) の「並列」を見てください。
+
+## 成果物のフォルダは `.gitignore` に足す
+
+手元（や、Action を使わないワークフロー）で `godra test` を動かすと、失敗したシナリオがあるときに、cwd の下に `./godra-artifacts` ができます（`--jobs 1` でも同じです。場所は `--artifacts` で変えられます）。
+コミットに混ざらないように、`.gitignore` に足してください。
+
+```gitignore
+godra-artifacts/
+```
+
+この Action の成果物は、ランナーの一時フォルダ（`runner.temp`）に書くので、リポジトリには増えません。
 
 ## キャッシュ（`.godot`）
 

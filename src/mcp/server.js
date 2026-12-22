@@ -109,14 +109,17 @@ function run(argv, { cwd: dir, stdin } = {}) {
     // コマンド名 → オプション → '--' → 位置引数 の順。値が '-' で始まっても、オプションとして読まれない
     const full = [words[0], '--json', ...words.slice(1), ...(positionals.length ? ['--', ...positionals] : [])];
     const child = spawn(process.execPath, [path.join(packageRoot(), 'bin', 'godra.js'), ...full], {
-      cwd: dir || process.cwd(), stdio: ['pipe', 'pipe', 'pipe'],
+      cwd: dir || process.cwd(), stdio: [stdin === undefined ? 'ignore' : 'pipe', 'pipe', 'pipe'],
     });
     let out = '', err = '';
     child.stdout.on('data', (d) => { out += d; });
     child.stderr.on('data', (d) => { err += d; });
     child.on('error', (e) => resolve({ code: 1, out: '', err: e.message }));
     child.on('close', (code) => resolve({ code, out, err }));
-    child.stdin.end(stdin ?? '');
+    // CLI が stdin を読まずに先に終わる（セッションが無いなど）と、書き込みが EPIPE になる。
+    // 拾わないとサーバごと落ちる。結果は終了コードと stderr で分かるので、ここでは何もしない。
+    child.stdin?.on('error', () => {});
+    child.stdin?.end(stdin);
   });
 }
 
