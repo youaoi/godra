@@ -1,0 +1,9 @@
+{
+  "commands": {
+    "shotkit_rects": { "exec": false },
+    "shotkit_overlay": { "exec": false },
+    "shotkit_apply": { "exec": false },
+    "shotkit_restore": { "exec": false },
+    "textcheck": { "exec": false }
+  }
+}
