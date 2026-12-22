@@ -1,0 +1,10 @@
+{
+  "godra": 1,
+  "name": "ok",
+  "start": ["--frozen"],
+  "steps": [
+    ["input", "key", "A", "--then-step", "3"],
+    ["input", "key", "S", "--then-step", "3"],
+    ["expect", "get_tree().current_scene.score == 1"]
+  ]
+}

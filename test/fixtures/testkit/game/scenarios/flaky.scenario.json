@@ -1,0 +1,9 @@
+{
+  "godra": 1,
+  "name": "flaky",
+  "start": ["--frozen"],
+  "steps": [
+    ["exec", "var n := int(FileAccess.get_file_as_string(\"user://runs\")) + 1\nFileAccess.open(\"user://runs\", FileAccess.WRITE).store_string(str(n))"],
+    ["expect", "int(FileAccess.get_file_as_string(\"user://runs\")) % 3 != 0"]
+  ]
+}
