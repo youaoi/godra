@@ -1,0 +1,8 @@
+{
+  "godra": 1,
+  "name": "flaky",
+  "start": ["--frozen"],
+  "steps": [
+    ["exec", "var m = OS.get_environment('GODRA_T_MARKER')\nif FileAccess.file_exists(m):\n\treturn 'second'\nvar f = FileAccess.open(m, FileAccess.WRITE)\nf.close()\nvar x = null\nx.boom()"]
+  ]
+}

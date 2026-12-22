@@ -1,0 +1,119 @@
+name: 'godra test'
+description: 'Godot 4 プロジェクトのシナリオ（*.scenario.json）を godra でヘッドレス実行し、JUnit と失敗の成果物を残します'
+author: 'youaoi'
+branding:
+  icon: 'check-circle'
+  color: 'blue'
+
+inputs:
+  scenarios:
+    description: '実行するシナリオのパス・フォルダ・グロブ（空白区切り。project-path からの相対）。例: "tests/**/*.scenario.json"'
+    required: false
+    default: '.'
+  godot-version:
+    description: 'Godot のバージョン（setup-godot の version。例: 4.5.1）'
+    required: false
+    default: '4.5.1'
+  jobs:
+    description: '並列数（godra test --jobs）。2 以上は、シナリオごとにプロジェクトを一時フォルダへコピーして動かします'
+    required: false
+    default: '1'
+  junit:
+    description: 'true なら JUnit XML を書き、成果物としてアップロードします'
+    required: false
+    default: 'true'
+  artifacts:
+    description: 'true なら、失敗したシナリオの成果物（ログ・ps・画面）をアップロードします'
+    required: false
+    default: 'true'
+  godra-version:
+    description: '@youaoi/godra のバージョン（npm のタグか版。latest は最新）'
+    required: false
+    default: 'latest'
+  project-path:
+    description: 'Godot プロジェクト（project.godot があるフォルダ）。リポジトリの根からの相対'
+    required: false
+    default: '.'
+  args:
+    description: 'godra test に足す引数（空白区切り。例: "--retries 2 --bail"）'
+    required: false
+    default: ''
+  artifact-name:
+    description: 'アップロードする成果物の名前の元。matrix で同じ名前にならないよう、空なら job・OS・Godot の版から作ります'
+    required: false
+    default: ''
+
+outputs:
+  junit-path:
+    description: 'JUnit XML のパス（junit が true のとき）'
+    value: ${{ steps.test.outputs.junit-path }}
+  artifacts-path:
+    description: '失敗の成果物を集めたフォルダ（artifacts が true のとき。失敗が無ければ作られません）'
+    value: ${{ steps.test.outputs.artifacts-path }}
+
+runs:
+  using: composite
+  steps:
+    - name: Node を用意する
+      uses: actions/setup-node@v4
+      with:
+        node-version: '22'
+
+    - name: Godot を用意する（GUI なし。headless のみ）
+      uses: chickensoft-games/setup-godot@v2
+      with:
+        version: ${{ inputs.godot-version }}
+        use-dotnet: false
+
+    - name: godra を入れる
+      shell: bash
+      env:
+        GODRA_VERSION: ${{ inputs.godra-version }}
+      run: npm install --global "@youaoi/godra@${GODRA_VERSION}"
+
+    - name: godra test を実行する
+      id: test
+      shell: bash
+      working-directory: ${{ inputs.project-path }}
+      env:
+        SCENARIOS: ${{ inputs.scenarios }}
+        JOBS: ${{ inputs.jobs }}
+        WANT_JUNIT: ${{ inputs.junit }}
+        WANT_ARTIFACTS: ${{ inputs.artifacts }}
+        EXTRA_ARGS: ${{ inputs.args }}
+        OUT_DIR: ${{ runner.temp }}/godra
+      run: |
+        # 入力はすべて環境変数で受ける（式をそのままシェルに埋めない）。
+        # グロブは godra が展開するので、シェルでは展開しない。
+        set -f
+        mkdir -p "$OUT_DIR"
+        args=(test --jobs "$JOBS")
+        if [ "$WANT_JUNIT" = "true" ]; then
+          args+=(--junit "$OUT_DIR/junit.xml")
+          echo "junit-path=$OUT_DIR/junit.xml" >> "$GITHUB_OUTPUT"
+        fi
+        if [ "$WANT_ARTIFACTS" = "true" ]; then
+          args+=(--artifacts "$OUT_DIR/artifacts")
+          echo "artifacts-path=$OUT_DIR/artifacts" >> "$GITHUB_OUTPUT"
+        fi
+        # shellcheck disable=SC2206
+        args+=($EXTRA_ARGS)
+        # shellcheck disable=SC2206
+        args+=($SCENARIOS)
+        godra "${args[@]}"
+
+    - name: JUnit をアップロードする
+      if: ${{ !cancelled() && inputs.junit == 'true' }}
+      uses: actions/upload-artifact@v4
+      with:
+        name: ${{ inputs.artifact-name || format('godra-{0}-{1}-{2}', github.job, runner.os, inputs.godot-version) }}-junit
+        path: ${{ runner.temp }}/godra/junit.xml
+        if-no-files-found: ignore
+
+    - name: 失敗の成果物をアップロードする
+      if: ${{ !cancelled() && inputs.artifacts == 'true' }}
+      uses: actions/upload-artifact@v4
+      with:
+        name: ${{ inputs.artifact-name || format('godra-{0}-{1}-{2}', github.job, runner.os, inputs.godot-version) }}-artifacts
+        path: ${{ runner.temp }}/godra/artifacts
+        if-no-files-found: ignore
