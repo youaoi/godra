@@ -1,0 +1,9 @@
+{
+  "godra": 1,
+  "name": "ok-b",
+  "start": ["--frozen"],
+  "steps": [
+    ["state", "/root", "--depth", "1"],
+    { "name": "プロジェクトとデータの場所", "argv": ["exec", "ProjectSettings.globalize_path('res://') + '|' + OS.get_user_data_dir()"] }
+  ]
+}

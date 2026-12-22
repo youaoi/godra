@@ -1,0 +1,9 @@
+{
+  "godra": 1,
+  "name": "slow",
+  "start": ["--frozen"],
+  "steps": [
+    ["exec", "1 + 1"],
+    { "name": "長く待つ（中断のテスト用）", "argv": ["step", "--until", "false", "--max-ms", "90s"] }
+  ]
+}

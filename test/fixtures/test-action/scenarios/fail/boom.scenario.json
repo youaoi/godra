@@ -1,0 +1,10 @@
+{
+  "godra": 1,
+  "name": "boom",
+  "start": ["--frozen"],
+  "steps": [
+    ["exec", "1 + 1"],
+    { "name": "満たされない条件", "argv": ["step", "--until", "false", "--max-ms", "200ms"] },
+    ["exec", "'ここには来ない'"]
+  ]
+}
