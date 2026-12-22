@@ -1,0 +1,59 @@
+<p align="center">
+  <img src="./assets/icon.svg" width="96" alt="godra icon" />
+</p>
+
+# godra
+
+[English](README.md) | **日本語**
+
+**GOD**ot worktree hyd**RA** debugger — エディタを使わない、worktree 対応の Godot 4 向けランタイムデバッガ CLI です。
+
+## コンセプト
+
+- **既定は headless、必要なときだけ GUI**: ゲームのロジック実行、決定的な時間送り、入力の注入、状態の読み取り、`exec` を headless で並列に行います。スクリーンショットや見た目の確認のときだけ、実際のウィンドウに切り替えます。
+- **`project.godot` を汚さない**: 追跡対象のファイルを書き換えず、エディタのプラグインも要りません。一時的な `override.cfg` で、軽量な逆向き WebSocket のブリッジを実行時に差し込みます。
+- **複数の worktree を分離**: エディタのポート衝突や `user://` の混線なしに、複数の Git worktree を同時に扱えます。上流の `godot-mcp` にも依存しません。
+
+## ステータス
+
+0.1.0（リリース候補）です。[docs/design.md](docs/design.md) のマイルストーン M0〜M4 をすべて実装し、macOS と Godot 4.7 でテストしています。npm には未公開です（それまではクローンして `npm link` を使ってください）。
+
+## クイックスタート
+
+```sh
+# Node 20 以上と Godot 4.5 以上が必要です
+npm install -g godra      # （クローンからなら: npm install && npm link）
+cd path/to/your/godot/worktree
+godra start                       # headless で起動し、メインシーンが動くまで待ちます
+godra state /root/Main --depth 2  # ノードとプロパティを読みます
+godra exec 'get_tree().current_scene.name'   # tree.current_scene.name でも可
+godra freeze && godra step 10     # ちょうど 10 フレーム進めます
+godra input key Space --then-step 5
+godra start --gui --scenario smoke --restart && godra shot -o out.png
+godra stop
+```
+
+全コマンドは `godra --help`、不調のときは `godra doctor` を見てください。`godra mcp` は、同じコマンドを stdio の MCP サーバーとして公開します。
+
+godra がプロジェクトに足したものは、残りません。`override.cfg` とブリッジのシンボリックリンクは、ゲームが hello を返すまでしか存在せず、godra 自身のファイルが `git status` に出ることもありません。ただし、次の 2 点に注意してください。
+
+- `.godot/` のない新しい worktree で最初の `start` をすると、Godot の `--import` が走り、`*.gd.uid` などのファイルができることがあります。これは godra ではなく Godot のファイルです（`--import never` で取り込みを省けます）。
+- ブリッジは実行中に、エンジンの設定をいくつか変えます。`Engine.max_fps`（実行中は 60、凍結中は 10）と `Input.use_accumulated_input = false` で、注入した入力がすぐ `_input` に届くようにするためです。また godra は、リポジトリの `.git/info/exclude` に `/override.cfg`、`/.godra_bridge`、`/override.cfg.godra-*.tmp` を足します。あとで自分の `override.cfg` を追跡したいときは、この行を消してください。
+
+対応環境: macOS と Godot 4.7 で開発とテストをしています。Linux でも動く想定です（git、`ps`、Godot 4.5 以上が必要）。ただし CI（GUI のテストを除く）で確かめているだけなので、実験的な扱いにしてください。Linux で `--gui` を使うにはディスプレイが必要です。また godra は、`--data shared` を付けない限り、Godot に渡す `HOME` を分離します。
+
+## 安全性
+
+`exec` は、ゲームの中で任意の GDScript を実行します。セッションに届くのは、`0600` の UNIX ソケットと、一度きりのループバックのトークンだけです。`exec` はすべて `exec.log` に記録されます。`--no-exec` で無効にできます。
+
+既定は安全側で、そのせいで不便になる点は、利用者が明示して切れます。たとえば `godra mcp` は、`GODRA_MCP_ALLOW_EXEC=1` がない限り `exec` を公開しません。既存の `override.cfg` があるときは `--merge-override` が必要で、`shot -o` は `--mkdir` がない限りフォルダを作りません。設定の一覧は `godra config` で見られます（優先順位は、フラグ > 環境変数 > `config.json` > 既定値）。
+
+## テスト
+
+`npm test` を実行します。実際の Godot プロセスを起動し、GUI のテストはウィンドウを開きます。ウィンドウを出せない環境では `GODRA_SKIP_GUI=1` で飛ばせます。
+
+## ライセンス
+
+[MIT](LICENSE) © 2026 Yuki AOI
+
+アイコンの中央の頭部のシルエットは、Godot のロゴ（CC BY 4.0、Andrea Calabrese）を改変したものです。
