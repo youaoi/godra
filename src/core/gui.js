@@ -6,6 +6,7 @@ import { stateDir, sessionDir } from './paths.js';
 import { isAlive, readSession, stopSession } from './session.js';
 import { parseDuration, sleep } from './time.js';
 import { duration } from '../cli/format.js';
+import { setting } from './config.js';
 
 const dir = () => path.join(stateDir(), 'gui');
 const leaseFile = () => path.join(dir(), 'lease.json');
@@ -13,16 +14,12 @@ const queueFile = () => path.join(dir(), 'queue.json');
 const scenariosFile = () => path.join(stateDir(), 'scenarios.json');
 
 export function config() {
-  let file = {};
-  try { file = JSON.parse(fs.readFileSync(path.join(stateDir(), 'config.json'), 'utf8')); } catch { /* 無い */ }
-  const g = file.gui ?? {};
-  const dur = (env, key, fallback) => parseDuration(process.env[env] ?? g[key] ?? fallback, env);
-  const grace = Number(process.env.GODRA_GUI_GRACE ?? g.grace ?? 1.2);
+  const dur = (key) => parseDuration(setting(key), key);
   return {
-    defaultExpectMs: dur('GODRA_GUI_DEFAULT_EXPECT', 'defaultExpect', '5m'),
-    minExpectMs: dur('GODRA_GUI_MIN_EXPECT', 'minExpect', '30s'),
-    maxExpectMs: dur('GODRA_GUI_MAX_EXPECT', 'maxExpect', '60m'),
-    grace,
+    defaultExpectMs: dur('gui.defaultExpect'),
+    minExpectMs: dur('gui.minExpect'),
+    maxExpectMs: dur('gui.maxExpect'),
+    grace: Number(setting('gui.grace')),
   };
 }
 
@@ -57,9 +54,10 @@ function withLock(fn) {
     try { holder = Number(fs.readFileSync(lock, 'utf8')); } catch { /* 消えた */ }
     let age = 0;
     try { age = Date.now() - fs.statSync(lock).mtimeMs; } catch { /* 消えた */ }
-    if (holder && (!isAlive(holder) || age > 30_000)) { // 持ち主が死んでいる／PID が使い回されて長く残っている
+    // 持ち主が分からない（空・壊れた）ロックは 2 秒で、PID が使い回されて長く残るものは 30 秒で、取り直す
+    if ((holder && (!isAlive(holder) || age > 30_000)) || (!holder && age > 2000)) { // 持ち主が死んでいる／PID が使い回されて長く残っている
       // 持ち主が死んでいる。取り除くのは、まだ同じ持ち主のときだけ
-      try { if (Number(fs.readFileSync(lock, 'utf8')) === holder) fs.rmSync(lock, { force: true }); } catch { /* 競合に負けた */ }
+      try { if (Number(fs.readFileSync(lock, 'utf8')) === holder || !holder) fs.rmSync(lock, { force: true }); } catch { /* 競合に負けた */ }
       continue;
     }
     if (Date.now() - t0 > 8000) throw new GodraError('LOCK', 'GUI の貸出ロックを取れませんでした', { exit: EXIT.CONFLICT });

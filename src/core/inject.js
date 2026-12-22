@@ -77,7 +77,7 @@ export function retract(journalFile) {
   const ost = lstat(journal.overrideFile);
   if (ost?.isFile()) {
     const body = fs.readFileSync(journal.overrideFile, 'utf8');
-    const mine = body.startsWith(MARKER) && (journal.pid === undefined || body.split('\n', 1)[0].includes(`pid=${journal.pid}`));
+    const mine = body.startsWith(MARKER) && (journal.pid === undefined || new RegExp(`\\bpid=${journal.pid}(\\s|$)`).test(body.split('\n', 1)[0]));
     if (mine) {
       if (journal.backupFile && fs.existsSync(journal.backupFile)) {
         writeAtomic(journal.overrideFile, fs.readFileSync(journal.backupFile), journal.backupMode ?? 0o644);

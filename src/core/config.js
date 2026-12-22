@@ -15,14 +15,34 @@ export const SETTINGS = {
   'shot.mkdir': { env: 'GODRA_SHOT_MKDIR', type: 'bool', default: false, doc: 'shot -o の親フォルダが無ければ作る' },
   'logs.window': { env: 'GODRA_LOG_WINDOW', type: 'bytes', default: String(8 * 1024 * 1024), doc: 'logs が読む末尾の大きさ（--all で全体）' },
   'gui.noSteal': { env: 'GODRA_GUI_NO_STEAL', type: 'bool', default: false, doc: 'GUI の貸出を、想定時間 × 倍率では奪われないようにする（上限まで）' },
+  'gui.grace': { env: 'GODRA_GUI_GRACE', type: 'number', default: '1.2', doc: 'GUI を奪えるまでの倍率（1.0〜3.0。start --grace が優先）' },
+  'gui.defaultExpect': { env: 'GODRA_GUI_DEFAULT_EXPECT', type: 'duration', default: '5m', doc: '想定時間が分からないときの GUI の想定時間' },
+  'gui.minExpect': { env: 'GODRA_GUI_MIN_EXPECT', type: 'duration', default: '30s', doc: 'GUI の想定時間の下限' },
+  'gui.maxExpect': { env: 'GODRA_GUI_MAX_EXPECT', type: 'duration', default: '60m', doc: 'GUI の想定時間の上限' },
   'mcp.allowExec': { env: 'GODRA_MCP_ALLOW_EXEC', type: 'bool', default: false, doc: 'MCP で exec / step の --until・--report を使えるようにする（既定は無効）' },
   'mcp.allowRelativeCwd': { env: 'GODRA_MCP_ALLOW_RELATIVE_CWD', type: 'bool', default: false, doc: 'MCP の cwd に相対パスを許す（MCP サーバの cwd 基準）' },
 };
 
 const truthy = (v) => /^(1|true|yes|on)$/i.test(String(v));
 
-function fileConfig() {
-  try { return JSON.parse(fs.readFileSync(path.join(stateDir(), 'config.json'), 'utf8')); } catch { return {}; }
+// config.json が無いのは普通。ただし、あるのに読めないとき（JSON の誤りなど）は、黙って既定に戻さない。
+// 戻すと、利用者が書いた安全側の設定（exec.disable など）が、気づかないうちに無効になってしまう。
+export function fileConfig() {
+  const file = path.join(stateDir(), 'config.json');
+  let text;
+  try {
+    text = fs.readFileSync(file, 'utf8');
+  } catch (e) {
+    if (e.code === 'ENOENT') return {};
+    throw new GodraError('CONFIG', `${file} を読めません（${e.code ?? e.message}）`, { exit: EXIT.USAGE });
+  }
+  try {
+    const v = JSON.parse(text);
+    if (typeof v !== 'object' || v === null || Array.isArray(v)) throw new Error('オブジェクトではありません');
+    return v;
+  } catch (e) {
+    throw new GodraError('CONFIG', `${file} が正しい JSON ではありません（${e.message}）`, { exit: EXIT.USAGE, hint: '直すか、いったん削除してください（godra config で確認できます）' });
+  }
 }
 
 const dig = (obj, key) => key.split('.').reduce((o, k) => (o && typeof o === 'object' && Object.hasOwn(o, k) ? o[k] : undefined), obj);
@@ -40,8 +60,8 @@ export function setting(key) {
 // 数値を厳密に読む（"abc"・負数・NaN は exit 2）
 export function intOf(value, flag, { min = 0, max = Number.MAX_SAFE_INTEGER } = {}) {
   const n = typeof value === 'number' ? value : Number(String(value));
-  if (!Number.isInteger(n) || n < min || n > max) {
-    throw new GodraError('USAGE', `${flag} は ${min} 以上の整数で指定してください（指定: ${value}）`, { exit: EXIT.USAGE });
+  if (String(value).trim() === '' || !Number.isInteger(n) || n < min || n > max) {
+    throw new GodraError('USAGE', `${flag} は ${min}〜${max === Number.MAX_SAFE_INTEGER ? '' : max} の整数で指定してください（指定: ${JSON.stringify(value)}）`, { exit: EXIT.USAGE });
   }
   return n;
 }

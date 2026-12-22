@@ -14,10 +14,8 @@ jobs:
           node-version: 22
       - uses: chickensoft-games/setup-godot@v2
         with:
-          version: 4.4.1
+          version: 4.5.1
           use-dotnet: false
       - run: npm ci
       - run: git config --global user.email ci@example.com && git config --global user.name ci
       - run: npm run test:fast
-        env:
-          GODRA_GODOT: godot

@@ -63,7 +63,7 @@ after(() => {
 });
 
 test('--scene は Godot のオプションに化けない（- で始まる値は exit 2）', () => {
-  for (const bad of ['--dump-extension-api', '--version', '-h', 'x y.tscn', 'main.txt']) {
+  for (const bad of ['--dump-extension-api', '--version', '-h', '-x.tscn', 'main.txt']) {
     const r = godra(['start', `--scene=${bad}`, '--no-exec']);
     assert.equal(r.code, 2, `${bad}: ${r.err}`);
   }

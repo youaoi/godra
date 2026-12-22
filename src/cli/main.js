@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { parseArgs } from 'node:util';
+import { fileURLToPath } from 'node:url';
 import { spawn } from 'node:child_process';
 import { StringDecoder } from 'node:string_decoder';
 import { EXIT, GodraError } from '../core/errors.js';
@@ -39,13 +40,14 @@ const HELP = `godra — エディタなしで、ワークツリーごとに Godo
   config      設定の一覧（安全側の既定と、外し方）。優先順位: フラグ > 環境変数 > config.json > 既定
   mcp         stdio の MCP サーバとして動く（各コマンドを tool として公開）。exec 系は既定で無効（GODRA_MCP_ALLOW_EXEC=1 で有効）
 
-start の追加: [--allow-exec] [--no-steal] [--merge-override] 既存の override.cfg を退避して追記し、終わったら戻す／[--ttl 30m] 操作が無ければ自動で止める（0 で無効）
+start の追加: [--allow-exec] [--no-steal | --steal] [--merge-override | --no-merge-override] 既存の override.cfg を退避して追記し、終わったら戻す／[--ttl 30m] 操作が無ければ自動で止める（0 で無効）
 
 共通: --json（1 行の JSON）、-s <id|名前>（別のワークツリーを指す）
 `;
 
 export async function main(argv) {
-  const wantJson = argv.includes('--json') || process.env.GODRA_FORMAT === 'json';
+  const own = argv.includes('--') ? argv.slice(0, argv.indexOf('--')) : argv; // -- の後ろはゲームへの引数
+  const wantJson = own.includes('--json') || process.env.GODRA_FORMAT === 'json';
   try {
     if (argv[0] === '__supervise') {
       const { supervise } = await import('../supervisor/main.js');
@@ -81,11 +83,7 @@ function parse(args, options, allowPositionals = false) {
   }
 }
 
-function parseDuration(s, flag) {
-  const m = /^(\d+(?:\.\d+)?)(ms|s|m)?$/.exec(s);
-  if (!m) throw new GodraError('USAGE', `${flag} の値が読めません: ${s}`, { exit: EXIT.USAGE, hint: '例: 30s, 2m, 500ms' });
-  return Math.round(Number(m[1]) * { ms: 1, s: 1000, m: 60_000 }[m[2] ?? 's']);
-}
+const parseDuration = (s, flag) => parseDur(s, flag);
 
 // -s が無ければ cwd から、あれば id か名前で起動中のセッションを探す
 function target(values) {
@@ -118,12 +116,13 @@ function liveSession(proj) {
 
 // --wait は値を省略できる（省略時は 10 秒）。parseArgs は省略可能な値を持てないので、先に補う。
 function fillWait(args) {
+  const end = args.includes('--') ? args.indexOf('--') : args.length; // -- の後ろ（ゲームへの引数）は触らない
   const out = [];
-  for (let i = 0; i < args.length; i++) {
+  for (let i = 0; i < end; i++) {
     out.push(args[i]);
-    if (args[i] === '--wait' && (i + 1 >= args.length || args[i + 1].startsWith('-'))) out.push('10s');
+    if (args[i] === '--wait' && (i + 1 >= end || args[i + 1].startsWith('-'))) out.push('10s');
   }
-  return out;
+  return [...out, ...args.slice(end)];
 }
 
 async function start(args) {
@@ -143,6 +142,7 @@ async function start(args) {
     'no-exec': { type: 'boolean' },
     'allow-exec': { type: 'boolean' },
     'no-steal': { type: 'boolean' },
+    steal: { type: 'boolean' },
     frozen: { type: 'boolean' },
     realtime: { type: 'boolean' },
     scenario: { type: 'string' },
@@ -151,17 +151,24 @@ async function start(args) {
     wait: { type: 'string' },
     resolution: { type: 'string' },
     'merge-override': { type: 'boolean' },
+    'no-merge-override': { type: 'boolean' },
     ttl: { type: 'string' },
   });
   values.data ??= setting('data');
   values['hang-after'] ??= setting('hangAfter');
   values.ttl ??= setting('ttl');
-  values['merge-override'] ||= setting('mergeOverride');
+  if (!values['no-merge-override']) values['merge-override'] ||= setting('mergeOverride');
   // 既定を --no-exec にする設定（GODRA_NO_EXEC / config.json）を、--allow-exec で、その起動だけ外せる
   values['no-exec'] = values['allow-exec'] ? false : values['no-exec'] || setting('exec.disable');
   checkScenario(values.scenario);
-  if (values.scene !== undefined && !/^(res:\/\/)?[^-\s\0][^\s\0]*\.(tscn|scn)$/.test(values.scene)) {
-    throw new GodraError('USAGE', `--scene が読めません: ${JSON.stringify(values.scene)}`, { exit: EXIT.USAGE, hint: 'res://main.tscn のように、.tscn / .scn のパスを指定します（- で始まる値は Godot のオプションと混ざるので使えません）' });
+  if (values.resolution !== undefined && !/^[1-9]\d{1,4}x[1-9]\d{1,4}$/.test(values.resolution)) {
+    throw new GodraError('USAGE', `--resolution は 幅x高さ で指定してください（例: 960x540）`, { exit: EXIT.USAGE });
+  }
+  if (values.data !== undefined && values.data.trim() === '') throw new GodraError('USAGE', '--data が空です', { exit: EXIT.USAGE, hint: 'isolated | shared | <フォルダ>' });
+  // 設定で有効にしたものを、その起動だけ外すためのフラグ
+  if (values['no-merge-override']) values['merge-override'] = false;
+  if (values.scene !== undefined && !/^(res:\/\/)?[^-\0\n\r][^\0\n\r]*\.(tscn|scn)$/.test(values.scene)) {
+    throw new GodraError('USAGE', `--scene が読めません: ${JSON.stringify(values.scene)}`, { exit: EXIT.USAGE, hint: 'res://main.tscn のように、.tscn / .scn のパスを指定します（- で始まる値は Godot のオプションと混ざるので使えません。パスに空白があっても構いません）' });
   }
   if (!['auto', 'always', 'never'].includes(values.import)) throw new GodraError('USAGE', '--import は auto|always|never', { exit: EXIT.USAGE });
 
@@ -179,7 +186,7 @@ async function start(args) {
   if (values.gui) {
     const grace = checkGrace(values.grace !== undefined ? Number(values.grace) : guiConfig().grace);
     lease = await acquire({
-      proj, scenario: values.scenario, grace, noSteal: !!values['no-steal'] || setting('gui.noSteal'),
+      proj, scenario: values.scenario, grace, noSteal: !!values['no-steal'] || (setting('gui.noSteal') && !values.steal),
       expectMs: values.expect ? parseDur(values.expect, '--expect') : undefined,
       waitMs: values.wait === undefined ? 0 : parseDur(values.wait, '--wait'),
     });
@@ -213,7 +220,7 @@ async function spawnAndWait(proj, values, userArgs, lease) {
   const paramFile = path.join(sdir, `start-${nonce}.json`);
   fs.writeFileSync(paramFile, JSON.stringify(params), { mode: 0o600 });
   const log = fs.openSync(path.join(sdir, 'supervisor.log'), 'a', 0o600);
-  const child = spawn(process.execPath, [new URL('../../bin/godra.js', import.meta.url).pathname, '__supervise', paramFile], {
+  const child = spawn(process.execPath, [fileURLToPath(new URL('../../bin/godra.js', import.meta.url)), '__supervise', paramFile], {
     detached: true,
     stdio: ['ignore', log, log],
   });
@@ -221,6 +228,7 @@ async function spawnAndWait(proj, values, userArgs, lease) {
   fs.closeSync(log);
 
   const resultFile = path.join(sdir, `result-${nonce}.json`);
+  const cleanParams = () => fs.rmSync(paramFile, { force: true }); // supervisor が読む前に失敗したときの掃除
   // import の時間も含めて待つ（import は最大 5 分）
   const deadline = Date.now() + params.timeoutMs + 300_000;
   for (;;) {
@@ -228,9 +236,10 @@ async function spawnAndWait(proj, values, userArgs, lease) {
     if (!isAlive(child.pid) && !fs.existsSync(resultFile)) {
       await new Promise((r) => setTimeout(r, 200));
       if (fs.existsSync(resultFile)) break;
+      cleanParams();
       throw new GodraError('DEAD', 'supervisor が結果を残さずに終了しました', { exit: EXIT.DEAD, hint: `ログ: ${path.join(sdir, 'supervisor.log')}` });
     }
-    if (Date.now() > deadline) throw new GodraError('TIMEOUT', '起動の結果を待ちきれませんでした', { exit: EXIT.TIMEOUT });
+    if (Date.now() > deadline) { cleanParams(); throw new GodraError('TIMEOUT', '起動の結果を待ちきれませんでした', { exit: EXIT.TIMEOUT }); }
     await new Promise((r) => setTimeout(r, 100));
   }
   const result = JSON.parse(fs.readFileSync(resultFile, 'utf8'));
@@ -353,12 +362,28 @@ async function input(args) {
   else if (kind === 'action') events = [{ kind, action: rest[0], ...when }];
   else if (kind === 'text') events = [{ kind, text: rest.join(' '), ...when }];
   else if (kind === 'click') {
-    const [x, y] = (rest[0] ?? '').split(',').map(Number);
-    if (!Number.isFinite(x) || !Number.isFinite(y)) throw new GodraError('USAGE', 'click は x,y で指定してください（例: click 120,80）', { exit: EXIT.USAGE });
+    const parts = (rest[0] ?? '').split(',');
+    const [x, y] = parts.map((v) => (v.trim() === '' ? NaN : Number(v)));
+    if (parts.length !== 2 || !Number.isFinite(x) || !Number.isFinite(y)) throw new GodraError('USAGE', 'click は x,y で指定してください（例: click 120,80）', { exit: EXIT.USAGE });
     events = [{ kind, x, y, button: intOf(values.button, '--button', { min: 1, max: 9 }), ...when }];
   } else if (kind === 'seq') {
     const file = rest[0];
-    const body = JSON.parse(file === '-' || !file ? fs.readFileSync(0, 'utf8') : fs.readFileSync(file, 'utf8'));
+    let body;
+    try { body = JSON.parse(file === '-' || !file ? fs.readFileSync(0, 'utf8') : fs.readFileSync(file, 'utf8')); } catch (e) {
+      throw new GodraError('USAGE', `seq の JSON を読めません（${e.message}）`, { exit: EXIT.USAGE });
+    }
+    if (!Array.isArray(body) || body.some((e) => typeof e !== 'object' || e === null || Array.isArray(e) || !['key', 'action', 'click', 'text'].includes(e.kind))) {
+      throw new GodraError('USAGE', 'seq は { kind: key|action|click|text, … } の配列です', { exit: EXIT.USAGE });
+    }
+    for (const e of body) {
+      for (const k of ['at', 'hold']) {
+        const v = e[k];
+        if (v === undefined) continue;
+        const ok = typeof v === 'string' || typeof v === 'number' || (typeof v === 'object' && v !== null && (Number.isFinite(v.f) || Number.isFinite(v.ms)));
+        if (!ok) throw new GodraError('USAGE', `seq の ${k} は "3f" / "200ms" / 数値 / { f } / { ms } のどれかです`, { exit: EXIT.USAGE });
+      }
+      if (e.button !== undefined) intOf(e.button, 'button', { min: 1, max: 9 });
+    }
     events = body.map((e) => ({ ...e, ...(e.at !== undefined ? { at: typeof e.at === 'object' ? e.at : parseWhen(e.at, 'at') } : {}), ...(e.hold !== undefined ? { hold: typeof e.hold === 'object' ? e.hold : parseWhen(e.hold, 'hold') } : {}) }));
   } else {
     throw new GodraError('USAGE', 'input は key | action | click | text | seq のどれかです', { exit: EXIT.USAGE, hint: 'godra --help' });
@@ -377,11 +402,11 @@ async function input(args) {
 }
 
 async function shot(args) {
-  const { values } = parse(args, { o: { type: 'string', short: 'o' }, mkdir: { type: 'boolean' }, 'max-width': { type: 'string' }, node: { type: 'string' }, timeout: { type: 'string', default: '15s' } });
+  const { values } = parse(args, { o: { type: 'string', short: 'o' }, mkdir: { type: 'boolean' }, 'no-mkdir': { type: 'boolean' }, 'max-width': { type: 'string' }, node: { type: 'string' }, timeout: { type: 'string', default: '15s' } });
   const proj = target(values);
   const s = liveSession(proj);
   const out = path.resolve(values.o ?? path.join(sessionDir(proj.id), 'shots', `${new Date().toISOString().replace(/[:.]/g, '-')}.png`));
-  if (values.o && !(values.mkdir || setting('shot.mkdir'))) {
+  if (values.o && !(values.mkdir || (setting('shot.mkdir') && !values['no-mkdir']))) {
     if (!fs.existsSync(path.dirname(out))) throw new GodraError('USAGE', `${path.dirname(out)} がありません`, { exit: EXIT.USAGE, hint: '--mkdir（または GODRA_SHOT_MKDIR=1）で作れます' });
   } else {
     fs.mkdirSync(path.dirname(out), { recursive: true, mode: 0o700 });
@@ -432,15 +457,18 @@ function readFrom(file, start) {
   }
 }
 
-const errorLines = (lines) => {
-  const out = [];
+// エラー行（と、その直後の at: 行）だけを取り出す。状態を持つので、-f で読む塊をまたいでも続きが拾える。
+const errorFilter = () => {
   let on = false;
-  for (const l of lines) {
-    if (/^(ERROR|SCRIPT ERROR|WARNING|USER ERROR|USER WARNING)/.test(l)) { on = true; out.push(l); }
-    else if (on && /^\s+at:/.test(l)) out.push(l);
-    else on = false;
-  }
-  return out;
+  return (lines) => {
+    const out = [];
+    for (const l of lines) {
+      if (/^(ERROR|SCRIPT ERROR|WARNING|USER ERROR|USER WARNING)/.test(l)) { on = true; out.push(l); }
+      else if (on && /^\s+at:/.test(l)) out.push(l);
+      else on = false;
+    }
+    return out;
+  };
 };
 
 async function logs(args) {
@@ -460,7 +488,10 @@ async function logs(args) {
   const { buf, size } = readFrom(file, start);
   let lines = buf.toString('utf8').split('\n');
   if (lines.at(-1) === '') lines.pop();
-  if (values.errors) lines = errorLines(lines);
+  const filter = errorFilter();
+  // 末尾の窓の途中から読み始めたときは、先頭の行が欠けている（文字の途中かもしれない）ので捨てる
+  if (start > 0 && values.since === undefined && lines.length > 1) lines.shift();
+  if (values.errors) lines = filter(lines);
   const cut = n === 0 ? [] : lines.length > n ? lines.slice(-n) : lines;
   if (!values.follow) return { data: { lines: cut, mark: size }, text: `${cut.join('\n')}${cut.length ? '\n' : ''}# mark=${size}` };
 
@@ -468,19 +499,19 @@ async function logs(args) {
   if (cut.length) process.stdout.write(`${cut.join('\n')}\n`);
   let mark = size;
   let carry = '';
-  const decoder = new StringDecoder('utf8'); // 文字の途中で切れても壊さない
+  let decoder = new StringDecoder('utf8'); // 文字の途中で切れても壊さない
   const emit = (text) => {
     carry += text;
     const parts = carry.split('\n');
     carry = parts.pop();
-    const out = values.errors ? errorLines(parts) : parts;
+    const out = values.errors ? filter(parts) : parts;
     if (out.length) process.stdout.write(`${out.join('\n')}\n`);
   };
   for (;;) {
     await new Promise((r) => setTimeout(r, 200));
     let r;
     try { r = readFrom(file, mark); } catch { break; }
-    if (r.size < mark) { mark = 0; carry = ''; continue; } // --restart などで作り直された
+    if (r.size < mark) { mark = 0; carry = ''; decoder = new StringDecoder('utf8'); continue; } // --restart などで作り直された
     mark += r.buf.length;
     emit(decoder.write(r.buf));
     const live = readSession(proj.id);

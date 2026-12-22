@@ -14,7 +14,7 @@ export function findProject(startDir = process.cwd()) {
   } catch {
     // git の外
   }
-  let dir = path.resolve(startDir);
+  let dir = fs.realpathSync(path.resolve(startDir));
   for (;;) {
     if (fs.existsSync(path.join(dir, 'project.godot'))) {
       const real = fs.realpathSync(dir);

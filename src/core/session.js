@@ -16,6 +16,13 @@ export function isAlive(pid) {
   }
 }
 
+// このセッションが、いま使われているか（起動の途中も含む）。session.json・lock・journal の持ち主のどれかが生きていれば true。
+export function isActive(id) {
+  const dir = sessionDir(id);
+  const pidOf = (file, key) => { try { return JSON.parse(fs.readFileSync(path.join(dir, file), 'utf8'))[key]; } catch { return null; } };
+  return [pidOf('session.json', 'pid'), pidOf('lock', 'pid'), pidOf('journal.json', 'pid')].some((p) => p && isAlive(p));
+}
+
 export function readSession(id) {
   try {
     return JSON.parse(fs.readFileSync(path.join(sessionDir(id), 'session.json'), 'utf8'));
@@ -61,6 +68,7 @@ export function reapStale(id) {
     }
   }
   retract(path.join(dir, 'journal.json'));
+  try { for (const f of fs.readdirSync(dir)) if (/^(start|result)-[0-9a-f]+\.json$/.test(f)) fs.rmSync(path.join(dir, f), { force: true }); } catch { /* 無視 */ }
   for (const f of ['lock', 'session.json']) fs.rmSync(path.join(dir, f), { force: true });
   if (s.sock) fs.rmSync(s.sock, { force: true });
   return true;
@@ -91,18 +99,19 @@ export async function stopSession(proj, s, force, gracefulMs = 5000) {
       force = true;
     }
   }
-  if (force) {
-    for (const pid of [s.godotPid, s.pid]) {
-      try { process.kill(pid, 'SIGKILL'); } catch { /* 既に終わった */ }
+  const killBoth = () => {
+    // PID が使い回されていたら、Godot は殺さない
+    const godotOk = s.godotPid && (!s.godotStart || startTimeOf(s.godotPid) === s.godotStart);
+    for (const pid of [godotOk ? s.godotPid : null, s.pid]) {
+      if (pid) { try { process.kill(pid, 'SIGKILL'); } catch { /* 既に終わった */ } }
     }
-  }
+  };
+  if (force) killBoth();
   let deadline = Date.now() + 15_000;
   while (isAlive(s.pid) && Date.now() < deadline) await new Promise((r) => setTimeout(r, 100));
   if (isAlive(s.pid) && !force) {
     // 穏やかに止まらなかった。強制終了に切り替える
-    for (const pid of [s.godotPid, s.pid]) {
-      try { process.kill(pid, 'SIGKILL'); } catch { /* 既に終わった */ }
-    }
+    killBoth();
     deadline = Date.now() + 5_000;
     while (isAlive(s.pid) && Date.now() < deadline) await new Promise((r) => setTimeout(r, 100));
   }

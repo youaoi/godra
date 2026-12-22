@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
+import { fileURLToPath } from 'node:url';
 
 export function stateDir() {
   const d = process.env.GODRA_HOME || path.join(os.homedir(), '.local', 'state', 'godra');
@@ -39,5 +40,5 @@ export function projectId(projectDir) {
 }
 
 export function packageRoot() {
-  return path.resolve(path.dirname(new URL(import.meta.url).pathname), '..', '..');
+  return path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 }

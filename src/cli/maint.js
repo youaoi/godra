@@ -4,9 +4,10 @@ import { execFileSync } from 'node:child_process';
 import { findGodot } from '../core/godot.js';
 import { findProject } from '../core/project.js';
 import { stateDir, sessionDir } from '../core/paths.js';
-import { isAlive, listSessions, reapStale, readSession } from '../core/session.js';
+import { isActive, listSessions, reapStale, isAlive, readSession } from '../core/session.js';
 import { retract } from '../core/inject.js';
 import { GodraError } from '../core/errors.js';
+import { fileConfig } from '../core/config.js';
 import { amber, emerald } from './format.js';
 
 const MARKER = '; godra-managed';
@@ -41,10 +42,13 @@ export function doctor() {
     const g = findGodot();
     let ver = '?';
     try { ver = execFileSync(g, ['--version'], { stdio: ['ignore', 'pipe', 'ignore'], timeout: 15_000 }).toString().trim(); } catch { /* 版が読めない */ }
-    add('godot', /^4\./.test(ver), `${g} (${ver})`, 'Godot 4 が必要です（--godot / GODRA_GODOT）');
+    const m = /^(\d+)\.(\d+)/.exec(ver);
+    const okVer = !!m && (Number(m[1]) > 4 || (Number(m[1]) === 4 && Number(m[2]) >= 5));
+    add('godot', okVer, `${g} (${ver})`, 'Godot 4.5 以上が必要です（Logger を使うため。--godot / GODRA_GODOT で指定）');
   } catch (e) {
     add('godot', false, e.message, e.hint);
   }
+  try { fileConfig(); add('config.json', true, '読めます（無い場合も正常）'); } catch (e) { add('config.json', false, e.message, e.hint); }
   const sd = stateDir();
   let writable = true;
   try { fs.mkdirSync(sd, { recursive: true, mode: 0o700 }); fs.accessSync(sd, fs.constants.W_OK); } catch { writable = false; }
@@ -73,8 +77,7 @@ export function clean({ all = false } = {}) {
   let ids = [];
   try { ids = fs.readdirSync(root); } catch { /* まだ無い */ }
   for (const id of ids) {
-    const s = readSession(id);
-    if (s && isAlive(s.pid)) continue;
+    if (isActive(id)) continue; // 起動中・起動の途中のものには触らない
     reapStale(id);
     const journal = path.join(sessionDir(id), 'journal.json');
     if (fs.existsSync(journal)) {

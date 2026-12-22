@@ -73,7 +73,7 @@ export async function supervise(arg) {
   const cleanup = () => {
     clearInterval(hangTimer);
     clearInterval(ttlTimer);
-    if (p.gui) { try { release(p.id, { record: recordOnExit }); } catch { /* 無視 */ } }
+    if (p.gui) { try { release(p.id, { record: recordOnExit && !hung }); } catch { /* 無視 */ } }
     try { udp?.close(); } catch { /* 無視 */ }
     try { ctl?.close(); } catch { /* 無視 */ }
     try { wss?.close(); } catch { /* 無視 */ }
@@ -173,7 +173,7 @@ export async function supervise(arg) {
         const id = nextId++;
         const timer = setTimeout(async () => {
           pending.delete(id);
-          if (p.hangAfterMs > 0 && stalledMs() >= Math.min(2000, timeoutMs / 2, p.hangAfterMs)) {
+          if (p.hangAfterMs > 0 && stalledMs() >= p.hangAfterMs) {
             await declareHung();
             return reject(hungError());
           }
@@ -255,6 +255,7 @@ export async function supervise(arg) {
     }, p.timeoutMs);
 
     function shutdown() {
+      if (hangPromise) return hangPromise; // 固まりの確定が、停止まで行う
       shutdownPromise ??= doShutdown();
       return shutdownPromise;
     }

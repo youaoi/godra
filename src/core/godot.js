@@ -65,7 +65,7 @@ export function runImport(godot, projectDir, env, logFile, timeoutMs = 300_000) 
 // プロセスの開始時刻（PID の使い回しを見分けるため）。取れなければ null
 export function startTimeOf(pid) {
   try {
-    return execFileSync('ps', ['-o', 'lstart=', '-p', String(pid)], { stdio: ['ignore', 'pipe', 'ignore'] }).toString().trim() || null;
+    return execFileSync('ps', ['-o', 'lstart=', '-p', String(pid)], { stdio: ['ignore', 'pipe', 'ignore'], env: { ...process.env, LC_ALL: 'C', TZ: 'UTC' } }).toString().trim() || null;
   } catch {
     return null;
   }

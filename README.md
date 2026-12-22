@@ -25,16 +25,17 @@
 
 ## Status
 
-Status: Pre-release. All milestones in [docs/design.md](docs/design.md) (M0–M4) are implemented and tested on macOS with Godot 4.7; it has not been published yet.
+Status: 0.1.0 (release candidate). All milestones in [docs/design.md](docs/design.md) (M0–M4) are implemented and tested on macOS with Godot 4.7; it has not been published to npm yet (until then use a clone and `npm link`).
 
 ## Quick start
 
 ```sh
-npm install
+# requires Node 20+ and Godot 4.5+
+npm install -g godra      # (or, from a clone: npm install && npm link)
 cd path/to/your/godot/worktree
 godra start                       # headless, waits until the main scene is running
 godra state /root/Main --depth 2  # read nodes and properties
-godra exec 'get_tree().current_scene.name'
+godra exec 'get_tree().current_scene.name'   # or: tree.current_scene.name
 godra freeze && godra step 10     # advance exactly 10 frames
 godra input key Space --then-step 5
 godra start --gui --scenario smoke --restart && godra shot -o out.png

@@ -3,7 +3,7 @@ extends Node
 # class_name は付けない（symlink を消した後も、グローバルクラスのキャッシュを汚さないため）。
 
 const PROTO := 1
-const EXEC_HEADER_LINES := 4
+const EXEC_HEADER_LINES := 6
 const BUILTIN_PROPS := ["position", "global_position", "rotation", "scale", "visible", "text", "modulate", "z_index", "size", "disabled", "value"]
 
 var _ws := WebSocketPeer.new()
@@ -49,6 +49,9 @@ func _enter_tree() -> void:
 		get_tree().paused = true
 	_pace()
 	OS.add_logger(_cap)
+	# 既定の 64 KiB を超える応答（大きな state など）が黙って落ちないように
+	_ws.outbound_buffer_size = 16 * 1024 * 1024
+	_ws.inbound_buffer_size = 16 * 1024 * 1024
 	_ws.connect_to_url(url)
 	var hb_port := OS.get_environment("GODRA_HB_PORT")
 	if hb_port != "":
@@ -74,7 +77,9 @@ func _hb_loop(port: int, token: String) -> void:
 
 
 func _send(msg: Dictionary) -> void:
-	_ws.send_text(JSON.stringify(msg))
+	var err := _ws.send_text(JSON.stringify(msg))
+	if err != OK:
+		push_error("godra: 応答を送れません（%d）" % err)
 
 
 func _process(_delta: float) -> void:
@@ -307,7 +312,7 @@ func _walk(n: Node, pattern: String, type: String, max_n: int, out: Array, total
 # ---------------------------------------------------------------- exec
 
 func _compile(body: String, as_expression: bool) -> Dictionary:
-	var src := "extends RefCounted\nvar tree: SceneTree\nvar root: Node\nfunc run():\n"
+	var src := "extends RefCounted\nvar tree: SceneTree\nvar root: Node\nfunc get_tree() -> SceneTree:\n\treturn tree\nfunc run():\n"
 	if as_expression:
 		src += "\treturn (%s)\n" % body
 	else:
@@ -400,7 +405,9 @@ func _start_step(id, args: Dictionary) -> void:
 	if not get_tree().paused:
 		return _err(id, "NOT_FROZEN", "凍結していません", "godra freeze してから step してください")
 	var n := _to_frames(args.get("n"), 1)
-	if n < 1:
+	if n == 0:
+		return _err(id, "BAD_ARGS", "step は 1 フレーム以上を指定してください")
+	if n < 0:
 		return _err(id, "NO_FIXED_FPS", "ms 指定には --fixed-fps（既定）が必要です", "--realtime を付けずに start してください")
 	var step := {"id": id, "n": n, "done": 0, "state": "arm", "reports": [], "met": null, "until": null}
 	if args.has("until") and str(args["until"]) != "":
@@ -599,7 +606,7 @@ func _shot(id, args: Dictionary) -> void:
 		img = img.get_region(r)
 	var max_w := int(args.get("maxWidth", 0))
 	if max_w > 0 and img.get_width() > max_w:
-		img.resize(max_w, int(round(float(img.get_height()) * max_w / img.get_width())), Image.INTERPOLATE_LANCZOS)
+		img.resize(max_w, maxi(1, int(round(float(img.get_height()) * max_w / img.get_width()))), Image.INTERPOLATE_LANCZOS)
 	var out := str(args.get("path", ""))
 	var err := img.save_png(out)
 	if err != OK:
