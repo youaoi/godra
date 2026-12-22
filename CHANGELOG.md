@@ -1,5 +1,29 @@
 # Changelog
 
+## 0.3.0 — 2026-12-23
+
+- **Security**: `--no-exec` now also applies to a `start` inside a scenario, to nested `test` / `flaky` runs and to requests sent to other sessions (`-s`). Scenarios that use `--godot` are refused in `--no-exec` runs. New flag: `godra test --no-exec`; `GODRA_NO_EXEC` / `exec.disable` also apply to `test` and `determinism`.
+- **Security**: MCP permission levels `GODRA_MCP_PERMISSION=read|input|exec` (default `input`; `GODRA_MCP_ALLOW_EXEC=1` still means `exec`, the narrower of the two wins, and an unknown value stops the server), plus an opt-in allow-list expression sandbox for `godra_exec` (`GODRA_MCP_SANDBOX`).
+- **Behavior change**: `godra_shot` downscales images to 1568 px wide by default (`maxWidth: 0` disables it; `compare` is never downscaled) and no longer returns a `path` when it returns only the image.
+- **Behavior change**: MCP results longer than 24,000 characters are trimmed (still valid JSON) and continued with `godra_more`; set `GODRA_MCP_MAX_CHARS=0` to disable.
+- **Behavior change**: sessions with isolated user data (the default) now log received input, including typed text, and errors to `events.jsonl` in the session folder; `GODRA_INPUT_LOG=0` turns it off.
+- `watch`, `signals`, `focus`, `scenes`, `timers`: observe properties, signals, input blockers, scene changes and timers/animations.
+- `perf`, `physics`, `audio`, `userdir`, `loads`: read performance, contacts, audio playback, `user://` changes and resource loads.
+- `crop`, `annotate`, `color`, `film`, `matrix`, `textcheck`, `demo`, `store`: screen tools (most need `--gui`; `textcheck` and `annotate --wireframe` work headless).
+- `start --rng-seed` / `--clock`, and `rng`, `clock`, `speed`, `determinism`: control randomness and time, and check that runs are reproducible.
+- `save`, `restore`, `rewind`: replay-based save states that report whether the result matches (not an exact memory snapshot).
+- `net`: add latency, loss and disconnects to Godot's high-level multiplayer.
+- `unit` (GUT / gdUnit4), `flaky`, `coverage` (function level), `crashes`, `minimize`.
+- MCP: `godra_act`, `godra_each`, `godra_ab`, `godra_save_scenario`, output modes, resources and prompts.
+- `godra ps` shows branch, commit, uptime, CPU, memory and labels; `start --label` / `--name` and `godra label`.
+- `start --share-cache` copies the `.godot/` import cache; `godra worktree new|rm` creates, starts and removes worktrees.
+- Session/CPU/memory limits with a queue (`GODRA_MAX_SESSIONS` etc., `godra limits`) and several GUI windows at once (`GODRA_MAX_GUI`).
+- `godra test --jobs` copies the project with APFS clones on macOS.
+- Fix: `shot --node` was offset in stretched projects.
+- Fix: `exec` no longer reports `RUNTIME_ERROR` for calls to methods without a return value, and handles assignments correctly.
+- Fix: the MCP server no longer crashes with `EPIPE` when the CLI exits without reading stdin.
+- Docs: `godra test --help` and [docs/ci.md](docs/ci.md) explain adding `godra-artifacts/` to `.gitignore`. Added tests for GUI scenarios.
+
 ## 0.2.0 — 2026-12-22
 
 - `input click_node <nodepath>` (also `kind: click_node` in `seq` and MCP): click the centre of a Control by node path. Errors with a reason for a missing / hidden / non-`CanvasItem` / SubViewport node; warns for disabled buttons and `mouse_filter=IGNORE`.

@@ -96,7 +96,7 @@ MCP の `godra_run` は、`GODRA_MCP_ALLOW_EXEC=1`（または `config.json` の
 ## 記録の仕組みと注意
 
 - `record start` のあと、同じプロジェクト（または `-s` で指したセッション）で**成功した**コマンドの argv を、`<状態ディレクトリ>/sessions/<id>/record.jsonl`（0600）に 1 行ずつ足します。失敗したコマンドは記録しません。
-- 記録するのは、状態を変える・検証するコマンドです: `input` `step` `freeze` `thaw` `exec` `expect` `shot` `wait_for` `emit` `call` `type_into` `press` `monkey`。`state` / `find` / `logs` / `ps` / `data` / `gui` / `config` / `doctor` / `clean` など、読み取りだけのものは記録しません。
+- 記録するのは、状態を変える・検証するコマンドです: `input` `step` `freeze` `thaw` `exec` `expect` `shot` `wait_for` `emit` `call` `type_into` `press` `monkey` `rng` `clock` `speed` `net`。`state` / `find` / `logs` / `ps` / `data` / `gui` / `config` / `doctor` / `clean` など、読み取りだけのものは記録しません。
 - `start` は、最初の step より前なら、シナリオの `start` になります。`stop` は記録しません（シナリオが終わりに止めます）。`record start` の前に起動済みだったときは、`start` を入れられないので、警告します（再生するときは、先に `godra start` するか、`"start"` を足します）。
 - `--json` と `-s <id>` は、argv から外します。
 - **`exec` の本文は、そのままファイルとシナリオに入ります。秘密の値（トークンなど）を式に書かないでください。** `record start` と `record stop` が、これを知らせます。`exec -f file.gd` は、ファイルの本文を取り込みます（再生にファイルが要らない）。標準入力から読む `exec -` / `input seq -` は、あとで再生できないので記録せず、警告します。

@@ -71,6 +71,8 @@ Godot（--headless / --gui）── autoload: bridge.gd
 | `exec '<式>' \| -f file.gd \| -` | 戻り値を 1 行で出す。実行時エラーは stderr へ |
 | `doctor` / `clean` | Godot のパス・版・exclude・残骸の確認 / journal から元に戻す |
 
+この表は最初の版のコマンドです。あとから足したコマンドは、§7.10 と `docs/features/*.md`、`godra --help` を見てください。
+
 出力の規則:
 
 - 人間向けの出力は 20 行まで。超えたら `…+N more (--max)` と出します。
@@ -145,7 +147,7 @@ Godot（--headless / --gui）── autoload: bridge.gd
 
 ### 6.1 GUI の貸出（lease）
 
-GUI は同時に 1 つしか使えないので、借りる側に「何をどのくらい使うか」を申告させます。待つ側は、順番と見込みを知れます。
+GUI は既定で同時に 1 つしか貸さないので（`GODRA_MAX_GUI` で増やせます）、借りる側に「何をどのくらい使うか」を申告させます。待つ側は、順番と見込みを知れます。
 
 **借り方**
 
@@ -340,6 +342,18 @@ neon と Astra が使えなかったため、最終監査は Claude Fable 5.2 �
 
 **対応しないもの**: `m2` の凍結中 CPU のテストは、Linux では `ps %cpu` が起動からの平均になるため、遅い環境でゆらぐことがあります（CI は `GODRA_SKIP_GUI=1` の `test:fast`）。
 
+### 7.10 0.3.0 の追加
+
+説明は、機能ごとのドキュメントにあります。
+
+- 観測: [watch.md](features/watch.md)、[perf.md](features/perf.md)
+- 画面: [shotkit.md](features/shotkit.md)
+- 時間と決定性: [determinism.md](features/determinism.md)
+- テスト支援: [testkit.md](features/testkit.md)
+- MCP の権限・出力の予算・サンドボックス: [mcp-plus.md](features/mcp-plus.md)
+- worktree と並列: [parallel.md](features/parallel.md)
+- `--no-exec` の範囲: [scenario.md](features/scenario.md)
+
 ### 7.9 0.2.0 の追加
 
 並列に 6 担当で作り、拡張点（`src/cli/cmd/*.js`、`src/mcp/tools/*.js`、`bridge/ext/*.gd` + `.json`）に差すだけで衝突しないようにした。共通の約束は `docs/dev/parallel-brief.md`、各機能は `docs/features/*.md`。
@@ -387,6 +401,8 @@ neon と Astra が使えなかったため、最終監査は Claude Fable 5.2 �
 | `ttl` / `GODRA_TTL` | `30m` | 無操作で止まるまで。`0` で止めない |
 | `logs.window` / `GODRA_LOG_WINDOW` | 8 MiB | `logs` が読む末尾の大きさ（`--all` で全体、`--max-bytes` でその 1 回だけ） |
 | （環境変数のみ）`GODRA_SOCK_DIR` | `/tmp/godra-<uid>` | 長いパスのときのソケットの置き場所（所有者・権限は検査する） |
+
+0.3.0 で足した設定（`mcp.permission`、`mcp.sandbox`、`mcp.maxChars`、`limits.*`、`gui.max` など）は、[features/mcp-plus.md](features/mcp-plus.md) と [features/parallel.md](features/parallel.md)、`godra config` を見てください。
 
 **既定を変えなかったもの**: CLI の `exec` は、これまでどおり既定で使えます（利用者が自分で打つコマンドで、`exec.log` に残るため）。MCP は、エージェントが使う入口なので、既定で無効にしました。MCP の `input seq` は、ファイルを読む代わりに、イベントの配列を直接渡す `godra_input_seq` を用意しました。そのため、ファイル読み込みを許す設定は用意していません。
 
