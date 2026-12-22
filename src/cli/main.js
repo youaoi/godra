@@ -20,6 +20,7 @@ import { recordAfter } from '../core/record.js';
 import { KINDS, OPTION_DEFS, eventFromCli, normalizeEvent, protectNegatives } from '../core/input-kinds.js';
 import { readCompareOptions, finishCompare } from '../core/shotcompare.js';
 import { compareSnapshots, finishDiff } from '../core/snapdiff.js';
+import { applyStartFlags, keepBootData, keepStartParams } from '../core/timectl.js';
 
 const HELP = `godra — エディタなしで、ワークツリーごとに Godot を動かして操作・観測する CLI
 
@@ -52,6 +53,7 @@ const HELP = `godra — エディタなしで、ワークツリーごとに Godo
   mcp         stdio の MCP サーバとして動く（各コマンドを tool として公開）。exec 系は既定で無効（GODRA_MCP_ALLOW_EXEC=1 で有効）
 
 start の追加: [--allow-exec] [--no-steal | --steal] [--merge-override | --no-merge-override] 既存の override.cfg を退避して追記し、終わったら戻す／[--ttl 30m] 操作が無ければ自動で止める（0 で無効）
+start の追加: [--rng-seed N] 乱数の種を固定する（--seed はフォルダ。別物）／[--clock <ISO 日時|now>] 時計を偽装する（godra clock で動かす）／[--net] マルチプレイヤーの接続を最初から包む（godra net で遅延・欠落・切断を入れられる）。環境変数 GODRA_RNG_SEED / GODRA_CLOCK でも可
 
 共通: --json（1 行の JSON）、-s <id|名前>（別のワークツリーを指す）
 `;
@@ -209,7 +211,11 @@ async function start(args) {
     'merge-override': { type: 'boolean' },
     'no-merge-override': { type: 'boolean' },
     ttl: { type: 'string' },
+    'rng-seed': { type: 'string' },
+    clock: { type: 'string' },
+    net: { type: 'boolean' },
   });
+  applyStartFlags(values);
   values.data ??= setting('data');
   values['hang-after'] ??= setting('hangAfter');
   values.ttl ??= setting('ttl');
@@ -227,7 +233,7 @@ async function start(args) {
     }
     let st;
     try { st = fs.statSync(values.seed); } catch { st = null; }
-    if (!st || !st.isDirectory()) throw new GodraError('USAGE', `--seed がフォルダではありません: ${values.seed}`, { exit: EXIT.USAGE, hint: 'godra data export <dir> で作ったフォルダを指定します' });
+    if (!st || !st.isDirectory()) throw new GodraError('USAGE', `--seed がフォルダではありません: ${values.seed}`, { exit: EXIT.USAGE, hint: /^\d+$/.test(values.seed) ? '乱数の種は --rng-seed です（--seed は、ユーザーデータのひな形のフォルダ）' : 'godra data export <dir> で作ったフォルダを指定します' });
     values.seed = fs.realpathSync(values.seed);
     values.data = 'isolated';
   }
@@ -282,6 +288,7 @@ async function spawnAndWait(proj, values, userArgs, lease) {
     mergeOverride: !!values['merge-override'],
     ttlMs: values.ttl === '0' ? 0 : parseDur(values.ttl, '--ttl'),
   };
+  const bootData = keepBootData(proj.id, params);
   // ps に見えないよう、パラメータは 0600 のファイルで渡す（supervisor が読んですぐ消す）
   const paramFile = path.join(sdir, `start-${nonce}.json`);
   fs.writeFileSync(paramFile, JSON.stringify(params), { mode: 0o600 });
@@ -312,6 +319,7 @@ async function spawnAndWait(proj, values, userArgs, lease) {
   fs.rmSync(resultFile, { force: true });
   if (!result.ok) throw new GodraError(result.error.code, result.error.message, { exit: result.error.exit ?? EXIT.GAME, hint: result.error.hint });
   const s = result.session;
+  keepStartParams(proj.id, params, bootData, s.godotPid);
   return {
     data: { id: s.id, name: s.name, mode: s.mode, pid: s.godotPid, scene: s.scene, ...(lease ? { lease: { scenario: lease.scenario, expectedMs: lease.expectedMs, stealableAt: lease.stealableAt } } : {}) },
     text: `started ${blue(s.id)} ${emerald(s.name)} ${s.mode} pid=${s.godotPid}${s.scene ? ` ${s.scene}` : ''}${lease ? `\ngui lease: 想定 ${duration(lease.expectedMs)}、奪えるのは ${duration(lease.stealableAt - lease.startedAt)} 以降${lease.scenario ? `（${lease.scenario}）` : ''}` : ''}`,

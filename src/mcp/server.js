@@ -13,8 +13,8 @@ import { KINDS } from '../core/input-kinds.js';
 export const TOOLS = {
   godra_start: {
     description: 'Godot を起動して ready まで待つ（既定は headless。--gui は貸出つき）',
-    props: { scene: str('res://… のシーン'), gui: bool('GUI で起動'), scenario: str('GUI 貸出のシナリオ名'), expect: str('想定時間（例 3m）'), frozen: bool('凍結して起動'), restart: bool('起動中なら再起動'), seed: str('ユーザーデータのシード（godra data export で作ったフォルダ）。同意ダイアログなどを済ませた状態から始める'), mergeOverride: bool('既存の override.cfg を退避して追記'), ttl: str('無操作で自動停止（既定 30m、0 で無効）') },
-    argv: (a) => ['start', ...(a.scene ? [f('scene', a.scene)] : []), ...(a.gui ? ['--gui'] : []), ...(a.scenario ? [f('scenario', a.scenario)] : []), ...(a.expect ? [f('expect', a.expect)] : []), ...(a.frozen ? ['--frozen'] : []), ...(a.restart ? ['--restart'] : []), ...(a.seed ? [f('seed', a.seed)] : []), ...(a.mergeOverride ? ['--merge-override'] : []), ...(allowExec() ? [] : ['--no-exec']), ...(a.ttl ? [f('ttl', a.ttl)] : [])],
+    props: { scene: str('res://… のシーン'), gui: bool('GUI で起動'), scenario: str('GUI 貸出のシナリオ名'), expect: str('想定時間（例 3m）'), frozen: bool('凍結して起動'), restart: bool('起動中なら再起動'), seed: str('ユーザーデータのシード（godra data export で作ったフォルダ）。同意ダイアログなどを済ませた状態から始める'), mergeOverride: bool('既存の override.cfg を退避して追記'), ttl: str('無操作で自動停止（既定 30m、0 で無効）'), rngSeed: num('乱数の種を固定する（0 以上の整数）'), clock: str('ゲームに見える日時を偽装する（ISO 日時か now）'), net: bool('マルチプレイヤーの接続を最初から包む（godra_net 用）') },
+    argv: (a) => ['start', ...(a.scene ? [f('scene', a.scene)] : []), ...(a.gui ? ['--gui'] : []), ...(a.scenario ? [f('scenario', a.scenario)] : []), ...(a.expect ? [f('expect', a.expect)] : []), ...(a.frozen ? ['--frozen'] : []), ...(a.restart ? ['--restart'] : []), ...(a.seed ? [f('seed', a.seed)] : []), ...(a.mergeOverride ? ['--merge-override'] : []), ...(allowExec() ? [] : ['--no-exec']), ...(a.ttl ? [f('ttl', a.ttl)] : []), ...(a.rngSeed !== undefined ? [f('rng-seed', a.rngSeed)] : []), ...(a.clock ? [f('clock', a.clock)] : []), ...(a.net ? ['--net'] : [])],
   },
   godra_state: {
     description: 'ノードツリー・プロパティ・watch グループの状態を読む',
