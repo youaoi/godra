@@ -22,8 +22,8 @@ const allowExec = () => setting('mcp.allowExec');
 export const TOOLS = {
   godra_start: {
     description: 'Godot を起動して ready まで待つ（既定は headless。--gui は貸出つき）',
-    props: { scene: str('res://… のシーン'), gui: bool('GUI で起動'), scenario: str('GUI 貸出のシナリオ名'), expect: str('想定時間（例 3m）'), frozen: bool('凍結して起動'), restart: bool('起動中なら再起動'), mergeOverride: bool('既存の override.cfg を退避して追記'), ttl: str('無操作で自動停止（既定 30m、0 で無効）') },
-    argv: (a) => ['start', ...(a.scene ? [f('scene', a.scene)] : []), ...(a.gui ? ['--gui'] : []), ...(a.scenario ? [f('scenario', a.scenario)] : []), ...(a.expect ? [f('expect', a.expect)] : []), ...(a.frozen ? ['--frozen'] : []), ...(a.restart ? ['--restart'] : []), ...(a.mergeOverride ? ['--merge-override'] : []), ...(allowExec() ? [] : ['--no-exec']), ...(a.ttl ? [f('ttl', a.ttl)] : [])],
+    props: { scene: str('res://… のシーン'), gui: bool('GUI で起動'), scenario: str('GUI 貸出のシナリオ名'), expect: str('想定時間（例 3m）'), frozen: bool('凍結して起動'), restart: bool('起動中なら再起動'), seed: str('ユーザーデータのシード（godra data export で作ったフォルダ）。同意ダイアログなどを済ませた状態から始める'), mergeOverride: bool('既存の override.cfg を退避して追記'), ttl: str('無操作で自動停止（既定 30m、0 で無効）') },
+    argv: (a) => ['start', ...(a.scene ? [f('scene', a.scene)] : []), ...(a.gui ? ['--gui'] : []), ...(a.scenario ? [f('scenario', a.scenario)] : []), ...(a.expect ? [f('expect', a.expect)] : []), ...(a.frozen ? ['--frozen'] : []), ...(a.restart ? ['--restart'] : []), ...(a.seed ? [f('seed', a.seed)] : []), ...(a.mergeOverride ? ['--merge-override'] : []), ...(allowExec() ? [] : ['--no-exec']), ...(a.ttl ? [f('ttl', a.ttl)] : [])],
   },
   godra_state: {
     description: 'ノードツリー・プロパティ・watch グループの状態を読む',
@@ -56,9 +56,9 @@ export const TOOLS = {
   },
   godra_input: {
     description: '入力を送る（key / action / click / text）',
-    props: { kind: { type: 'string', enum: ['key', 'action', 'click', 'text'] }, value: str('キー名・アクション名・x,y・文字列'), at: str('いつ（例 3f, 200ms）'), hold: str('押している長さ'), thenStep: str('送ったあとに進める量（例 5f）') },
+    props: { kind: { type: 'string', enum: ['key', 'action', 'click', 'text'] }, value: str('キー名・アクション名・x,y（画面座標。godra_state の座標と同じ）・文字列'), space: { type: 'string', enum: ['viewport', 'window'], description: 'click の座標系。viewport（既定）は画面座標、window はウィンドウのピクセル座標' }, at: str('いつ（例 3f, 200ms）'), hold: str('押している長さ'), thenStep: str('送ったあとに進める量（例 5f）') },
     required: ['kind', 'value'],
-    argv: (a) => ['input', pos(a.kind), pos(a.value), ...(a.at ? [f('at', a.at)] : []), ...(a.hold ? [f('hold', a.hold)] : []), ...(a.thenStep ? [f('then-step', a.thenStep)] : [])],
+    argv: (a) => ['input', pos(a.kind), pos(a.value), ...(a.space ? [f('space', a.space)] : []), ...(a.at ? [f('at', a.at)] : []), ...(a.hold ? [f('hold', a.hold)] : []), ...(a.thenStep ? [f('then-step', a.thenStep)] : [])],
   },
   godra_input_seq: {
     description: '複数の入力をまとめて送る（イベントの配列。ファイルは読まない）',

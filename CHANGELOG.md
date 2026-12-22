@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.2 — 2026-12-22
+
+- **Behavior change**: `input click x,y` now takes viewport coordinates (the numbers `godra state` prints) and converts them to window pixels, including the stretch scale. Previously the values were used as raw window pixels, which missed the target in headless runs (64×64 window, 1920×1080 base). `--space window` (or `space: "window"` in `seq` / MCP) restores the old behavior.
+- A click that lands outside the window now returns a `warning` (window size, viewport size, scale) instead of failing silently.
+- MCP: `godra_start` accepts `seed`, `godra_input` accepts `space`.
+
 ## 0.1.1 — 2026-12-22
 
 - `start --seed <dir>` / `godra data export <dir> [--force]` / `godra data path`: start from a prepared `user://` state (e.g. consent already given, a save file). The seed is only read; every start begins from a clean copy. Only valid with the default `--data isolated`. Seeds are OS-specific (they hold the isolated `HOME`).

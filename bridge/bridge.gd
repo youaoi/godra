@@ -545,8 +545,13 @@ func _key_event(name: String, pressed: bool) -> InputEventKey:
 	return ev
 
 
+func _num(v: float) -> String:
+	return str(int(v)) if v == floorf(v) else String.num(v, 2)
+
+
 func _queue_input(id, args: Dictionary) -> void:
 	var staged: Array = []
+	var warnings: Array = []
 	for spec in args.get("events", []):
 		var at := _to_frames(spec.get("at"), 0)
 		var hold := _to_frames(spec.get("hold"), 1)
@@ -576,6 +581,14 @@ func _queue_input(id, args: Dictionary) -> void:
 				staged.append({"at": base + hold, "ev": a2})
 			"click":
 				var pos := Vector2(float(spec.get("x", 0)), float(spec.get("y", 0)))
+				# 既定は「画面（ビューポート）座標」。godra_state の座標と同じで、stretch の拡大を含めてウィンドウ座標へ直す。
+				# space=window のときだけ、渡した値をそのまま使う
+				var space := str(spec.get("space", "viewport"))
+				if space != "window":
+					pos = get_tree().root.get_final_transform() * pos
+				var wsz := Vector2(get_tree().root.size)
+				if pos.x < 0.0 or pos.y < 0.0 or pos.x > wsz.x or pos.y > wsz.y:
+					warnings.append("click %s,%s はウィンドウの外です（座標系=%s。ウィンドウ %dx%d、画面 %dx%d、画面→ウィンドウの倍率 %.4f）" % [_num(float(spec.get("x", 0))), _num(float(spec.get("y", 0))), space, int(wsz.x), int(wsz.y), int(get_tree().root.get_visible_rect().size.x), int(get_tree().root.get_visible_rect().size.y), get_tree().root.get_final_transform().get_scale().x])
 				var btn := int(spec.get("button", 1))
 				var mv := InputEventMouseMotion.new()
 				mv.position = pos
@@ -611,7 +624,7 @@ func _queue_input(id, args: Dictionary) -> void:
 			_:
 				return _err(id, "INPUT_UNKNOWN", "不明な入力の種類: %s" % spec.get("kind", ""))
 	_queue.append_array(staged)
-	_send({"id": id, "ok": true, "result": {"queued": staged.size(), "frozen": get_tree().paused}})
+	_send({"id": id, "ok": true, "result": {"queued": staged.size(), "frozen": get_tree().paused, "warnings": warnings}})
 
 
 # ---------------------------------------------------------------- スクリーンショット（GUI のみ）

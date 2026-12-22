@@ -59,6 +59,8 @@ godra data export ./seed          # copies the isolated HOME (includes user://)
 godra start --seed ./seed         # every start begins from a clean copy of it
 ```
 
+`input click x,y` takes **viewport coordinates** (the same numbers `godra state` prints, so `global_position`/`size` can be used as is). godra converts them to window pixels, which matters because headless windows are tiny (64×64) while the game is stretched to its base resolution. Use `--space window` to pass raw window pixels, and read the `warning:` line when a click lands outside the window.
+
 Seeds are OS-specific and may contain personal data from your game; keep them out of the repository. `--seed` only works with the default `--data isolated`.
 
 Run `godra --help` for every command, and `godra doctor` if something looks wrong. `godra mcp` serves the same commands as a stdio MCP server.

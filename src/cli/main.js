@@ -32,7 +32,7 @@ const HELP = `godra — エディタなしで、ワークツリーごとに Godo
   gui ls | gui extend <時間>        GUI の貸出状況 / 延長
   freeze | thaw                      時間の凍結と再開（start --frozen で最初から凍結）
   step [N] [--ms M] [--until '<式>' --max-ms M] [--report '<式>']...
-  input key <Key> | action <name> | click x,y | text "<str>" | seq <file|->
+  input key <Key> | action <name> | click x,y（画面座標。--space window でウィンドウのピクセル） | text "<str>" | seq <file|->
         [--at 3f] [--hold 2f|200ms] [--button N] [--then-step N]
   stop [--force] [--all]
   ps          起動中のセッションの一覧
@@ -408,8 +408,9 @@ function stepText(r) {
 async function input(args) {
   const { values, positionals } = parse(args, {
     at: { type: 'string' }, hold: { type: 'string' }, button: { type: 'string', default: '1' },
-    'then-step': { type: 'string' }, timeout: { type: 'string', default: '20s' },
+    'then-step': { type: 'string' }, timeout: { type: 'string', default: '20s' }, space: { type: 'string', default: 'viewport' },
   }, true);
+  if (!['viewport', 'window'].includes(values.space)) throw new GodraError('USAGE', '--space は viewport | window', { exit: EXIT.USAGE, hint: 'viewport（既定）は godra state の座標。window は、ウィンドウのピクセル座標をそのまま使う' });
   const [kind, ...rest] = positionals;
   const when = { ...(values.at ? { at: parseWhen(values.at, '--at') } : {}), ...(values.hold ? { hold: parseWhen(values.hold, '--hold') } : {}) };
   let events;
@@ -420,7 +421,7 @@ async function input(args) {
     const parts = (rest[0] ?? '').split(',');
     const [x, y] = parts.map((v) => (v.trim() === '' ? NaN : Number(v)));
     if (parts.length !== 2 || !Number.isFinite(x) || !Number.isFinite(y)) throw new GodraError('USAGE', 'click は x,y で指定してください（例: click 120,80）', { exit: EXIT.USAGE });
-    events = [{ kind, x, y, button: intOf(values.button, '--button', { min: 1, max: 9 }), ...when }];
+    events = [{ kind, x, y, space: values.space, button: intOf(values.button, '--button', { min: 1, max: 9 }), ...when }];
   } else if (kind === 'seq') {
     const file = rest[0];
     let body;
@@ -438,6 +439,7 @@ async function input(args) {
         if (!ok) throw new GodraError('USAGE', `seq の ${k} は "3f" / "200ms" / 数値 / { f } / { ms } のどれかです`, { exit: EXIT.USAGE });
       }
       if (e.button !== undefined) intOf(e.button, 'button', { min: 1, max: 9 });
+      if (e.space !== undefined && !['viewport', 'window'].includes(e.space)) throw new GodraError('USAGE', 'seq の space は viewport | window です', { exit: EXIT.USAGE });
     }
     events = body.map((e) => ({ ...e, ...(e.at !== undefined ? { at: typeof e.at === 'object' ? e.at : parseWhen(e.at, 'at') } : {}), ...(e.hold !== undefined ? { hold: typeof e.hold === 'object' ? e.hold : parseWhen(e.hold, 'hold') } : {}) }));
   } else {
@@ -450,10 +452,10 @@ async function input(args) {
   const ms = parseDuration(values.timeout, '--timeout');
   const q = await ctlRequest(s.sock, 'input', { events, timeoutMs: ms }, ms + 5000);
   if (!values['then-step']) {
-    return { data: q, text: q.frozen ? `queued ${q.queued} ev (use step)` : `queued ${q.queued} ev` };
+    return { data: q, text: [q.frozen ? `queued ${q.queued} ev (use step)` : `queued ${q.queued} ev`, ...(q.warnings ?? []).map((w) => `warning: ${w}`)].join('\n') };
   }
   const r = await ctlRequest(s.sock, 'step', { n: parseWhen(values['then-step'], '--then-step'), reports: [], timeoutMs: ms }, ms + 5000);
-  return { data: { ...q, step: r }, text: `queued ${q.queued} ev\n${stepText(r)}` };
+  return { data: { ...q, step: r }, text: [`queued ${q.queued} ev`, ...(q.warnings ?? []).map((w) => `warning: ${w}`), stepText(r)].join('\n') };
 }
 
 async function shot(args) {

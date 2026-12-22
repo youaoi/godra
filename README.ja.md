@@ -48,6 +48,8 @@ godra data export ./seed          # 隔離した HOME（user:// を含む）を�
 godra start --seed ./seed         # 毎回、このコピーのきれいな複製から始まります
 ```
 
+`input click x,y` の座標は、**画面（ビューポート）座標**です。`godra state` が返す数値（`global_position` や `size`）と同じなので、そのまま使えます。headless のウィンドウは 64×64 と小さく、ゲームは基準解像度に引き伸ばされるため、godra がウィンドウのピクセルに換算して注入します。ウィンドウのピクセルをそのまま渡したいときは `--space window` を使います。座標がウィンドウの外に出ると `warning:` の行が出ます。
+
 シードは OS ごとに別物で、ゲームの個人データを含むことがあります。リポジトリには入れないでください。`--seed` は、既定の `--data isolated` でだけ使えます。
 
 全コマンドは `godra --help`、不調のときは `godra doctor` を見てください。`godra mcp` は、同じコマンドを stdio の MCP サーバーとして公開します。
