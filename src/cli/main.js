@@ -11,7 +11,7 @@ import { dataHome, packageRoot, sessionDir, stateDir } from '../core/paths.js';
 import { isAlive, listSessions, reapStale, readSession, stopSession } from '../core/session.js';
 import { ctlRequest } from '../core/ctl.js';
 import { amber, blue, duration, emerald } from './format.js';
-import { acquire, checkGrace, config as guiConfig, currentLease, extend as extendLease, queueList, release as releaseLease } from '../core/gui.js';
+import { acquire, checkGrace, config as guiConfig, currentLeases, extend as extendLease, queueList, release as releaseLease } from '../core/gui.js';
 import { parseDuration as parseDur } from '../core/time.js';
 import { setting, intOf, SETTINGS } from '../core/config.js';
 import { checkScenario } from '../core/gui.js';
@@ -20,13 +20,20 @@ import { recordAfter } from '../core/record.js';
 import { KINDS, OPTION_DEFS, eventFromCli, normalizeEvent, protectNegatives } from '../core/input-kinds.js';
 import { readCompareOptions, finishCompare } from '../core/shotcompare.js';
 import { compareSnapshots, finishDiff } from '../core/snapdiff.js';
+import { applyStartFlags, keepBootData, keepStartParams } from '../core/timectl.js';
+import { bytesText, checkName, gitInfo, labelText, parseLabel, psRows, updateLabels } from '../core/fleet.js';
+import { acquireSlot } from '../core/fleet-limits.js';
+import { shareCache } from '../core/fleet-cache.js';
+import { placeWindow } from '../core/fleet-layout.js';
+import { maxGui } from '../core/gui.js';
 
 const HELP = `godra — エディタなしで、ワークツリーごとに Godot を動かして操作・観測する CLI
 
 使い方: godra <コマンド> [オプション]
 
   start [--gui [--scenario <名前>] [--expect 3m] [--grace 1.2] [--wait 30s] [--resolution WxH]] [--scene res://x.tscn] [--data isolated|shared|<dir>] [--fresh] [--seed <dir>]
-        [--import auto|always|never] [--godot <path>] [--timeout 60s] [--restart] [-- ゲームへの引数]
+        [--import auto|always|never] [--godot <path>] [--timeout 60s] [--restart] [--share-cache <元の worktree>] [--label k=v]... [--name <名前>] [-- ゲームへの引数]
+        （--share-cache は .godot/ が無いときだけ複製して、差分を import する。GODRA_MAX_SESSIONS などの上限に当たれば --wait の間待つ）
   data path | data export <dir> [--force] [--full]   隔離したユーザーデータ（user:// を含む HOME）の場所 / 取り出し。取り出したものは start --seed で入れられる（既定は shader_cache / vulkan / logs を除く軽量版）
   state [nodepath] [--group g] [--fields a,b] [--depth N] [--max N] [--diff <スナップショット名> [--ignore <グロブ>]... [--only-props a,b] [--fail-on-diff]]
   find <pattern> [--type T] [--max N]
@@ -45,13 +52,14 @@ const HELP = `godra — エディタなしで、ワークツリーごとに Godo
         joy_button <index> [--device N] | joy_axis <axis> <-1..1> [--device N]
         seq <file|->（{ kind, … } の配列。どの種類も入る）。詳しくは docs/features/input-kinds.md
   stop [--force] [--all]
-  ps          起動中のセッションの一覧
+  ps [--label k=v]...   起動中のセッションの一覧（ブランチ・コミット・経過・CPU・メモリ・ラベル）
   doctor      Godot・状態ディレクトリ・残骸の確認（問題があれば exit 1）
   clean [--all]   止まったセッションの残骸を journal から元に戻す（--all でログも消す）
   config      設定の一覧（安全側の既定と、外し方）。優先順位: フラグ > 環境変数 > config.json > 既定
   mcp         stdio の MCP サーバとして動く（各コマンドを tool として公開）。exec 系は既定で無効（GODRA_MCP_ALLOW_EXEC=1 で有効）
 
 start の追加: [--allow-exec] [--no-steal | --steal] [--merge-override | --no-merge-override] 既存の override.cfg を退避して追記し、終わったら戻す／[--ttl 30m] 操作が無ければ自動で止める（0 で無効）
+start の追加: [--rng-seed N] 乱数の種を固定する（--seed はフォルダ。別物）／[--clock <ISO 日時|now>] 時計を偽装する（godra clock で動かす）／[--net] マルチプレイヤーの接続を最初から包む（godra net で遅延・欠落・切断を入れられる）。環境変数 GODRA_RNG_SEED / GODRA_CLOCK でも可
 
 共通: --json（1 行の JSON）、-s <id|名前>（別のワークツリーを指す）
 `;
@@ -159,8 +167,9 @@ function liveSession(proj) {
   const s = readSession(proj.id);
   if (!s || !isAlive(s.pid)) {
     const tomb = path.join(sessionDir(proj.id), 'last-exit.json');
-    if (fs.existsSync(tomb)) {
-      const t = JSON.parse(fs.readFileSync(tomb, 'utf8'));
+    let t = null;
+    try { t = JSON.parse(fs.readFileSync(tomb, 'utf8')); } catch { /* 無い・読めない */ }
+    if (t) {
       fs.rmSync(tomb, { force: true });
       throw new GodraError(t.reason, t.message, { exit: EXIT.DEAD, hint: t.hint });
     }
@@ -209,7 +218,16 @@ async function start(args) {
     'merge-override': { type: 'boolean' },
     'no-merge-override': { type: 'boolean' },
     ttl: { type: 'string' },
+    'rng-seed': { type: 'string' },
+    clock: { type: 'string' },
+    net: { type: 'boolean' },
+    'share-cache': { type: 'string' },
+    label: { type: 'string', multiple: true },
+    name: { type: 'string' },
   });
+  applyStartFlags(values);
+  const labels = (values.label ?? []).map(parseLabel);
+  checkName(values.name);
   values.data ??= setting('data');
   values['hang-after'] ??= setting('hangAfter');
   values.ttl ??= setting('ttl');
@@ -227,7 +245,7 @@ async function start(args) {
     }
     let st;
     try { st = fs.statSync(values.seed); } catch { st = null; }
-    if (!st || !st.isDirectory()) throw new GodraError('USAGE', `--seed がフォルダではありません: ${values.seed}`, { exit: EXIT.USAGE, hint: 'godra data export <dir> で作ったフォルダを指定します' });
+    if (!st || !st.isDirectory()) throw new GodraError('USAGE', `--seed がフォルダではありません: ${values.seed}`, { exit: EXIT.USAGE, hint: /^\d+$/.test(values.seed) ? '乱数の種は --rng-seed です（--seed は、ユーザーデータのひな形のフォルダ）' : 'godra data export <dir> で作ったフォルダを指定します' });
     values.seed = fs.realpathSync(values.seed);
     values.data = 'isolated';
   }
@@ -239,6 +257,7 @@ async function start(args) {
   if (!['auto', 'always', 'never'].includes(values.import)) throw new GodraError('USAGE', '--import は auto|always|never', { exit: EXIT.USAGE });
 
   const proj = findProject();
+  if (values.name !== undefined) proj.name = values.name;
   reapStale(proj.id);
   const existing = readSession(proj.id);
   if (existing && isAlive(existing.pid)) {
@@ -248,24 +267,46 @@ async function start(args) {
     await stopSession(proj, existing, false);
   }
 
+  const slot = await acquireSlot({
+    id: proj.id, name: proj.name, restart: !!existing,
+    waitMs: values.wait === undefined ? undefined : parseDur(values.wait, '--wait'),
+    onWait: (reason) => { if (!values.json && process.env.GODRA_FORMAT !== 'json') process.stderr.write(`godra: ${reason}。空くまで待ちます\n`); },
+  });
   let lease = null;
-  if (values.gui) {
-    const grace = checkGrace(values.grace !== undefined ? Number(values.grace) : guiConfig().grace);
-    lease = await acquire({
-      proj, scenario: values.scenario, grace, noSteal: !!values['no-steal'] || (setting('gui.noSteal') && !values.steal),
-      expectMs: values.expect ? parseDur(values.expect, '--expect') : undefined,
-      waitMs: values.wait === undefined ? 0 : parseDur(values.wait, '--wait'),
-    });
-  }
   try {
-    return await spawnAndWait(proj, values, userArgs, lease);
+    let cache = null;
+    if (values['share-cache'] !== undefined) {
+      cache = shareCache({ from: values['share-cache'], projectDir: proj.dir });
+      // 複製したキャッシュは元の branch のもの。違う分だけ import し直す
+      if (cache.copied && values.import === 'auto') values.import = 'always';
+    }
+    let window = null;
+    if (values.gui) {
+      const grace = checkGrace(values.grace !== undefined ? Number(values.grace) : guiConfig().grace);
+      lease = await acquire({
+        proj, scenario: values.scenario, grace, noSteal: !!values['no-steal'] || (setting('gui.noSteal') && !values.steal),
+        expectMs: values.expect ? parseDur(values.expect, '--expect') : undefined,
+        waitMs: values.wait === undefined ? 0 : parseDur(values.wait, '--wait'),
+      });
+      if (maxGui() > 1) window = placeWindow({ slot: lease.slot, max: maxGui(), screen: setting('gui.screen'), resolution: values.resolution });
+    }
+    const result = await spawnAndWait(proj, values, userArgs, lease, window);
+    if (labels.length) result.data.labels = updateLabels(proj.id, labels);
+    if (cache) {
+      result.data.cache = cache;
+      result.text += cache.copied ? `\ncache: ${cache.from} から複製しました（${cache.method}、${cache.ms}ms）` : `\ncache: 何もしていません（${cache.reason}）`;
+    }
+    if (window?.warning) result.text += `\nwarning: ${window.warning}`;
+    return result;
   } catch (e) {
     if (lease) releaseLease(proj.id);
     throw e;
+  } finally {
+    slot.release();
   }
 }
 
-async function spawnAndWait(proj, values, userArgs, lease) {
+async function spawnAndWait(proj, values, userArgs, lease, window) {
   const nonce = crypto.randomBytes(6).toString('hex');
   const sdir = sessionDir(proj.id);
   fs.mkdirSync(sdir, { recursive: true, mode: 0o700 });
@@ -278,10 +319,13 @@ async function spawnAndWait(proj, values, userArgs, lease) {
     frozen: !!values.frozen,
     realtime: !!values.realtime,
     gui: !!values.gui,
-    resolution: values.resolution,
+    resolution: window?.resolution ?? values.resolution,
+    position: window?.position,
+    git: gitInfo(proj.dir),
     mergeOverride: !!values['merge-override'],
     ttlMs: values.ttl === '0' ? 0 : parseDur(values.ttl, '--ttl'),
   };
+  const bootData = keepBootData(proj.id, params);
   // ps に見えないよう、パラメータは 0600 のファイルで渡す（supervisor が読んですぐ消す）
   const paramFile = path.join(sdir, `start-${nonce}.json`);
   fs.writeFileSync(paramFile, JSON.stringify(params), { mode: 0o600 });
@@ -297,23 +341,26 @@ async function spawnAndWait(proj, values, userArgs, lease) {
   const cleanParams = () => fs.rmSync(paramFile, { force: true }); // supervisor が読む前に失敗したときの掃除
   // import の時間も含めて待つ（import は最大 5 分）
   const deadline = Date.now() + params.timeoutMs + 300_000;
+  // 読める形になるまで待つ（無い・空・途中は、まだ書かれていないとみなす）
+  const readResult = () => { try { return JSON.parse(fs.readFileSync(resultFile, 'utf8')); } catch { return null; } };
+  let result;
   for (;;) {
-    if (fs.existsSync(resultFile)) break;
-    if (!isAlive(child.pid) && !fs.existsSync(resultFile)) {
+    if ((result = readResult())) break;
+    if (!isAlive(child.pid)) {
       await new Promise((r) => setTimeout(r, 200));
-      if (fs.existsSync(resultFile)) break;
+      if ((result = readResult())) break;
       cleanParams();
       throw new GodraError('DEAD', 'supervisor が結果を残さずに終了しました', { exit: EXIT.DEAD, hint: `ログ: ${path.join(sdir, 'supervisor.log')}` });
     }
     if (Date.now() > deadline) { cleanParams(); throw new GodraError('TIMEOUT', '起動の結果を待ちきれませんでした', { exit: EXIT.TIMEOUT }); }
     await new Promise((r) => setTimeout(r, 100));
   }
-  const result = JSON.parse(fs.readFileSync(resultFile, 'utf8'));
   fs.rmSync(resultFile, { force: true });
   if (!result.ok) throw new GodraError(result.error.code, result.error.message, { exit: result.error.exit ?? EXIT.GAME, hint: result.error.hint });
   const s = result.session;
+  keepStartParams(proj.id, params, bootData, s.godotPid);
   return {
-    data: { id: s.id, name: s.name, mode: s.mode, pid: s.godotPid, scene: s.scene, ...(lease ? { lease: { scenario: lease.scenario, expectedMs: lease.expectedMs, stealableAt: lease.stealableAt } } : {}) },
+    data: { id: s.id, name: s.name, mode: s.mode, pid: s.godotPid, scene: s.scene, ...(lease ? { lease: { scenario: lease.scenario, expectedMs: lease.expectedMs, stealableAt: lease.stealableAt, ...(window ? { slot: lease.slot, position: window.position, resolution: window.resolution } : {}) } } : {}) },
     text: `started ${blue(s.id)} ${emerald(s.name)} ${s.mode} pid=${s.godotPid}${s.scene ? ` ${s.scene}` : ''}${lease ? `\ngui lease: 想定 ${duration(lease.expectedMs)}、奪えるのは ${duration(lease.stealableAt - lease.startedAt)} 以降${lease.scenario ? `（${lease.scenario}）` : ''}` : ''}`,
   };
 }
@@ -513,16 +560,16 @@ async function gui(args) {
   const sub = first.positionals[0];
   const rest = args.filter((a, i) => !(a === sub && i === args.indexOf(sub)));
   if (sub === 'ls') {
-    const l = currentLease();
+    const leases = currentLeases();
     const q = queueList();
     const lines = [];
-    if (!l) lines.push('(GUI は空いています)');
-    else {
+    if (!leases.length) lines.push('(GUI は空いています)');
+    for (const l of leases) {
       const elapsed = Date.now() - l.startedAt;
       lines.push(`${emerald(l.name)} ${l.scenario ? `'${l.scenario}'` : '(シナリオ名なし)'} 経過 ${duration(elapsed)}／想定 ${duration(l.expectedMs)}／奪えるのは ${duration(l.stealableAt - l.startedAt)} 以降（${l.stealableAt > Date.now() ? `あと ${duration(l.stealableAt - Date.now())}` : amber('奪える')}）`);
     }
     for (const w of q) lines.push(`待ち: ${w.name}（${duration(Date.now() - w.since)}）`);
-    return { data: { lease: l, queue: q }, text: lines.join('\n') };
+    return { data: { lease: leases[0] ?? null, leases, max: maxGui(), queue: q }, text: lines.join('\n') };
   }
   if (sub === 'extend') {
     const { values, positionals } = parse(rest, {}, true);
@@ -662,12 +709,15 @@ async function stop(args) {
 }
 
 async function ps(args) {
-  parse(args, { all: { type: 'boolean' } });
-  const rows = listSessions();
-  const text = rows.length
-    ? rows.map((s) => `${blue(s.id)} ${emerald(s.name.padEnd(24))} ${s.mode} ${s.status} ${duration(Date.now() - Date.parse(s.startedAt))} ${s.scene ? path.basename(s.scene) : ''}`.trimEnd()).join('\n')
-    : '(no sessions)';
-  return { data: rows.map(({ id, name, mode, status, startedAt, project, pid, godotPid }) => ({ id, name, mode, status, startedAt, project, pid, godotPid })), text };
+  const { values } = parse(args, { all: { type: 'boolean' }, label: { type: 'string', multiple: true } });
+  const rows = psRows(listSessions(), values.label ?? []);
+  const line = (s) => [
+    blue(s.id), emerald(s.name.padEnd(24)), s.mode, s.status, duration(s.uptimeMs),
+    s.commit ? `${s.branch ?? '(detached)'}@${s.commit}` : '',
+    s.cpu === null ? '' : `cpu=${s.cpu}% mem=${bytesText(s.memBytes)}`,
+    labelText(s.labels), s.scene ? path.basename(s.scene) : '',
+  ].filter(Boolean).join(' ');
+  return { data: rows, text: rows.length ? rows.map(line).join('\n') : '(no sessions)' };
 }
 
 // 拡張コマンド（src/cli/cmd/*.js）が使う共通の道具

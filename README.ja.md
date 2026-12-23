@@ -23,7 +23,7 @@
 
 ## ステータス
 
-0.1.0（リリース候補）です。[docs/design.md](docs/design.md) のマイルストーン M0〜M4 をすべて実装し、macOS と Godot 4.7 でテストしています。npm に `@youaoi/godra` として公開しています（コマンド名は `godra` のままです）。
+0.3.0 です。[docs/design.md](docs/design.md) のマイルストーン M0〜M4 と、[docs/features/](docs/features/) で説明している機能を実装し、macOS と Godot 4.7 で開発とテストをしています。npm に `@youaoi/godra` として公開しています（コマンド名は `godra` のままです）。
 
 ## クイックスタート
 
@@ -80,11 +80,52 @@ godra test tests --jobs 2 --junit out/junit.xml --retries 1       # 全シナリ
 - スナップショットと差分、`ui`、`why`: [docs/features/snapshot.md](docs/features/snapshot.md)
 - シナリオ（`run` / `record`）: [docs/features/scenario.md](docs/features/scenario.md)、`godra test`: [docs/features/test.md](docs/features/test.md)、GitHub Action: [docs/ci.md](docs/ci.md)
 
+### 観測
+
+```sh
+godra watch /root/Main/Player.hp && godra signals --on /root/Main/Player --only died
+godra step 60 && godra watch --log && godra signals --log
+godra perf --watch 5s
+```
+
+`watch` / `signals` / `focus` / `scenes` / `timers`（[watch.md](docs/features/watch.md)）と、`perf` / `physics` / `audio` / `userdir` / `loads`（[perf.md](docs/features/perf.md)）です。
+
+### 画面
+
+`crop` / `annotate` / `color` / `film` / `matrix`（大きさ × ロケール × テーマ） / `textcheck` / `demo` / `store`: [shotkit.md](docs/features/shotkit.md)。headless の Godot は描画しないので、画像を撮るものは `start --gui` が必要です。`textcheck` と `annotate --wireframe` は headless で動きます。
+
+### 時間と決定性
+
+```sh
+godra start --frozen --rng-seed 42 --clock 2026-12-31T23:59:00
+godra save before && godra step 60 && godra restore before
+```
+
+`rng` / `clock` / `speed` / `determinism` / `save` / `restore` / `rewind` / `net`: [determinism.md](docs/features/determinism.md)。`restore` と `rewind` は、ゲームを起動し直して godra がした操作を再生し、状態が一致したかを報告します。メモリをそのまま戻すものではありません。
+
+### テスト支援
+
+`unit`（プロジェクトに入っている GUT / gdUnit4 を実行） / `flaky` / `coverage`（関数単位） / `crashes` / `minimize`: [testkit.md](docs/features/testkit.md)。隔離したユーザーデータのセッションは、入力（打った文字を含む）とエラーを `events.jsonl` に記録します。`GODRA_INPUT_LOG=0` で止められます。
+
+### MCP
+
+`godra mcp` には、3 段階の権限（`GODRA_MCP_PERMISSION=read|input|exec`、既定は `input`）、出力の予算（`godra_more`）、resources、prompts、高水準の tool（`godra_act` / `godra_each` / `godra_ab` / `godra_save_scenario`）があります: [mcp-plus.md](docs/features/mcp-plus.md)。既定で、`godra_shot` は幅 1568 に縮小し、長い結果は 24,000 文字で切ります。
+
+### worktree と並列
+
+```sh
+godra worktree new feat/x --label task=42   # git worktree add、.godot/ の複製、start
+godra ps
+godra worktree rm feat/x
+```
+
+`ps`、ラベル、`start --share-cache`、`worktree new` / `rm`、セッション数・CPU・メモリの上限、GUI の複数同時（`GODRA_MAX_GUI`）: [parallel.md](docs/features/parallel.md)
+
 ## 安全性
 
-`exec` は、ゲームの中で任意の GDScript を実行します。セッションに届くのは、`0600` の UNIX ソケットと、一度きりのループバックのトークンだけです。`exec` はすべて `exec.log` に記録されます。`--no-exec` で無効にできます。
+`exec` は、ゲームの中で任意の GDScript を実行します。セッションに届くのは、`0600` の UNIX ソケットと、一度きりのループバックのトークンだけです。`exec` はすべて `exec.log` に記録されます。`--no-exec` で無効にできます。`run` と `test` にも指定でき、シナリオの中のすべての `start` と step に効きます。ただし、信頼できないシナリオを安全にするものではありません（[scenario.md](docs/features/scenario.md)）。
 
-既定は安全側で、そのせいで不便になる点は、利用者が明示して切れます。たとえば `godra mcp` は、`GODRA_MCP_ALLOW_EXEC=1` がない限り `exec` を公開しません。既存の `override.cfg` があるときは `--merge-override` が必要で、`shot -o` は `--mkdir` がない限りフォルダを作りません。設定の一覧は `godra config` で見られます（優先順位は、フラグ > 環境変数 > `config.json` > 既定値）。
+既定は安全側で、そのせいで不便になる点は、利用者が明示して切れます。たとえば `godra mcp` は、`GODRA_MCP_PERMISSION=exec`（または `GODRA_MCP_ALLOW_EXEC=1`）がない限り `exec` を公開しません。既存の `override.cfg` があるときは `--merge-override` が必要で、`shot -o` は `--mkdir` がない限りフォルダを作りません。設定の一覧は `godra config` で見られます（優先順位は、フラグ > 環境変数 > `config.json` > 既定値）。
 
 ## テスト
 

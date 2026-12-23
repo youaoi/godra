@@ -1,0 +1,7 @@
+{
+  "commands": {
+    "net_info": { "exec": false },
+    "net_set": { "exec": false },
+    "net_disconnect": { "exec": false }
+  }
+}

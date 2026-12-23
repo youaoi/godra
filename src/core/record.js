@@ -10,7 +10,7 @@ import { SCENARIO_VERSION } from './scenario.js';
 
 // 記録するコマンド（読み取りだけの state / find / logs / ps / data / gui / config / doctor / clean は記録しない）。
 // start は、最初の step の前なら、シナリオの start になる。stop は記録しない（シナリオが終わりに止める）。
-export const RECORDED = new Set(['input', 'step', 'freeze', 'thaw', 'exec', 'expect', 'shot', 'wait_for', 'emit', 'call', 'type_into', 'press', 'monkey']);
+export const RECORDED = new Set(['input', 'step', 'freeze', 'thaw', 'exec', 'expect', 'shot', 'wait_for', 'emit', 'call', 'type_into', 'press', 'monkey', 'rng', 'clock', 'speed', 'net']);
 
 const metaFile = (id) => path.join(sessionDir(id), 'record.json');
 const linesFile = (id) => path.join(sessionDir(id), 'record.jsonl');

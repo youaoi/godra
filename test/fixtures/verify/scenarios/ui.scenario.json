@@ -1,0 +1,12 @@
+{
+  "godra": 1,
+  "name": "ui",
+  "description": "headless でも動く: 操作できる Control の一覧を読み、押して状態を確かめる",
+  "start": ["--frozen"],
+  "steps": [
+    ["step", "2"],
+    { "name": "一覧", "argv": ["ui", "--json"] },
+    ["input", "click_node", "/root/Main/Paint", "--then-step", "3"],
+    ["expect", "node", "/root/Main/Count", "--text", "presses: 1"]
+  ]
+}

@@ -1,4 +1,5 @@
-// GUI の貸出（lease）。同時に 1 つだけ。docs/design.md §6.1
+// GUI の貸出（lease）。同時に GODRA_MAX_GUI 個まで（既定 1）。docs/design.md §6.1
+// 貸出は slot ごとに 1 ファイル（slot 0 は lease.json、それ以降は lease-<n>.json）。slot はウィンドウの置き場所も決める。
 import fs from 'node:fs';
 import path from 'node:path';
 import { EXIT, GodraError } from './errors.js';
@@ -6,10 +7,11 @@ import { stateDir, sessionDir } from './paths.js';
 import { isAlive, readSession, stopSession } from './session.js';
 import { parseDuration, sleep } from './time.js';
 import { duration } from '../cli/format.js';
-import { setting } from './config.js';
+import { intOf, setting } from './config.js';
 
 const dir = () => path.join(stateDir(), 'gui');
-const leaseFile = () => path.join(dir(), 'lease.json');
+const leaseFile = (slot = 0) => path.join(dir(), slot ? `lease-${slot}.json` : 'lease.json');
+const LEASE_RE = /^lease(?:-(\d+))?\.json$/;
 const queueFile = () => path.join(dir(), 'queue.json');
 const scenariosFile = () => path.join(stateDir(), 'scenarios.json');
 
@@ -22,6 +24,8 @@ export function config() {
     grace: Number(setting('gui.grace')),
   };
 }
+
+export const maxGui = () => intOf(setting('gui.max'), 'GODRA_MAX_GUI', { min: 1, max: 16 });
 
 export function checkGrace(g) {
   if (!Number.isFinite(g) || g < 1.0 || g > 3.0) {
@@ -45,7 +49,7 @@ const tryCreateLock = (lock) => {
   }
 };
 
-function withLock(fn) {
+export function withLock(fn) {
   fs.mkdirSync(dir(), { recursive: true, mode: 0o700 });
   const lock = path.join(dir(), 'lock');
   const t0 = Date.now();
@@ -97,6 +101,23 @@ export function computeExpect({ scenario, declaredMs }) {
   return { declaredMs: declaredMs ?? null, basisMs: basis, expectedMs: Math.min(c.maxExpectMs, Math.max(c.minExpectMs, raw)) };
 }
 
+// すべての貸出（死んだ持ち主のものも含む）を slot の順で返す
+function readLeases() {
+  let names = [];
+  try { names = fs.readdirSync(dir()); } catch { return []; }
+  const out = [];
+  for (const n of names) {
+    const m = LEASE_RE.exec(n);
+    if (!m) continue;
+    const l = readJson(path.join(dir(), n), null);
+    if (l) out.push({ ...l, slot: Number(m[1] ?? 0) });
+  }
+  return out.sort((a, b) => a.slot - b.slot);
+}
+
+const soonest = (ls) => [...ls].sort((a, b) => a.stealableAt - b.stealableAt)[0];
+const leaseOf = (id) => readLeases().find((l) => l.holder === id);
+
 const holderAlive = (l) => {
   const s = readSession(l.holder);
   if (s && isAlive(s.pid) && s.mode === 'gui') return true; // headless に作り直された貸出は、居座らせない
@@ -126,35 +147,47 @@ function busyError(l, name) {
 export async function acquire({ proj, scenario, expectMs, grace, waitMs, noSteal = false }) {
   const me = { pid: process.pid, name: proj.name, since: Date.now(), until: Date.now() + waitMs + 5000 };
   const exp = computeExpect({ scenario, declaredMs: expectMs });
+  const max = maxGui();
   const deadline = Date.now() + waitMs;
   let queued = false;
   try {
     for (;;) {
       const r = withLock(() => {
-        const l = readJson(leaseFile(), null);
+        const all = readLeases();
+        const live = all.filter((l) => l.holder !== proj.id && holderAlive(l));
         let q = liveQueue();
-        const free = !l || l.holder === proj.id || !holderAlive(l);
-        const stealable = l && !free && Date.now() >= l.stealableAt;
+        let slot = null;
+        let stolen = null;
+        if (live.length < max) {
+          const used = new Set(live.map((l) => l.slot));
+          const own = all.find((l) => l.holder === proj.id && l.slot < max && !used.has(l.slot));
+          slot = own ? own.slot : 0;
+          while (used.has(slot)) slot += 1;
+        } else if (live.length === max) {
+          const old = soonest(live.filter((l) => Date.now() >= l.stealableAt));
+          if (old) { stolen = old; slot = old.slot; }
+        }
         const myTurn = q.length === 0 || q[0].pid === me.pid;
-        if (!(free || stealable) || !myTurn) {
+        if (slot === null || !myTurn) {
           if (!queued && waitMs > 0) { q.push(me); writeJson(queueFile(), q); queued = true; }
-          return { busy: l };
+          return { busy: soonest(live) };
         }
         const startedAt = Date.now();
         const next = {
           holder: proj.id, cliPid: process.pid, name: proj.name, project: proj.dir, scenario: scenario ?? null, startedAt, pending: true,
-          ...exp, grace, noSteal, stealableAt: startedAt + (noSteal ? config().maxExpectMs * 3 : exp.expectedMs * grace),
+          ...exp, grace, noSteal, stealableAt: startedAt + (noSteal ? config().maxExpectMs * 3 : exp.expectedMs * grace), slot,
         };
-        writeJson(leaseFile(), next);
+        for (const l of all) if (l.holder === proj.id && l.slot !== slot) fs.rmSync(leaseFile(l.slot), { force: true });
+        writeJson(leaseFile(slot), next);
         writeJson(queueFile(), q.filter((w) => w.pid !== me.pid));
         queued = false;
-        return { lease: next, stolen: stealable ? l : null };
+        return { lease: next, stolen };
       });
       if (r.lease) {
         if (r.stolen) await takeOver(r.stolen, proj);
         return r.lease;
       }
-      if (Date.now() >= deadline) throw busyError(r.busy ?? readJson(leaseFile(), null), proj.name);
+      if (Date.now() >= deadline) throw busyError(r.busy ?? currentLease(), proj.name);
       await sleep(300);
     }
   } finally {
@@ -172,45 +205,44 @@ async function takeOver(old, taker) {
     try { await stopSession({ id: old.holder }, s, false, 10_000); } catch { /* 強制終了にフォールバック済み */ }
   }
   fs.mkdirSync(sessionDir(old.holder), { recursive: true, mode: 0o700 });
-  fs.writeFileSync(path.join(sessionDir(old.holder), 'last-exit.json'), JSON.stringify({
+  writeJson(path.join(sessionDir(old.holder), 'last-exit.json'), {
     reason: 'LEASE_TAKEN', message: `GUI の貸出が期限切れで、${taker.name} に引き継がれました`, hint: 'godra gui ls', at: new Date().toISOString(),
-  }));
+  });
 }
 
 export function markReady(id) {
   withLock(() => {
-    const l = readJson(leaseFile(), null);
-    if (l?.holder === id) writeJson(leaseFile(), { ...l, pending: false });
+    const l = leaseOf(id);
+    if (l) writeJson(leaseFile(l.slot), { ...l, pending: false });
   });
 }
 
 // 返却。正常に終わったときだけ、実行時間を記録する。
 export function release(id, { record = false } = {}) {
   withLock(() => {
-    const l = readJson(leaseFile(), null);
-    if (l?.holder !== id) return;
+    const l = leaseOf(id);
+    if (!l) return;
     if (record) recordScenario(l.scenario, Date.now() - l.startedAt);
-    fs.rmSync(leaseFile(), { force: true });
+    fs.rmSync(leaseFile(l.slot), { force: true });
   });
 }
 
 export function extend(id, ms) {
   return withLock(() => {
-    const l = readJson(leaseFile(), null);
-    if (!l || l.holder !== id) throw new GodraError('NO_LEASE', 'このプロジェクトは GUI を借りていません', { exit: EXIT.NO_SESSION, hint: 'godra gui ls' });
+    const l = leaseOf(id);
+    if (!l) throw new GodraError('NO_LEASE', 'このプロジェクトは GUI を借りていません', { exit: EXIT.NO_SESSION, hint: 'godra gui ls' });
     const c = config();
     const declared = (l.declaredMs ?? l.expectedMs) + ms;
     const expectedMs = Math.min(c.maxExpectMs, Math.max(c.minExpectMs, Math.max(declared, l.basisMs ?? 0)));
     const next = { ...l, declaredMs: declared, expectedMs, stealableAt: l.startedAt + (l.noSteal ? config().maxExpectMs * 3 : expectedMs * l.grace) };
-    writeJson(leaseFile(), next);
+    writeJson(leaseFile(l.slot), next);
     return next;
   });
 }
 
-export function currentLease() {
-  const l = readJson(leaseFile(), null);
-  return l && holderAlive(l) ? l : null;
-}
+export const currentLeases = () => readLeases().filter(holderAlive);
+
+export const currentLease = () => currentLeases()[0] ?? null;
 
 export function queueList() {
   return liveQueue();

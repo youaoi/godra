@@ -1,0 +1,11 @@
+{
+  "commands": {
+    "rng_info": { "exec": false },
+    "rng_set": { "exec": false },
+    "clock_info": { "exec": false },
+    "clock_set": { "exec": false },
+    "speed": { "exec": false },
+    "journal_dump": { "exec": false },
+    "boot_wait": { "exec": false }
+  }
+}

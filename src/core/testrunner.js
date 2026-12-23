@@ -2,7 +2,9 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { spawn, spawnSync } from 'node:child_process';
+import { spawn, spawnSync, execFile } from 'node:child_process';
+import { promisify } from 'node:util';
+import { cloneArgs } from './fleet-cache.js';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { GodraError, EXIT } from './errors.js';
 import { packageRoot } from './paths.js';
@@ -43,6 +45,7 @@ function copyFilter(projectDir, skip) {
 const active = new Set(); // 後始末が要る作業場所
 let tmpRoot = null;
 let handlersOn = false;
+const interrupt = new AbortController(); // 中断したら、実行中の step（godra start など）を先に止める
 
 function stopSessionsSync(home, bin) {
   try { spawnSync(process.execPath, [bin, 'stop', '--all', '--force'], { env: { ...process.env, GODRA_HOME: home }, timeout: 30_000, stdio: 'ignore' }); } catch { /* 無ければよい */ }
@@ -53,13 +56,37 @@ function rmRetrySync(dir) {
   for (let i = 0; i < 8; i++) {
     try { fs.rmSync(dir, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 }); } catch { /* やり直す */ }
     if (!fs.existsSync(dir)) return;
-    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 250);
+    sleepSync(250);
+  }
+}
+
+const sleepSync = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+
+// 起動の途中の supervisor と Godot は、session.json がまだ無く、stop では止められない。clone 中の cp も同じ。
+// 残すと、消したあとで作業場所を作り直す（プロセスも残る）ので、この作業場所を引数に持つものを止める。
+// 親を止める直前に起動された子（supervisor → Godot）もいるので、見つからなくなるまで走査する。
+function killInside(dir) {
+  if (process.platform === 'win32') return;
+  const inDir = `${dir}${path.sep}`;
+  const ours = (cmd) => cmd.includes(`__supervise ${inDir}`) || cmd.includes(`--path ${inDir}`) || (/^(\S*\/)?cp -/.test(cmd) && cmd.includes(inDir));
+  for (let i = 0; i < 5; i++) {
+    const r = spawnSync('ps', ['-axww', '-o', 'pid=,command='], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
+    let found = 0;
+    for (const line of (r.stdout ?? '').split('\n')) {
+      const m = /^\s*(\d+)\s+(.*)$/.exec(line);
+      if (!m || Number(m[1]) === process.pid || !ours(m[2])) continue;
+      found += 1;
+      try { process.kill(Number(m[1]), 'SIGKILL'); } catch { /* 既に終わった */ }
+    }
+    if (!found && i > 0) return;
+    sleepSync(50);
   }
 }
 
 // 中断（Ctrl-C / SIGTERM）や異常終了でも、作業場所を残さない
 function cleanupAllSync(bin) {
-  for (const wd of [...active]) { stopSessionsSync(wd.home, bin); rmRetrySync(wd.dir); active.delete(wd); }
+  if (active.size) interrupt.abort(); // 先に止めないと、消したあとに supervisor を起動する
+  for (const wd of [...active]) { stopSessionsSync(wd.home, bin); killInside(wd.dir); rmRetrySync(wd.dir); active.delete(wd); }
   if (tmpRoot) { rmRetrySync(tmpRoot); tmpRoot = null; }
 }
 
@@ -82,8 +109,47 @@ async function makeWorkdir({ projectDir, skip, bin }) {
   // 利用者の config.json（exec.disable などの安全側の設定）は、ジョブの状態ディレクトリにも引き継ぐ
   const conf = path.join(process.env.GODRA_HOME || path.join(os.homedir(), '.local', 'state', 'godra'), 'config.json');
   if (fs.existsSync(conf)) fs.copyFileSync(conf, path.join(wd.home, 'config.json'));
-  await fs.promises.cp(projectDir, wd.project, { recursive: true, filter: copyFilter(projectDir, skip), mode: fs.constants.COPYFILE_FICLONE, verbatimSymlinks: true });
+  await copyProject(projectDir, wd.project, skip);
   return wd;
+}
+
+const execFileP = promisify(execFile);
+const CLONE_BATCH = 500; // 1 回の cp に渡す数（引数の長さの上限を超えないように）
+
+// 除くもの（copyFilter）を含まないフォルダは丸ごと、含むフォルダは中を 1 段ずつ clone する
+async function cloneFiltered(src, dst, filter) {
+  const dirty = async (dir) => {
+    for (const e of await fs.promises.readdir(dir, { withFileTypes: true })) {
+      const p = path.join(dir, e.name);
+      if (!filter(p) || (e.isDirectory() && await dirty(p))) return true;
+    }
+    return false;
+  };
+  await fs.promises.mkdir(dst);
+  const whole = [];
+  for (const e of await fs.promises.readdir(src, { withFileTypes: true })) {
+    const p = path.join(src, e.name);
+    if (!filter(p)) continue;
+    if (e.isDirectory() && await dirty(p)) await cloneFiltered(p, path.join(dst, e.name), filter);
+    else whole.push(p);
+  }
+  for (let i = 0; i < whole.length; i += CLONE_BATCH) await execFileP('cp', cloneArgs(whole.slice(i, i + CLONE_BATCH), `${dst}/`));
+}
+
+// --jobs の作業用コピー。macOS は APFS clone（COPYFILE_FICLONE は macOS では clone にならない）。
+// clone できないときと、ほかの OS は、通常のコピー（Linux は reflink を試す）。
+export async function copyProject(projectDir, dst, skip = []) {
+  const filter = copyFilter(projectDir, skip);
+  if (process.platform === 'darwin') {
+    try {
+      await cloneFiltered(projectDir, dst, filter);
+      return 'clone';
+    } catch {
+      await fs.promises.rm(dst, { recursive: true, force: true });
+    }
+  }
+  await fs.promises.cp(projectDir, dst, { recursive: true, filter, mode: fs.constants.COPYFILE_FICLONE, verbatimSymlinks: true });
+  return 'copy';
 }
 
 function runQuiet(bin, args, env, cwd, timeoutMs) {
@@ -98,7 +164,8 @@ function runQuiet(bin, args, env, cwd, timeoutMs) {
 async function removeWorkdir(wd, bin) {
   // 残っているセッション（失敗して止められなかったもの）を、このジョブの状態ディレクトリの分だけ止めてから消す
   await runQuiet(bin, ['stop', '--all', '--force'], { ...process.env, GODRA_HOME: wd.home }, os.tmpdir(), 30_000);
-  fs.rmSync(wd.dir, { recursive: true, force: true });
+  killInside(wd.dir); // start が時間切れで打ち切られたときの、起動の途中のもの
+  rmRetrySync(wd.dir);
   active.delete(wd);
   if (active.size === 0 && tmpRoot) { try { fs.rmdirSync(tmpRoot); tmpRoot = null; } catch { /* まだ使う */ } }
 }
@@ -187,7 +254,7 @@ async function runOne(sc, ctx) {
       let timer;
       const guard = new Promise((resolve) => { timer = setTimeout(() => resolve({ ok: false, error: `タイムアウトしました（${Math.round(opts.timeoutMs / 1000)}s）`, steps: [] }), limit); });
       try {
-        raw = await Promise.race([mod.runScenario(file, { cwd, env, godraBin: opts.godraBin, artifactsDir: adir, timeoutMs: opts.timeoutMs }), guard]);
+        raw = await Promise.race([mod.runScenario(file, { cwd, env, godraBin: opts.godraBin, artifactsDir: adir, timeoutMs: opts.timeoutMs, noExec: !!opts.noExec, signal: interrupt.signal }), guard]);
       } finally {
         clearTimeout(timer);
       }
@@ -230,7 +297,7 @@ function writeFailureFiles(r, dir) {
 
 // ---- 全体 ----------------------------------------------------------------------
 
-// scenarios: discover() の結果。opts: { projectDir, jobs, retries, bail, timeoutMs, artifactsDir, originCwd, onResult }
+// scenarios: discover() の結果。opts: { projectDir, jobs, retries, bail, timeoutMs, artifactsDir, originCwd, onResult, noExec }
 export async function runSuite(scenarios, opts) {
   const mod = await loadScenarioModule();
   const godraBin = path.join(packageRoot(), 'bin', 'godra.js');

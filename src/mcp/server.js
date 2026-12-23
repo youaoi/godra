@@ -1,20 +1,30 @@
-// stdio の MCP サーバ。CLI を --json で呼ぶだけの薄い層で、ロジックは持たない。
+// stdio の MCP サーバ。tool は、CLI を --json で呼ぶだけの薄い層。いくつかの呼び出しをまとめるもの（run を持つ tool）は src/mcp/tools/agent.js。
+// 権限は core/mcpperm.js、出力の上限は budget.js、操作の記録は journal.js。
 import fs from 'node:fs';
 import path from 'node:path';
 import readline from 'node:readline';
-import { spawn } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { packageRoot } from '../core/paths.js';
-import { setting } from '../core/config.js';
-import { str, num, bool, f, pos, cwd, allowExec } from './helpers.js';
+import { intOf, setting } from '../core/config.js';
+import { ctlRequest } from '../core/ctl.js';
+import { EXIT } from '../core/errors.js';
+import { findProject } from '../core/project.js';
+import { denied, permission, sandboxAllow, sandboxed, visible } from '../core/mcpperm.js';
+import { str, num, bool, f, pos, cwd, errorText, imageContent, runCli } from './helpers.js';
 import { KINDS } from '../core/input-kinds.js';
+import { Store, changes, render, summarize } from './budget.js';
+import { Journal } from './journal.js';
+import { TEMPLATES, listResources, readResource } from './resources.js';
+import { getPrompt, listPrompts } from './prompts.js';
+
+const MAX_WIDTH = 1568; // 画像を読むモデルの多くが、これより大きい画像を内部で縮める
 
 // 各 tool: 引数 → CLI の argv（と stdin）に変える
 export const TOOLS = {
   godra_start: {
     description: 'Godot を起動して ready まで待つ（既定は headless。--gui は貸出つき）',
-    props: { scene: str('res://… のシーン'), gui: bool('GUI で起動'), scenario: str('GUI 貸出のシナリオ名'), expect: str('想定時間（例 3m）'), frozen: bool('凍結して起動'), restart: bool('起動中なら再起動'), seed: str('ユーザーデータのシード（godra data export で作ったフォルダ）。同意ダイアログなどを済ませた状態から始める'), mergeOverride: bool('既存の override.cfg を退避して追記'), ttl: str('無操作で自動停止（既定 30m、0 で無効）') },
-    argv: (a) => ['start', ...(a.scene ? [f('scene', a.scene)] : []), ...(a.gui ? ['--gui'] : []), ...(a.scenario ? [f('scenario', a.scenario)] : []), ...(a.expect ? [f('expect', a.expect)] : []), ...(a.frozen ? ['--frozen'] : []), ...(a.restart ? ['--restart'] : []), ...(a.seed ? [f('seed', a.seed)] : []), ...(a.mergeOverride ? ['--merge-override'] : []), ...(allowExec() ? [] : ['--no-exec']), ...(a.ttl ? [f('ttl', a.ttl)] : [])],
+    props: { scene: str('res://… のシーン'), gui: bool('GUI で起動'), scenario: str('GUI 貸出のシナリオ名'), expect: str('想定時間（例 3m）'), frozen: bool('凍結して起動'), restart: bool('起動中なら再起動'), seed: str('ユーザーデータのシード（godra data export で作ったフォルダ）。同意ダイアログなどを済ませた状態から始める'), mergeOverride: bool('既存の override.cfg を退避して追記'), ttl: str('無操作で自動停止（既定 30m、0 で無効）'), rngSeed: num('乱数の種を固定する（0 以上の整数）'), clock: str('ゲームに見える日時を偽装する（ISO 日時か now）'), net: bool('マルチプレイヤーの接続を最初から包む（godra_net 用）'), shareCache: str('.godot/ のインポートキャッシュを複製する元の worktree'), label: str('ラベル（k=v をカンマ区切り。例 task=42,owner=a）'), name: str('セッションの名前') },
+    argv: (a) => ['start', ...(a.scene ? [f('scene', a.scene)] : []), ...(a.gui ? ['--gui'] : []), ...(a.scenario ? [f('scenario', a.scenario)] : []), ...(a.expect ? [f('expect', a.expect)] : []), ...(a.frozen ? ['--frozen'] : []), ...(a.restart ? ['--restart'] : []), ...(a.seed ? [f('seed', a.seed)] : []), ...(a.mergeOverride ? ['--merge-override'] : []), ...(permission() === 'exec' ? [] : ['--no-exec']), ...(a.ttl ? [f('ttl', a.ttl)] : []), ...(a.rngSeed !== undefined ? [f('rng-seed', a.rngSeed)] : []), ...(a.clock ? [f('clock', a.clock)] : []), ...(a.net ? ['--net'] : []), ...(a.shareCache ? [f('share-cache', a.shareCache)] : []), ...String(a.label ?? '').split(',').filter(Boolean).map((l) => f('label', l)), ...(a.name ? [f('name', a.name)] : [])],
   },
   godra_state: {
     description: 'ノードツリー・プロパティ・watch グループの状態を読む',
@@ -29,7 +39,9 @@ export const TOOLS = {
   },
   godra_exec: {
     gated: true,
+    sandbox: true, // サンドボックス中も使える（許可リスト方式の評価器に切り替わる）
     description: '実行中のゲームで GDScript の式または文を実行する（任意コード実行。信頼できる環境のみ）',
+    sandboxDescription: '実行中のゲームで、値を読む式を 1 つ評価する（サンドボックス）。書けるのは、演算・比較・a if c else b・プロパティ・添字・許可されたメソッドだけで、代入・文・ファイル操作はできない。名前は tree / root / scene / autoload。例: scene.get_node("Player").position.x > 100',
     props: { code: str('GDScript') },
     required: ['code'],
     argv: () => ['exec', pos('-')],
@@ -71,13 +83,15 @@ export const TOOLS = {
   godra_freeze: { description: '時間を凍結する', props: {}, argv: () => ['freeze'] },
   godra_thaw: { description: '凍結を解いて進める', props: {}, argv: () => ['thaw'] },
   godra_shot: {
-    description: 'スクリーンショットを撮る（GUI セッションのみ）。画像を返す。compare を付けると基準画像と比べる（違えば SHOT_MISMATCH。update で基準を作る・更新する）',
+    description: 'スクリーンショットを撮る（GUI セッションのみ）。既定は画像を返す。return: "path" でファイルのパスだけ（文脈を使わない）、"both" で両方。compare を付けると基準画像と比べる（違えば SHOT_MISMATCH。update で基準を作る・更新する）',
     props: {
-      maxWidth: num('縮小する最大幅'), node: str('Control ノードだけ切り出す'),
+      return: { type: 'string', enum: ['image', 'path', 'both'], description: '返すもの。image（既定）: 画像 / path: 保存したファイルのパス / both: 両方' },
+      maxWidth: num('縮小する最大幅。省略時は 1568（0 で縮小しない。compare のときは縮小しない）'), node: str('Control ノードだけ切り出す'),
       compare: str('比べる基準画像（PNG）のパス'), tolerance: str('違うピクセルの割合の許容（0〜1、既定 0.01）'), pixelTolerance: num('1 ピクセルあたりの色差の許容（0〜255、既定 2）'),
       mask: { type: 'array', items: 'string', description: '比べない範囲（x,y,w,h。複数可）' }, update: bool('基準画像を、いまの画面で作る・更新する（compare と一緒に）'), diffOut: str('差分画像（違うピクセルを赤で塗る）の出力先'),
     },
-    argv: (a, tmp) => ['shot', f('o', tmp), ...(a.maxWidth ? [f('max-width', a.maxWidth)] : []), ...(a.node ? [f('node', a.node)] : []),
+    // tmp: 画像だけを返すときの一時ファイル。パスを返すときは、セッションの shots フォルダに残す
+    argv: (a, tmp) => ['shot', ...(tmp ? [f('o', tmp)] : []), ...((a.maxWidth ?? (a.compare ? 0 : MAX_WIDTH)) ? [f('max-width', a.maxWidth ?? MAX_WIDTH)] : []), ...(a.node ? [f('node', a.node)] : []),
       ...(a.compare ? [f('compare', a.compare)] : []), ...(a.tolerance ? [f('tolerance', a.tolerance)] : []), ...(a.pixelTolerance !== undefined ? [f('pixel-tolerance', a.pixelTolerance)] : []),
       ...(a.mask ?? []).map((m) => f('mask', m)), ...(a.update ? ['--update'] : []), ...(a.diffOut ? [f('diff-out', a.diffOut)] : [])],
     image: true,
@@ -102,43 +116,38 @@ export const TOOLS = {
   }
 }
 
-function run(argv, { cwd: dir, stdin } = {}) {
-  return new Promise((resolve) => {
-    const words = argv.filter((x) => typeof x === 'string');
-    const positionals = argv.filter((x) => typeof x !== 'string').map((x) => x.pos);
-    // コマンド名 → オプション → '--' → 位置引数 の順。値が '-' で始まっても、オプションとして読まれない
-    const full = [words[0], '--json', ...words.slice(1), ...(positionals.length ? ['--', ...positionals] : [])];
-    const child = spawn(process.execPath, [path.join(packageRoot(), 'bin', 'godra.js'), ...full], {
-      cwd: dir || process.cwd(), stdio: ['pipe', 'pipe', 'pipe'],
-    });
-    let out = '', err = '';
-    child.stdout.on('data', (d) => { out += d; });
-    child.stderr.on('data', (d) => { err += d; });
-    child.on('error', (e) => resolve({ code: 1, out: '', err: e.message }));
-    child.on('close', (code) => resolve({ code, out, err }));
-    child.stdin.end(stdin ?? '');
-  });
-}
-
 const bad = (text) => ({ isError: true, content: [{ type: 'text', text }] });
+
+// 出力の量を選べる tool（JSON で、大きくなりうる、見るためのもの）
+const VIEWS = new Set(['godra_state', 'godra_find', 'godra_ui', 'godra_physics', 'godra_audio', 'godra_timers', 'godra_perf', 'godra_ps']);
+const VIEW_PROPS = { output: { type: 'string', enum: ['full', 'summary', 'changes'], description: 'full（既定）/ summary: 件数と見本だけ / changes: 同じ引数の前回の結果との差分だけ' } };
+// 上限そのものはすべての tool に効く。引数として見せるのは、長くなりうるものだけ（一覧も文脈を使うので）
+const LONG = new Set([...VIEWS, 'godra_logs', 'godra_diff', 'godra_snapshot', 'godra_exec', 'godra_call', 'godra_run', 'godra_test', 'godra_watch', 'godra_signals', 'godra_userdir', 'godra_loads', 'godra_monkey']);
+const MAX_CHARS = { maxChars: num('結果の文字数の上限（この 1 回だけ。0 で無制限）') };
+// 切ったときに、絞り込み方も知らせる
+const HINTS = {
+  godra_state: 'path・fields・depth・max で範囲を絞るか、output: "summary" を使うと、短くなります', godra_ui: 'within で範囲を絞るか、output: "summary" を使うと、短くなります',
+  godra_logs: 'errors: true で絞るか、since に前回の mark を渡すと、新しい行だけになります', godra_diff: 'ignore / onlyProps で絞れます', godra_snapshot: 'show は長くなります。godra_diff や godra_state の path で絞れます',
+};
+const propsOf = (name, t) => ({ ...(VIEWS.has(name) ? VIEW_PROPS : {}), ...(LONG.has(name) || t.long ? MAX_CHARS : {}), ...t.props, cwd });
 
 // 公開するスキーマには、内部用の印（gated など）を出さない
 const schemaOf = (d) => ({ type: d.type, description: d.description, ...(d.enum ? { enum: d.enum } : {}), ...(d.type === 'array' ? { items: { type: d.items === 'object' ? 'object' : 'string' } } : {}) });
 
 // inputSchema に合うかを確かめる（型・enum・未知の引数・cwd）
-export function validate(t, args) {
-  const props = { ...t.props, cwd };
+export function validate(t, args, props = { ...t.props, cwd }) {
   if (typeof args !== 'object' || args === null || Array.isArray(args)) return '引数はオブジェクトで渡してください';
   for (const k of Object.keys(args)) if (!Object.hasOwn(props, k)) return `未知の引数: ${k}`;
   for (const k of t.required ?? []) if (args[k] === undefined) return `引数 ${k} が必要です`;
   for (const [k, v] of Object.entries(args)) {
     const d = props[k];
-    if (d.gated && !allowExec()) return `${k} は GDScript の式を評価するので、この MCP では無効です（GODRA_MCP_ALLOW_EXEC=1 または config.json の mcp.allowExec で有効にできます）`;
     if (d.type === 'array') {
       const ok = Array.isArray(v) && v.every((x) => (d.items === 'object' ? typeof x === 'object' && x !== null && !Array.isArray(x) : typeof x === 'string'));
       if (!ok) return `${k} は ${d.items === 'object' ? 'オブジェクト' : '文字列'}の配列です`;
-    } else if (typeof v !== d.type || (d.type === 'number' && (!Number.isInteger(v) || v < 0))) {
-      return `${k} は ${d.type === 'number' ? '0 以上の整数' : d.type} です`;
+    } else if (d.type === 'object') {
+      if (typeof v !== 'object' || v === null || Array.isArray(v)) return `${k} はオブジェクトです`;
+    } else if (typeof v !== d.type || (d.type === 'number' && (v < 0 || !(d.fraction ? Number.isFinite(v) : Number.isInteger(v))))) {
+      return `${k} は ${d.type === 'number' ? (d.fraction ? '0 以上の数' : '0 以上の整数') : d.type} です`;
     }
     if (typeof v === 'string' && (v.includes('\0') || v.length > 100_000)) return `${k} の値が不正です`;
     if (d.enum && !d.enum.includes(v)) return `${k} は ${d.enum.join(' | ')} のどれかです`;
@@ -151,64 +160,145 @@ export function validate(t, args) {
   return null;
 }
 
-async function callTool(name, args = {}) {
+// 結果を覚えておくもの。サーバ（1 つの MCP セッション）が生きている間だけ
+const store = new Store(); // 切った結果の全体（godra_more で読む）
+const last = new Store({ maxItems: 50 }); // 同じ呼び出しの前回の結果（output: "changes" で使う）
+const journal = new Journal(); // 成功した操作（godra_save_scenario で書き出す）
+
+const usage = (message) => ({ ok: false, plain: true, error: { message } });
+const cwdOf = (args) => (args.cwd ? path.resolve(args.cwd) : process.cwd());
+
+// tool を 1 つ動かす。表示の形にする前の結果 { ok, code, result | error, images? } を返す。権限と引数の検証も、ここで行う
+async function execTool(name, args = {}) {
   const t = Object.hasOwn(TOOLS, name) ? TOOLS[name] : null;
-  if (!t) return bad(`未知の tool: ${name}`);
-  if (t.gated && !allowExec()) return bad(`${name} は任意コードを実行するので、この MCP では無効です（GODRA_MCP_ALLOW_EXEC=1 または config.json の mcp.allowExec で有効にできます）`);
-  const problem = validate(t, args);
-  if (problem) return bad(problem);
-  // 0700 の専用フォルダに、推測されにくい名前で作る
-  const tmpDir = t.image ? fs.mkdtempSync(path.join(fs.realpathSync(process.env.TMPDIR || '/tmp'), 'godra-shot-')) : null;
-  const tmp = tmpDir ? path.join(tmpDir, 'shot.png') : null;
-  let r;
-  try {
-    r = await run(t.argv(args, tmp), { cwd: args.cwd ? path.resolve(args.cwd) : undefined, stdin: t.stdin?.(args) });
-  } catch (e) {
-    if (tmpDir) fs.rmSync(tmpDir, { recursive: true, force: true });
-    throw e;
-  }
-  if (r.code !== 0) {
-    let msg = r.err.trim() || r.out.trim();
-    try {
-      const j = JSON.parse(r.err.trim().split('\n').pop());
-      msg = `${j.error.code}: ${j.error.message}${j.error.hint ? `\nhint: ${j.error.hint}` : ''}`;
-    } catch { /* 文字列のまま */ }
-    if (tmpDir) fs.rmSync(tmpDir, { recursive: true, force: true });
-    return { isError: true, content: [{ type: 'text', text: `exit ${r.code}\n${msg}` }] };
-  }
-  let result = r.out.trim();
-  try { result = JSON.stringify(JSON.parse(result).result, null, 2); } catch { /* そのまま */ }
-  const content = [{ type: 'text', text: result }];
-  if (tmp && fs.existsSync(tmp)) {
-    content.push({ type: 'image', data: fs.readFileSync(tmp).toString('base64'), mimeType: 'image/png' });
-  }
-  if (tmpDir) fs.rmSync(tmpDir, { recursive: true, force: true });
-  return { content };
+  if (!t) return usage(`未知の tool: ${name}`);
+  const isObject = typeof args === 'object' && args !== null && !Array.isArray(args);
+  const problem = denied(name, t, isObject ? args : {}) ?? validate(t, args, propsOf(name, t));
+  if (problem) return usage(problem);
+  const dir = cwdOf(args);
+  // CLI を呼び、成功した操作を記録する
+  const cli = async (argv, { stdin, cwd: at = dir } = {}) => {
+    const ticket = journal.ticket();
+    const r = await runCli(argv, { cwd: at, stdin });
+    if (r.ok) journal.add(ticket, argv, { cwd: at, stdin, result: r.result });
+    return r;
+  };
+  if (t.run) return t.run(args, { cli, cwd: dir, invoke: execTool, store, journal, limit: limitOf(args) });
+  if (name === 'godra_exec' && sandboxed()) return sandboxEval(args.code, dir);
+  if (!t.image || t.textOnly?.(args)) return cli(t.argv(args), { stdin: t.stdin?.(args) }); // textOnly: この引数では画像を作らない
+  return shot(t, args, cli);
 }
 
+async function shot(t, args, cli) {
+  const want = args.return ?? 'image';
+  // 0700 の専用フォルダに、推測されにくい名前で作る
+  const tmpDir = want === 'image' ? fs.mkdtempSync(path.join(fs.realpathSync(process.env.TMPDIR || '/tmp'), 'godra-shot-')) : null;
+  try {
+    const r = await cli(t.argv(args, tmpDir && path.join(tmpDir, 'shot.png')));
+    if (!r.ok || want === 'path') return r;
+    const img = imageContent(r.result.path);
+    const { path: file, ...rest } = r.result;
+    return { ...r, result: { ...(tmpDir ? rest : r.result), ...(img.note ? { note: img.note } : {}) }, images: img.content ? [img.content] : [] }; // 一時ファイルのパスは、消えるので返さない
+  } finally {
+    if (tmpDir) fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+}
+
+// サンドボックスの式の評価。CLI には無いコマンドなので、supervisor に直接送る（--no-exec の判定と exec.log は、supervisor が行う）
+async function sandboxEval(code, dir) {
+  try {
+    const { liveSession } = await import('../cli/main.js');
+    const s = liveSession(findProject(dir));
+    return { ok: true, code: 0, result: await ctlRequest(s.sock, 'sandbox_eval', { code, allow: sandboxAllow() }, 15_000) };
+  } catch (e) {
+    return { ok: false, code: e.exit ?? EXIT.GAME, error: { code: e.code, message: e.message, hint: e.hint } };
+  }
+}
+
+// 1 回の結果の上限（文字数）。0 は無制限。小さすぎると何も読めないので、500 は残す
+function limitOf(args) {
+  const n = args.maxChars ?? intOf(setting('mcp.maxChars'), 'GODRA_MCP_MAX_CHARS（mcp.maxChars）');
+  return n === 0 ? 0 : Math.max(500, n);
+}
+
+// tools/call の答え: 結果の JSON が 1 つ目、切ったときの知らせが 2 つ目の text
+async function callTool(name, args = {}) {
+  const t = Object.hasOwn(TOOLS, name) ? TOOLS[name] : null;
+  const r = await execTool(name, args);
+  if (r.plain) return bad(r.error.message);
+  const text = (x) => ({ type: 'text', text: x });
+  const limit = limitOf(args);
+  if (!r.ok) {
+    const out = render(r.result !== undefined ? r.result : errorText(r), limit, store, { dense: true });
+    return { isError: true, content: [text(out.text), ...(out.notice ? [text(JSON.stringify(out.notice))] : [])] };
+  }
+  if (t.noBudget) return { content: [text(JSON.stringify(r.result))] };
+  let { result } = r;
+  const notes = [];
+  if (VIEWS.has(name)) {
+    const { output = 'full', maxChars, ...rest } = args;
+    const key = JSON.stringify([name, cwdOf(args), Object.entries({ ...rest, cwd: undefined }).filter(([, v]) => v !== undefined).sort()]);
+    const prev = last.set(key, result);
+    if (output === 'summary') {
+      const id = store.put(result);
+      result = summarize(result);
+      notes.push({ summary: true, message: '件数と見本だけです。全体は godra_more で取れます', more: { tool: 'godra_more', arguments: { id, at: '' } } });
+    } else if (output === 'changes') {
+      if (prev) result = { since: `${((Date.now() - prev.at) / 1000).toFixed(1)} 秒前の同じ呼び出し`, ...changes(prev.value, result) };
+      else notes.push({ baseline: true, message: '同じ引数の前回の結果が無いので、全体を返しました。次から差分になります' });
+    }
+  }
+  const out = render(result, limit, store, { tail: name === 'godra_logs' ? '/lines' : undefined, hint: HINTS[name], dense: !!t.run });
+  if (out.notice) notes.push(out.notice);
+  return { content: [text(out.text), ...notes.map((n) => text(JSON.stringify(n))), ...(r.images ?? [])] };
+}
+
+function listTools() {
+  return Object.entries(TOOLS).map(([name, t]) => [name, visible(name, t)]).filter(([, t]) => t).map(([name, t]) => ({
+    name, description: t.sandboxDescription && sandboxed() ? t.sandboxDescription : t.description,
+    inputSchema: {
+      type: 'object', additionalProperties: false,
+      properties: Object.fromEntries(Object.entries(propsOf(name, t)).map(([k, d]) => [k, schemaOf(d)])),
+      ...(t.required ? { required: t.required } : {}),
+    },
+  }));
+}
+
+const instructions = () => `Godot のゲームを、エディタなしで動かして操作・観測します。権限は ${permission()}${sandboxed() ? '（exec はサンドボックス）' : ''} です。`
+  + '画面を操作するときは、godra_ui で見て godra_act で動かすのが簡単です。結果が長いと切られ、2 つ目の text に続きの取り方（godra_more）が入ります。';
+
+const METHODS = {
+  initialize: (p) => ({
+    protocolVersion: p?.protocolVersion ?? '2025-03-26', capabilities: { tools: {}, resources: {}, prompts: {} },
+    serverInfo: { name: 'godra', version: JSON.parse(fs.readFileSync(path.join(packageRoot(), 'package.json'), 'utf8')).version }, instructions: instructions(),
+  }),
+  ping: () => ({}),
+  'tools/list': () => ({ tools: listTools() }),
+  'tools/call': (p) => callTool(p?.name, p?.arguments),
+  'resources/list': () => ({ resources: listResources() }),
+  'resources/templates/list': () => ({ resourceTemplates: TEMPLATES }),
+  'resources/read': async (p) => ({ contents: await readResource(p?.uri) }),
+  'prompts/list': () => ({ prompts: listPrompts() }),
+  'prompts/get': (p) => getPrompt(p?.name, p?.arguments),
+};
+
 export async function serve() {
+  permission(); // 設定が読めないときは、動き始める前に知らせる（exit 2）
+  limitOf({});
   const send = (m) => process.stdout.write(`${JSON.stringify({ jsonrpc: '2.0', ...m })}\n`);
   const rl = readline.createInterface({ input: process.stdin });
   const inflight = new Set();
   rl.on('line', (line) => {
     let msg;
     try { msg = JSON.parse(line); } catch { return; }
+    if (typeof msg !== 'object' || msg === null) return;
     const { id, method, params } = msg;
     const p = (async () => {
       try {
-        if (method === 'initialize') {
-          send({ id, result: { protocolVersion: params?.protocolVersion ?? '2025-03-26', capabilities: { tools: {} }, serverInfo: { name: 'godra', version: JSON.parse(fs.readFileSync(path.join(packageRoot(), 'package.json'), 'utf8')).version } } });
-        } else if (method === 'ping') {
-          send({ id, result: {} });
-        } else if (method === 'tools/list') {
-          send({ id, result: { tools: Object.entries(TOOLS).filter(([, t]) => !t.gated || allowExec()).map(([name, t]) => [name, { ...t, props: Object.fromEntries(Object.entries(t.props).filter(([, d]) => !d.gated || allowExec())) }]).map(([name, t]) => ({ name, description: t.description, inputSchema: { type: 'object', additionalProperties: false, properties: Object.fromEntries(Object.entries({ ...t.props, cwd }).map(([k, d]) => [k, schemaOf(d)])), ...(t.required ? { required: t.required } : {}) } })) } });
-        } else if (method === 'tools/call') {
-          send({ id, result: await callTool(params?.name, params?.arguments) });
-        } else if (id !== undefined) {
-          send({ id, error: { code: -32601, message: `未対応のメソッド: ${method}` } });
-        }
+        if (typeof method === 'string' && Object.hasOwn(METHODS, method)) send({ id, result: await METHODS[method](params) });
+        else if (id !== undefined) send({ id, error: { code: -32601, message: `未対応のメソッド: ${method}` } });
       } catch (e) {
-        if (id !== undefined) send({ id, error: { code: -32603, message: e.message } });
+        if (id !== undefined) send({ id, error: { code: e.rpc ?? -32603, message: e.message } });
       }
     })();
     inflight.add(p);

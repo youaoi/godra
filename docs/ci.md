@@ -3,7 +3,8 @@
 GitHub Actions では、リポジトリの根の `action.yml`（composite action）で、Godot の用意から `godra test`・結果のアップロードまでを 1 行で書けます。
 Linux のランナーでは GUI なしの headless だけで動かします（`godra start` の既定のままです）。
 
-> この Action は、実際の GitHub 上では、まだ動かして確かめていません。書式の検査と、ローカルでの `godra test` の動作は確かめています。
+> この Action は、実際の GitHub 上では、まだ動かして確かめていません。各 step のシェルは、ダミーの入力で手元の bash で確かめています（`test/m18.test.mjs`）。
+> 実ランナーでは、このリポジトリの `action-check` ワークフロー（手動実行）で確かめます（`gh workflow run action-check`）。
 
 ## 最小の例
 
@@ -16,7 +17,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: youaoi/godra@v0.2.0     # この Action（@ のあとは、リリースのタグ）
+      - uses: youaoi/godra@v0.3.0     # この Action（@ のあとは、リリースのタグ）
         with:
           scenarios: tests/**/*.scenario.json
 ```
@@ -53,7 +54,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - id: godra
-        uses: youaoi/godra@v0.2.0
+        uses: youaoi/godra@v0.3.0
         with:
           scenarios: tests
           args: --retries 1
@@ -79,11 +80,11 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, macos-latest]
-        godot: ['4.4.1', '4.5.1']
+        godot: ['4.5.1', '4.7.0']
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
-      - uses: youaoi/godra@v0.2.0
+      - uses: youaoi/godra@v0.3.0
         with:
           scenarios: tests
           godot-version: ${{ matrix.godot }}
@@ -100,6 +101,17 @@ jobs:
 ランナーの CPU に合わせて決めてください（GitHub のホステッドランナーは、Linux で 4 コアが目安です）。コピーの分だけディスクを使うので、プロジェクトが大きいときは `jobs` を小さくします。
 詳しくは [docs/features/test.md](features/test.md) の「並列」を見てください。
 
+## 成果物のフォルダは `.gitignore` に足す
+
+手元（や、Action を使わないワークフロー）で `godra test` を動かすと、失敗したシナリオがあるときに、cwd の下に `./godra-artifacts` ができます（`--jobs 1` でも同じです。場所は `--artifacts` で変えられます）。
+コミットに混ざらないように、`.gitignore` に足してください。
+
+```gitignore
+godra-artifacts/
+```
+
+この Action の成果物は、ランナーの一時フォルダ（`runner.temp`）に書くので、リポジトリには増えません。
+
 ## キャッシュ（`.godot`）
 
 初回の `godra start` は、アセットの import で時間がかかります。import の結果は `.godot/` に入るので、キャッシュすると速くなります。
@@ -112,7 +124,7 @@ jobs:
           path: .godot
           key: godot-${{ runner.os }}-4.5.1-${{ hashFiles('project.godot', '**/*.import', '**/*.gd') }}
           restore-keys: godot-${{ runner.os }}-4.5.1-
-      - uses: youaoi/godra@v0.2.0
+      - uses: youaoi/godra@v0.3.0
 ```
 
 キーに Godot の版を含めてください（版が違うと、import のキャッシュは使えません）。`project-path` を指定しているときは、`path` も合わせます。

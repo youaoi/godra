@@ -71,6 +71,8 @@ Godot（--headless / --gui）── autoload: bridge.gd
 | `exec '<式>' \| -f file.gd \| -` | 戻り値を 1 行で出す。実行時エラーは stderr へ |
 | `doctor` / `clean` | Godot のパス・版・exclude・残骸の確認 / journal から元に戻す |
 
+この表は最初の版のコマンドです。あとから足したコマンドは、§7.10 と `docs/features/*.md`、`godra --help` を見てください。
+
 出力の規則:
 
 - 人間向けの出力は 20 行まで。超えたら `…+N more (--max)` と出します。
@@ -145,7 +147,7 @@ Godot（--headless / --gui）── autoload: bridge.gd
 
 ### 6.1 GUI の貸出（lease）
 
-GUI は同時に 1 つしか使えないので、借りる側に「何をどのくらい使うか」を申告させます。待つ側は、順番と見込みを知れます。
+GUI は既定で同時に 1 つしか貸さないので（`GODRA_MAX_GUI` で増やせます）、借りる側に「何をどのくらい使うか」を申告させます。待つ側は、順番と見込みを知れます。
 
 **借り方**
 
@@ -265,7 +267,7 @@ GDScript の無限ループは、ゲームのメインスレッドを止めま�
 
 - **`shot`**: headless では `frame_post_draw` が来ないので、GUI のときだけ `await RenderingServer.frame_post_draw` の後に `viewport.get_texture()` を取ります。凍結中でも赤い四角の色が PNG で合うことを `test/m3.test.mjs` で確かめました。`--max-width` と `--node`（Control の切り出し）も同じテストの対象です。GUI（窓つき）でのハング検知のバックトレースは、実機での確認が残っています。
 - **GUI の貸出**: 申告と実績の大きいほうが想定時間、奪えるのは「想定 × 倍率」以降、奪われた側は exit 6 `LEASE_TAKEN`、正常終了と奪われた実行だけ記録、`gui extend`、`--wait` での自動引き継ぎ、倍率の範囲外は exit 2。いずれもテストで確かめています。固まった・落ちた貸出は、想定時間の前でも次の人が借りられます。
-- **設計との差**: GUI は常に 1 つだけです（`GODRA_MAX_GUI` は未対応）。待ち行列（`--wait`）は先着順で、公平性の保証は簡易です。`ps --all` は無く、`stop --all` は起動中のすべてのセッションを止めます。
+- **設計との差**: GUI は既定で 1 つです（`GODRA_MAX_GUI` で 1〜16 に増やせます。[features/parallel.md](features/parallel.md)）。待ち行列（`--wait`）は先着順で、公平性の保証は簡易です。`ps --all` は無く、`stop --all` は起動中のすべてのセッションを止めます。
 - **`--merge-override`**: 既存の `override.cfg` を session dir に退避し、`[autoload]` の直後（無ければ末尾）に 1 行足したものを置き、hello の直後に元へ戻します。戻すのは godra の印が残っているときだけで、誰かが書き換えていたら戻さずに退避を残します。supervisor を `kill -9` しても、次の `ps` / `clean` が journal から戻します。
 - **TTL**: `--ttl`（既定 30 分、`0` で無効）。ping 以外のコマンドで延びます。切れると自分で止まり、次のコマンドが exit 6 `IDLE_TTL` で理由を 1 回だけ知らせます。
 - **`doctor` / `clean`**: `doctor` は Node・Godot（4 系）・状態ディレクトリ・このプロジェクトの残骸を確認し、問題があれば exit 1。`clean` は journal に従って戻し、godra の印が無い `override.cfg` には触りません。`clean --all` は止まったセッションのログも消します。
@@ -340,6 +342,18 @@ neon と Astra が使えなかったため、最終監査は Claude Fable 5.2 �
 
 **対応しないもの**: `m2` の凍結中 CPU のテストは、Linux では `ps %cpu` が起動からの平均になるため、遅い環境でゆらぐことがあります（CI は `GODRA_SKIP_GUI=1` の `test:fast`）。
 
+### 7.10 0.3.0 の追加
+
+説明は、機能ごとのドキュメントにあります。
+
+- 観測: [watch.md](features/watch.md)、[perf.md](features/perf.md)
+- 画面: [shotkit.md](features/shotkit.md)
+- 時間と決定性: [determinism.md](features/determinism.md)
+- テスト支援: [testkit.md](features/testkit.md)
+- MCP の権限・出力の予算・サンドボックス: [mcp-plus.md](features/mcp-plus.md)
+- worktree と並列: [parallel.md](features/parallel.md)
+- `--no-exec` の範囲: [scenario.md](features/scenario.md)
+
 ### 7.9 0.2.0 の追加
 
 並列に 6 担当で作り、拡張点（`src/cli/cmd/*.js`、`src/mcp/tools/*.js`、`bridge/ext/*.gd` + `.json`）に差すだけで衝突しないようにした。共通の約束は `docs/dev/parallel-brief.md`、各機能は `docs/features/*.md`。
@@ -388,13 +402,15 @@ neon と Astra が使えなかったため、最終監査は Claude Fable 5.2 �
 | `logs.window` / `GODRA_LOG_WINDOW` | 8 MiB | `logs` が読む末尾の大きさ（`--all` で全体、`--max-bytes` でその 1 回だけ） |
 | （環境変数のみ）`GODRA_SOCK_DIR` | `/tmp/godra-<uid>` | 長いパスのときのソケットの置き場所（所有者・権限は検査する） |
 
+0.3.0 で足した設定（`mcp.permission`、`mcp.sandbox`、`mcp.maxChars`、`limits.*`、`gui.max` など）は、[features/mcp-plus.md](features/mcp-plus.md) と [features/parallel.md](features/parallel.md)、`godra config` を見てください。
+
 **既定を変えなかったもの**: CLI の `exec` は、これまでどおり既定で使えます（利用者が自分で打つコマンドで、`exec.log` に残るため）。MCP は、エージェントが使う入口なので、既定で無効にしました。MCP の `input seq` は、ファイルを読む代わりに、イベントの配列を直接渡す `godra_input_seq` を用意しました。そのため、ファイル読み込みを許す設定は用意していません。
 
 ## 9. 判断が必要な点（推奨つき）
 
 1. **Node 側の WebSocket サーバー**: 依存を `ws` 1 つだけにします。推移的な依存が無く、自作すると framing の不具合を抱えるためです。CLI 側は `node:util` の `parseArgs` と `net` だけで足ります。
 2. **`exec` の安全**: 既定で有効にします。守りは、トークン、0600 のソケット、`exec.log` への全記録、`start --no-exec` です。同じユーザーのローカルのデバッグ用途で、止める意味が薄いためです。
-3. **GUI の排他**: 同時に 1 つまでです（複数にする `GODRA_MAX_GUI` は未実装です）。GUI は「貸出（lease）」として借り、シナリオ名か想定時間を申告します（6.1 参照）。headless 中の `shot` は exit 4 にして、`start --gui --restart` を案内します。自動で再起動すると状態が消えて、エージェントを混乱させるためです。
+3. **GUI の排他**: 既定では同時に 1 つまでです（`GODRA_MAX_GUI` で 1〜16 に増やせます。[features/parallel.md](features/parallel.md)）。GUI は「貸出（lease）」として借り、シナリオ名か想定時間を申告します（6.1 参照）。headless 中の `shot` は exit 4 にして、`start --gui --restart` を案内します。自動で再起動すると状態が消えて、エージェントを混乱させるためです。
 4. **ステップ境界の正確さ**（paused を切り替える時刻と、入力が flush される時刻）: M2 の fixture で数値として固め、ずれたら仕様（「何フレーム目に見えるか」）の側を直します。5.2・5.3 は推論で、実機では確かめていません。
 5. **実装言語**: Node で決定しました（2026-12-22）。ブリッジのプロトコルと `bridge.gd` は言語に依存しないので、設計が固まってから CLI と supervisor だけ Rust に移すこともできます。
 6. **対応 OS とファイル構成**: macOS と Linux を先に出します。Windows は、パス層（named pipe と junction）だけ抽象化しておきます。
