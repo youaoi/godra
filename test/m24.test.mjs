@@ -412,8 +412,12 @@ test('ab: 同じ操作を流して、差分と、初めて差が出た手を返�
 test('ab: 動いているものを使える。失敗した手で止まる。エラーのログも返す', async () => {
   const c = mcp();
   await c.ok('godra_each', { cwds: [A, B], tool: 'start', args: { frozen: true } });
+  // ps の並びはセッションの id（パスのハッシュ）の順なので、順序に頼らない。pid が同じなら、止めても起動し直してもいない
+  const running = () => JSON.parse(godra(['ps', '--json']).out).result.map((s) => `${s.name}:${s.godotPid}`).sort();
+  const before = running();
+  assert.deepEqual(before.map((x) => x.split(':')[0]), ['a', 'b']);
   assert.equal((await c.err('godra_ab', { a: A, b: B, steps: [] })).code, 'START_FAILED');
-  assert.match(godra(['ps']).out, /a[\s\S]*b/, '自分で起動していないものは止めない');
+  assert.deepEqual(running(), before, '自分で起動していないものは止めない');
   await c.ok('godra_act', { cwd: B, do: '遊ぶを押す' }); // B だけ画面が違う
   const r = await c.ok('godra_ab', { a: A, b: B, start: false, steps: [{ kind: 'action', action: 'ui_cancel', frames: 3 }, { tool: 'press', args: { text: 'もどる' } }, { tool: 'step', args: { n: 1 } }] });
   assert.equal(r.firstDivergence.step, 0);
@@ -421,7 +425,7 @@ test('ab: 動いているものを使える。失敗した手で止まる。エ�
   assert.equal(r.failedStep.a.error.code, 'NOT_FOUND');
   assert.equal(r.failedStep.b.ok, true);
   assert.match(r.a.errors.join('\n'), /cancel pressed/);
-  assert.match(godra(['ps']).out, /a[\s\S]*b/);
+  assert.deepEqual(running(), before);
   assert.equal((await c.err('godra_ab', { a: A, b: A })).code, 'USAGE');
   assert.equal((await c.err('godra_ab', { a: A, b: B, steps: [{ tool: 'stop' }] })).code, 'USAGE');
 });

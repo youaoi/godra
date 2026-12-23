@@ -167,8 +167,9 @@ function liveSession(proj) {
   const s = readSession(proj.id);
   if (!s || !isAlive(s.pid)) {
     const tomb = path.join(sessionDir(proj.id), 'last-exit.json');
-    if (fs.existsSync(tomb)) {
-      const t = JSON.parse(fs.readFileSync(tomb, 'utf8'));
+    let t = null;
+    try { t = JSON.parse(fs.readFileSync(tomb, 'utf8')); } catch { /* 無い・読めない */ }
+    if (t) {
       fs.rmSync(tomb, { force: true });
       throw new GodraError(t.reason, t.message, { exit: EXIT.DEAD, hint: t.hint });
     }
@@ -340,18 +341,20 @@ async function spawnAndWait(proj, values, userArgs, lease, window) {
   const cleanParams = () => fs.rmSync(paramFile, { force: true }); // supervisor が読む前に失敗したときの掃除
   // import の時間も含めて待つ（import は最大 5 分）
   const deadline = Date.now() + params.timeoutMs + 300_000;
+  // 読める形になるまで待つ（無い・空・途中は、まだ書かれていないとみなす）
+  const readResult = () => { try { return JSON.parse(fs.readFileSync(resultFile, 'utf8')); } catch { return null; } };
+  let result;
   for (;;) {
-    if (fs.existsSync(resultFile)) break;
-    if (!isAlive(child.pid) && !fs.existsSync(resultFile)) {
+    if ((result = readResult())) break;
+    if (!isAlive(child.pid)) {
       await new Promise((r) => setTimeout(r, 200));
-      if (fs.existsSync(resultFile)) break;
+      if ((result = readResult())) break;
       cleanParams();
       throw new GodraError('DEAD', 'supervisor が結果を残さずに終了しました', { exit: EXIT.DEAD, hint: `ログ: ${path.join(sdir, 'supervisor.log')}` });
     }
     if (Date.now() > deadline) { cleanParams(); throw new GodraError('TIMEOUT', '起動の結果を待ちきれませんでした', { exit: EXIT.TIMEOUT }); }
     await new Promise((r) => setTimeout(r, 100));
   }
-  const result = JSON.parse(fs.readFileSync(resultFile, 'utf8'));
   fs.rmSync(resultFile, { force: true });
   if (!result.ok) throw new GodraError(result.error.code, result.error.message, { exit: result.error.exit ?? EXIT.GAME, hint: result.error.hint });
   const s = result.session;

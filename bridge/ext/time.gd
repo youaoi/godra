@@ -257,8 +257,18 @@ func setup(b) -> void:
 			_job["pos"] = 0
 			_job["t0"] = Time.get_ticks_msec()
 			b._busy = true
+			_wait_connected(b)
 		else:
 			_job_result = {"error": ["BAD_JOB", "再生の指示を読めません: %s" % path]}
+
+
+# supervisor への接続を、最初のフレームの前に済ませる。接続前のフレームも凍結のまま全速で回るので、待たないと、
+# 接続にかかった実時間の分だけ、凍結中も進むもの（SceneTreeTimer・process_frame の await）が余分に進み、回ごとに違う
+func _wait_connected(b) -> void:
+	var until := Time.get_ticks_msec() + 10000
+	while b._ws.get_ready_state() == WebSocketPeer.STATE_CONNECTING and Time.get_ticks_msec() < until:
+		b._ws.poll()
+		OS.delay_msec(2)
 
 
 # autoload は、差し替えより先に生成されている。持っている乱数生成器の種だけ、ここで決め直す

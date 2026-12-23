@@ -205,9 +205,9 @@ async function takeOver(old, taker) {
     try { await stopSession({ id: old.holder }, s, false, 10_000); } catch { /* 強制終了にフォールバック済み */ }
   }
   fs.mkdirSync(sessionDir(old.holder), { recursive: true, mode: 0o700 });
-  fs.writeFileSync(path.join(sessionDir(old.holder), 'last-exit.json'), JSON.stringify({
+  writeJson(path.join(sessionDir(old.holder), 'last-exit.json'), {
     reason: 'LEASE_TAKEN', message: `GUI の貸出が期限切れで、${taker.name} に引き継がれました`, hint: 'godra gui ls', at: new Date().toISOString(),
-  }));
+  });
 }
 
 export function markReady(id) {

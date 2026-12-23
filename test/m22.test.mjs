@@ -22,13 +22,13 @@ const godra = (args, { cwd = A, env = {} } = {}) => {
 };
 const ok = (args, opts) => {
   const r = godra(args, opts);
-  assert.equal(r.code, 0, `${args.join(' ')}: ${r.err}`);
+  assert.equal(r.code, 0, `${args.join(' ')}: exit ${r.code}\nstderr: ${r.err}\nstdout: ${r.out.slice(0, 4000)}`);
   return r;
 };
 const json = (args, opts) => JSON.parse(ok([...args, '--json'], opts).out).result;
 const fail = (args, code, exit, opts) => {
   const r = godra([...args, '--json'], opts);
-  assert.equal(r.code, exit, `${args.join(' ')}: exit ${r.code} ${r.err}`);
+  assert.equal(r.code, exit, `${args.join(' ')}: exit ${r.code}\nstderr: ${r.err}\nstdout: ${r.out.slice(0, 4000)}`);
   const e = JSON.parse(r.err.split('\n').at(-1)).error;
   assert.equal(e.code, code);
   return e;

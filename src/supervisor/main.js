@@ -11,7 +11,7 @@ import { EXIT } from '../core/errors.js';
 import { dataHome, packageRoot, sessionDir, socketPath } from '../core/paths.js';
 import { findGodot, isolatedEnv, runImport, startTimeOf } from '../core/godot.js';
 import { inject, retract } from '../core/inject.js';
-import { isAlive, readSession, writeSession } from '../core/session.js';
+import { isAlive, readSession, writeJsonAtomic, writeSession } from '../core/session.js';
 import { markReady, release } from '../core/gui.js';
 
 export async function supervise(arg) {
@@ -29,7 +29,7 @@ export async function supervise(arg) {
   const finish = (obj) => {
     if (finished) return;
     finished = true;
-    fs.writeFileSync(resultFile, JSON.stringify(obj));
+    writeJsonAtomic(resultFile, obj); // start は、ファイルが現れた瞬間に読む
   };
   const fail = (code, message, exit, hint) => finish({ ok: false, error: { code, message, exit, hint } });
 
@@ -68,7 +68,7 @@ export async function supervise(arg) {
     fs.appendFileSync(f, `${new Date().toISOString()} ${line}\n`, { mode: 0o600 });
   };
   const writeTombstone = (obj) => {
-    try { fs.writeFileSync(path.join(sdir, 'last-exit.json'), JSON.stringify({ ...obj, at: new Date().toISOString() })); } catch { /* 無視 */ }
+    try { writeJsonAtomic(path.join(sdir, 'last-exit.json'), { ...obj, at: new Date().toISOString() }); } catch { /* 無視 */ }
   };
   const cleanup = () => {
     clearInterval(hangTimer);
