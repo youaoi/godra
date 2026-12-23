@@ -76,7 +76,7 @@ godra minimize <シナリオ> [-o out.scenario.json] [--runs N] [--max-tests 200
 
 - エンジンが終了時に出す定型の後片付けの警告（`... resources still in use at exit`、`... leaked at exit`（`DummyTexture`、`ObjectDB instances` など）など）は、エラーに数えず、**終了時の警告** として別に出します（`--json` は `exitWarnings`。`ok` / `total` / `--fail` の対象外）。
   GDScript の場所やバックトレースがあるもの（ゲーム自身の `push_error`）は、エラーのままです。
-- メッセージと、止まった時点の変数のうち、名前が `key` `token` `secret` `password` `passwd` `auth` `credential` を含むものの値は `<redacted>` にします（`--show-secrets` で出します）。
+- メッセージと、止まった時点の変数のうち、名前が `key` `token` `secret` `password` `passwd` `auth` `credential` を含むものの値は `<redacted>` にします（辞書・配列の中と、ノードツリーのプロパティも。`--show-secrets` で出します）。
 
 `events.jsonl` は、ブリッジ拡張 `testkit_events` が、届いた入力と出たエラーを起きた順に書くものです。
 

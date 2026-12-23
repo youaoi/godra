@@ -69,7 +69,7 @@ godra node rm /root/Main/Marker
 - `add` できるのは、組み込みの `Node` のクラスだけ（シーン、スクリプトのクラス、`Editor*` は不可）。
 - `script`、Object / Resource / RID / Callable / Signal の型のプロパティ、読み取り専用のプロパティには書けません。`a:b` の形は、ベクトルや色などの成分だけです。
 - 値は型ごとに自分で読みます（`str_to_var` は使いません）。`Vector2` は `x,y`、`Color` は名前・`#rrggbb`・`r,g,b[,a]`、配列と辞書は JSON。
-- `set` は、全部の値を確かめてから書きます。
+- `set` は、全部の値（成分の名前を含む）を確かめてから書きます。型付きの配列の要素の型のように、書いて初めて分かる失敗のときは、先に書いた分を元に戻します。
 - 現在のシーンと、`/root` 直下（autoload）の `rm` には `--force` が必要です。godra のブリッジは変えられません。
 - スクリプトのプロパティに setter があれば、そのゲームのコードは動きます。
 - MCP（`godra_node`）は `gated`（`GODRA_MCP_ALLOW_EXEC=1` のときだけ）です。
@@ -78,7 +78,7 @@ godra node rm /root/Main/Marker
 
 入るもの: ログ（`godot.log`、`log.jsonl`、`supervisor.log` など、各 4MB まで）、`hang-report.txt`、環境（godra / Node / Godot / OS）、`ps`、状態のツリー、入力の記録、`record` 中の step、保存済みのスクリーンショット（最新 3 枚）、GUI なら今の画面、`manifest.json`（入れたもの・入れていないもの・注意）。
 
-既定で入れない・伏せる: `user://`、`exec.log`、打った文字（印字できるキー）、式やコマンドの引数、状態の中の文字列のプロパティと `_godra_state`。ホームフォルダのパスは `~` にします。`--include-userdata` で全部入れます（`user://` は 100MB まで）。
+既定で入れない・伏せる: `user://`、`exec.log`、打った文字（印字できるキー）、式やコマンドの引数、状態の中の文字列のプロパティと `_godra_state`。ホームフォルダのパスは `~` にします。`--include-userdata` で全部入れます（`user://` は 100MB まで）。入力の記録に残る式や呼び出しの引数の中の、秘密らしい名前の値は、そのときも伏せます。
 
 ログ、状態のツリー、`user://` のテキストのうち、キー名が `key` `token` `secret` `password` `passwd` `auth` `credential` を含む値は、`--include-userdata` を付けても `<redacted>` にします（`--show-secrets` でそのまま入れます）。名前で分からない秘密と、バイナリのファイルの中身は残ります。
 

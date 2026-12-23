@@ -14,7 +14,7 @@ import { inject, retract } from '../core/inject.js';
 import { isAlive, readSession, writeJsonAtomic, writeSession } from '../core/session.js';
 import { markReady, release } from '../core/gui.js';
 import { autoPrune, rotateLog } from '../core/ops2-prune.js';
-import { nativeStack, procStat } from '../core/ops2-hang.js';
+import { nativeStack, procStat, stallSampler } from '../core/ops2-hang.js';
 
 export async function supervise(arg) {
   // 引数は ps に見えるので、パラメータは 0600 のファイルで受け取って、読んだらすぐ消す
@@ -64,7 +64,7 @@ export async function supervise(arg) {
   let recordOnExit = false; // 正常に stop されたときだけ、シナリオの実行時間を記録する
   let rotateTimer = null;
   const stackFile = path.join(sdir, 'native-stack.txt');
-  let sampledAt = null; // ネイティブのスタックを取った「止まり」（hb.changedAt で見分ける）
+  const stacks = stallSampler(stackFile, () => nativeStack(godot.pid)); // 「止まり」は hb.changedAt で見分ける
 
   // exec.log は 0600。大きくなりすぎたら 1 世代だけ残して入れ替える
   const execLog = (line) => {
@@ -130,7 +130,7 @@ export async function supervise(arg) {
       if (typeof m !== 'object' || m === null || m.t !== token || !Number.isFinite(m.f)) return; // 認証前に届くので、形を確かめる
       if (Date.now() - hb.beatAt > 3000) hb.changedAt = Date.now(); // 心拍が途切れていた（スリープ復帰など）。止まっていた時間は数えない
       const now = Date.now();
-      if (m.f !== hb.frames) hb = { frames: m.f, changedAt: now, beatAt: now };
+      if (m.f !== hb.frames || m.p !== hb.beats) hb = { frames: m.f, beats: m.p, changedAt: now, beatAt: now };
       else hb.beatAt = now;
     });
     udp.on('error', () => { /* 心拍が届かないだけ。止めない */ });
@@ -217,6 +217,7 @@ export async function supervise(arg) {
       return hangPromise;
     }
     async function doDeclareHung() {
+      const stall = hb.changedAt; // 今回の固まり
       const stalled = Math.round(stalledMs() / 1000);
       let cpu = '?';
       try { cpu = execFileSync('ps', ['-o', '%cpu=', '-p', String(godot.pid)]).toString().trim(); } catch { /* 無視 */ }
@@ -240,8 +241,8 @@ export async function supervise(arg) {
         where, stalled, cpu,
       };
       // 固まりの途中で取っておいた、全スレッドのネイティブのスタック（macOS の sample など）
-      let native = '';
-      if (sampledAt !== null) { try { native = `\n--- native stack（固まっている間に取得）\n${fs.readFileSync(stackFile, 'utf8')}\n`; } catch { /* 間に合わなかった */ } }
+      const sampled = stacks.read(stall);
+      const native = sampled ? `\n--- native stack（固まっている間に取得）\n${sampled}\n` : '';
       fs.writeFileSync(path.join(sdir, 'hang-report.txt'), `HUNG: ${hung.message}\nlast command: ${JSON.stringify(lastCmd)}\nframes: ${hb.frames}\n\n--- godot.log (末尾)\n${log}\n${native}`);
       writeTombstone({ reason: 'HUNG', message: hung.message, hint: `レポート: ${path.join(sdir, 'hang-report.txt')}` });
       for (const [, w] of pending) { clearTimeout(w.timer); w.reject(hungError()); }
@@ -435,10 +436,7 @@ export async function supervise(arg) {
       if (p.hangAfterMs > 0) {
         hangTimer = setInterval(() => {
           // 判定の半分まで止まったら、生きているうちにネイティブのスタックを取っておく（判定そのものは遅らせない）
-          if (!hung && p.hangAfterMs >= 4000 && sampledAt !== hb.changedAt && stalledMs() >= p.hangAfterMs / 2) {
-            sampledAt = hb.changedAt;
-            nativeStack(godot.pid).then((r) => { if (r.text) fs.writeFileSync(stackFile, r.text.slice(0, 200_000), { mode: 0o600 }); }).catch(() => {});
-          }
+          if (!hung && p.hangAfterMs >= 4000 && stalledMs() >= p.hangAfterMs / 2) stacks.start(hb.changedAt);
           if (!hung && stalledMs() >= p.hangAfterMs) declareHung();
         }, 500);
       }

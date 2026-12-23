@@ -148,7 +148,9 @@ export function collect({ source, log = '', events = [], tombstone = null, hangR
 }
 
 export function collectSession(dir, opts = {}) {
-  const log = readTail(path.join(dir, 'godot.log'));
+  // 大きくなって切り替わった分（godot.log.1）も、続けて読む。行の途中で切り替わるので、間には何も足さない
+  const parts = ['godot.log.1', 'godot.log'].map((f) => readTail(path.join(dir, f))).filter((x) => x !== null);
+  const log = parts.length ? parts.join('') : null;
   const events = read(path.join(dir, 'events.jsonl'));
   if (log === null && events === null) return null;
   let tombstone = null;

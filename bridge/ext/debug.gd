@@ -32,6 +32,7 @@ func _on_message(message: String, data: Array) -> bool:
 		"resumed":
 			_on_resumed()
 		"poll":
+			_b._break_beats += 1
 			if _b._at_break:
 				_poll()
 		"tree":

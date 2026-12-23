@@ -52,6 +52,7 @@ export async function serveHub(id) {
   let ticker = null;
   let note = null; // 上限で自動的に再開した、などの知らせ
   let waiters = []; // 次の停止（または、止まらずに終わったこと）を待つ人
+  const walks = new Map(); // "out" が無い版で、関数を抜けるまで "next" を繰り返しているスレッド
   const asks = new Map(); // `${スレッド}:${名前}` → 返事の待ち
   let askId = 0;
 
@@ -109,6 +110,18 @@ export async function serveHub(id) {
   const publicStop = (s) => s && { seq: s.seq, reason: s.reason, message: s.message, location: locationOf(s.stack[0]), func: s.stack[0].func, thread: s.thread, stack: s.stack, since: new Date(s.at).toISOString(), dump: s.dump ?? null };
   const settle = (value) => { const w = waiters; waiters = []; for (const x of w) x(value); };
 
+  // "out"（関数を抜けるまで実行）があるのは Godot 4.6 から。4.5 系は、知らないコマンドを黙って無視して、止まったままになる
+  const hasStepOut = () => {
+    const [, major, minor] = /^(\d+)\.(\d+)/.exec(readSession(id)?.hello?.godot ?? '') ?? [];
+    return Number(major) > 4 || Number(minor) >= 6; // 版が分からなければ、どの版でも動く "next" を使う
+  };
+  // いちばん上の関数を抜けるまで実行する。stack は、godra の段も含む全部
+  function leave(thread, stack) {
+    if (hasStepOut()) return send('out', [], thread);
+    walks.set(thread, { depth: stack.length, file: stack[0].file, func: stack[0].func });
+    return send('next', [], thread);
+  }
+
   async function onEnter(thread, message) {
     const release = () => send('continue', [], thread);
     if (closing || quiet) return release();
@@ -116,16 +129,25 @@ export async function serveHub(id) {
     try { stack = await stackOf(thread); } catch { return release(); }
     const isError = !message.startsWith('Breakpoint');
     if (!stack.length) return release();
+    const hit = cfg.breakpoints.some((b) => b.file === stack[0].file && b.line === stack[0].line);
+    const walk = walks.get(thread);
+    if (walk) {
+      const outer = stack[stack.length - walk.depth]; // 抜ける関数が、まだ同じ深さに残っているか
+      if (stepping && !isError && !hit && outer?.file === walk.file && outer.func === walk.func) {
+        if (thread === MAIN) send('godra:poll'); // 固まりと間違われないように、進んでいることを知らせる
+        return send('next', [], thread);
+      }
+      walks.delete(thread);
+    }
     if (isOwn(stack[0].file)) {
       if (isError || !stepping) return release();
       // ステップ実行で godra のスクリプトに入った。ゲームの関数へ戻るか、次のフレームで続ける
-      if (stack.some((f) => !isOwn(f.file))) return send('out', [], thread);
+      if (stack.some((f) => !isOwn(f.file))) return leave(thread, stack);
       if (thread === MAIN) send('godra:rearm');
       return release();
     }
-    const hit = cfg.breakpoints.some((b) => b.file === stack[0].file && b.line === stack[0].line);
     if (!isError && message === 'Breakpoint' && !hit && !stepping) return release(); // 前のステップの残り
-    const stop = { seq: ++stopCount, thread, at: Date.now(), stack: stack.filter((f, i) => i === 0 || !isOwn(f.file)), levels: [], message: isError ? message : null, reason: isError ? 'error' : hit || message !== 'Breakpoint' ? 'breakpoint' : 'step' };
+    const stop = { seq: ++stopCount, thread, at: Date.now(), stack: stack.filter((f, i) => i === 0 || !isOwn(f.file)), raw: stack, levels: [], message: isError ? message : null, reason: isError ? 'error' : hit || message !== 'Breakpoint' ? 'breakpoint' : 'step' };
     stop.levels = stack.map((f, i) => i).filter((i) => i === 0 || !isOwn(stack[i].file));
     stops.push(stop);
     if (thread === MAIN) {
@@ -161,7 +183,9 @@ export async function serveHub(id) {
       send('set_ignore_error_breaks', [!cfg.onError]);
       send('godra:resumed');
     }
-    send(kind, [], stop.thread);
+    walks.delete(stop.thread);
+    if (kind === 'out') leave(stop.thread, stop.raw);
+    else send(kind, [], stop.thread);
     if (!current()) setStatus(false);
   }
 

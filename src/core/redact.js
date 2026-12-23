@@ -99,11 +99,15 @@ export function redactText(str) {
 export function redactEntries(entries) {
   const variable = (v) => {
     if (SECRET.test(v.name)) return HARMLESS.test(String(v.value)) ? v : { ...v, value: MASK };
-    return typeof v.value === 'string' ? { ...v, value: redactText(v.value) } : v;
+    return { ...v, value: typeof v.value === 'string' ? redactText(v.value) : redactValues(v.value) };
   };
   return entries.map((e) => ({
     ...e,
     message: redactText(e.message),
-    ...(e.state ? { state: { ...e.state, frames: (e.state.frames ?? []).map((f) => ({ ...f, vars: (f.vars ?? []).map(variable) })) } } : {}),
+    ...(e.state ? { state: {
+      ...e.state,
+      frames: (e.state.frames ?? []).map((f) => ({ ...f, vars: (f.vars ?? []).map(variable) })),
+      ...(e.state.nodes ? { nodes: redactValues(e.state.nodes) } : {}),
+    } } : {}),
   }));
 }
