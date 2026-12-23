@@ -34,7 +34,7 @@
 
 ## Status
 
-Status: 0.3.0. All milestones in [docs/design.md](docs/design.md) (M0–M4) and the features described in [docs/features/](docs/features/) are implemented, developed and tested on macOS with Godot 4.7; published to npm as `@youaoi/godra` (the command is still `godra`).
+Status: 0.5.0. All milestones in [docs/design.md](docs/design.md) (M0–M4) and the features described in [docs/features/](docs/features/) are implemented, developed and tested on macOS with Godot 4.7; published to npm as `@youaoi/godra` (the command is still `godra`).
 
 ## Quick start
 
@@ -59,11 +59,13 @@ godra data export ./seed          # copies the isolated HOME (includes user://)
 godra start --seed ./seed         # every start begins from a clean copy of it
 ```
 
-`input click x,y` takes **viewport coordinates** (the same numbers `godra state` prints, so `global_position`/`size` can be used as is). godra converts them to window pixels, which matters because headless windows are tiny (64×64) while the game is stretched to its base resolution. `input click_node /root/Main/PlayButton` clicks the centre of a Control by its node path, so you do not have to look up or convert coordinates (it fails with a reason if the node is missing, hidden, not a `CanvasItem`, or inside a SubViewport, and warns if it is disabled). Use `--space window` to pass raw window pixels, and read the `warning:` line when a click lands outside the window.
+`input click x,y` takes **viewport coordinates** (the same numbers `godra state` prints, so `global_position`/`size` can be used as is). godra converts them to window pixels, which matters when the window and the game's base resolution differ (stretch). Headless runs use `--resolution`, or else the project's base viewport size. `input click_node /root/Main/PlayButton` clicks the centre of a Control by its node path, so you do not have to look up or convert coordinates (it fails with a reason if the node is missing, hidden, not a `CanvasItem`, or inside a SubViewport, and warns if it is disabled). Use `--space window` to pass raw window pixels, and read the `warning:` line when a click lands outside the window.
 
 Seeds are OS-specific and may contain personal data from your game; keep them out of the repository. `--seed` only works with the default `--data isolated`.
 
 Run `godra --help` for every command, and `godra doctor` if something looks wrong. `godra mcp` serves the same commands as a stdio MCP server.
+
+Values whose names look secret (`key`, `token`, `password`, …) are redacted in `userdir --diff`, `bundle` and `crashes`; use `--show-secrets` to see them.
 
 Nothing godra adds is left in your project: `override.cfg` and the bridge symlink exist only until the game says hello, and godra's own files never show up in `git status`. Two things to know:
 
@@ -131,6 +133,39 @@ godra worktree rm feat/x
 ```
 
 `ps`, labels, `start --share-cache`, `worktree new|rm`, session/CPU/memory limits and multiple GUI windows (`GODRA_MAX_GUI`) — [parallel.md](docs/features/parallel.md).
+
+### Debugging
+
+```sh
+godra debug start --frozen --break res://player.gd:42
+godra step 60                  # stops at the breakpoint (PAUSED_AT_BREAKPOINT)
+godra locals && godra stepover && godra continue
+godra reload                   # replace changed scripts, scenes and resources
+```
+
+`debug start`, `break`, `continue`, `stepover` / `stepin` / `stepout`, `locals`, `--break-on-error` and `reload` — [debug.md](docs/features/debug.md). The debugger can only be attached at start. Conditional breakpoints and watches are not supported; Windows and C# are out of scope.
+
+### Operations
+
+```sh
+godra profile run 3s
+godra leaks --watch 30s
+godra log-query --level error
+godra bundle -o bug.zip
+```
+
+`profile`, `leaks`, `hang-check`, `log-query`, `node add|rm|set`, `bundle`, `prune` and `godot.log` rotation — [ops2.md](docs/features/ops2.md). Automatic cleanup is off by default (`GODRA_AUTO_CLEAN=1` enables it).
+
+### Developer experience
+
+```sh
+godra init --sdk                         # godra.toml, CI workflow, smoke scenario, game-side SDK
+godra --profile ci start                 # strict | dev | ci
+source <(godra completion zsh)
+godra marks --wait checkpoint
+```
+
+`init`, `godra.toml`, profiles, shell completion, project plugins and the game-side SDK (`Godra.mark` / `Godra.hook`, read with `marks` / `hook`) — [dx.md](docs/features/dx.md). `godra.toml` cannot loosen safety settings unless you set `GODRA_TRUST_PROJECT=1`.
 
 ## Safety
 

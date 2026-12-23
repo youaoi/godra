@@ -1,23 +1,53 @@
 # Changelog
 
-## 0.3.0 — 2026-12-23
+## 0.5.0 — 2026-12-23
 
-- **Security**: `--no-exec` now also applies to a `start` inside a scenario, to nested `test` / `flaky` runs and to requests sent to other sessions (`-s`). Scenarios that use `--godot` are refused in `--no-exec` runs. New flag: `godra test --no-exec`; `GODRA_NO_EXEC` / `exec.disable` also apply to `test` and `determinism`.
+- **Behavior change**: headless windows are no longer 64×64; the root window now takes `start --resolution`, or else the project's `display/window/size/viewport_width` / `viewport_height`.
+- **Behavior change**: `press` (and `godra_act`) falls back to the text of a Label laid over a button and to tooltips when no Control text matches, so it can now match more.
+- **Behavior change**: `userdir --diff`, `bundle` and `crashes` redact values whose names look secret (`key`, `token`, `password`, …) by default; `--show-secrets` shows them.
+- **Behavior change**: MCP `godra_state` now rejects `depth` without `path`.
+- `godra debug start` with `break`, `continue`, `stepover` / `stepin` / `stepout`, `locals` and `--break-on-error` (also reachable through `start --break…`): breakpoints and stepping without the editor. Errors save the stack and variables for `godra crashes`.
+- `godra reload`: replace scripts, scenes and resources without restarting (refused under `--no-exec`).
+- `profile`, `leaks`, `hang-check`, `log-query`: frame and function timings, orphan and leak checks, stall diagnosis, and structured logs.
+- `node add|rm|set`: edit the running tree without `exec`; `godra bundle` packs a bug report into one zip.
+- `godot.log` is rotated at 20 MB. `godra prune` deletes old data of stopped sessions; automatic cleanup is **off by default** (`GODRA_AUTO_CLEAN=1` enables it).
+- `godra init` creates `godra.toml`, a CI workflow and a smoke scenario; `--sdk` adds the game-side SDK.
+- `godra.toml` per project and `strict` / `dev` / `ci` profiles (`--profile`, `GODRA_PROFILE`). A project file cannot loosen safety settings unless `GODRA_TRUST_PROJECT=1`.
+- `godra completion bash|zsh|fish`.
+- Project plugins (`res://godra_plugins/*.gd`, `godra plugin`), and the game-side SDK `Godra.mark()` / `Godra.hook()` with `godra marks` / `godra hook`.
+- `crashes` lists the engine's routine exit warnings separately (`exitWarnings`); `textcheck` no longer counts a Label over a button as overlap (`--strict` does).
+- `thaw` hints that headless runs faster than real time (`start --realtime`).
+- A `start` inside a scenario's `steps` now warns, and the session it started is stopped at the end of the run; `determinism` accepts scenarios outside the project.
+- MCP: `godra_ui` `format: "compact"`.
+- Fix: piping output into a command that exits early (e.g. `| head`) no longer fails with `EPIPE`.
+
+## 0.4.0 — 2026-12-23
+
+Intermediate version, not published to npm (its contents are included in 0.5.0).
+
 - **Security**: MCP permission levels `GODRA_MCP_PERMISSION=read|input|exec` (default `input`; `GODRA_MCP_ALLOW_EXEC=1` still means `exec`, the narrower of the two wins, and an unknown value stops the server), plus an opt-in allow-list expression sandbox for `godra_exec` (`GODRA_MCP_SANDBOX`).
 - **Behavior change**: `godra_shot` downscales images to 1568 px wide by default (`maxWidth: 0` disables it; `compare` is never downscaled) and no longer returns a `path` when it returns only the image.
 - **Behavior change**: MCP results longer than 24,000 characters are trimmed (still valid JSON) and continued with `godra_more`; set `GODRA_MCP_MAX_CHARS=0` to disable.
 - **Behavior change**: sessions with isolated user data (the default) now log received input, including typed text, and errors to `events.jsonl` in the session folder; `GODRA_INPUT_LOG=0` turns it off.
+- `unit` (GUT / gdUnit4), `flaky`, `coverage` (function level), `crashes`, `minimize`.
+- MCP: `godra_act`, `godra_each`, `godra_ab`, `godra_save_scenario`, output modes, resources and prompts.
+- `godra ps` shows branch, commit, uptime, CPU, memory and labels; `start --label` / `--name` and `godra label`.
+- `start --share-cache` copies the `.godot/` import cache; `godra worktree new|rm` creates, starts and removes worktrees.
+- Session/CPU/memory limits with a queue (`GODRA_MAX_SESSIONS` etc., `godra limits`) and several GUI windows at once (`GODRA_MAX_GUI`).
+- Fix: intermittent CI failures (cleanup of work folders, the connection wait in `determinism`, atomic writes of state files).
+- Fix: review findings in `net cut` recovery, `minimize`, GUT results in `unit`, JSON under the MCP output budget, `annotate` SVG and fractional `speed` values.
+
+## 0.3.0 — 2026-12-23
+
+Intermediate version, not published to npm (its contents are included in 0.5.0).
+
+- **Security**: `--no-exec` now also applies to a `start` inside a scenario, to nested `test` / `flaky` runs and to requests sent to other sessions (`-s`). Scenarios that use `--godot` are refused in `--no-exec` runs. New flag: `godra test --no-exec`; `GODRA_NO_EXEC` / `exec.disable` also apply to `test` and `determinism`.
 - `watch`, `signals`, `focus`, `scenes`, `timers`: observe properties, signals, input blockers, scene changes and timers/animations.
 - `perf`, `physics`, `audio`, `userdir`, `loads`: read performance, contacts, audio playback, `user://` changes and resource loads.
 - `crop`, `annotate`, `color`, `film`, `matrix`, `textcheck`, `demo`, `store`: screen tools (most need `--gui`; `textcheck` and `annotate --wireframe` work headless).
 - `start --rng-seed` / `--clock`, and `rng`, `clock`, `speed`, `determinism`: control randomness and time, and check that runs are reproducible.
 - `save`, `restore`, `rewind`: replay-based save states that report whether the result matches (not an exact memory snapshot).
 - `net`: add latency, loss and disconnects to Godot's high-level multiplayer.
-- `unit` (GUT / gdUnit4), `flaky`, `coverage` (function level), `crashes`, `minimize`.
-- MCP: `godra_act`, `godra_each`, `godra_ab`, `godra_save_scenario`, output modes, resources and prompts.
-- `godra ps` shows branch, commit, uptime, CPU, memory and labels; `start --label` / `--name` and `godra label`.
-- `start --share-cache` copies the `.godot/` import cache; `godra worktree new|rm` creates, starts and removes worktrees.
-- Session/CPU/memory limits with a queue (`GODRA_MAX_SESSIONS` etc., `godra limits`) and several GUI windows at once (`GODRA_MAX_GUI`).
 - `godra test --jobs` copies the project with APFS clones on macOS.
 - Fix: `shot --node` was offset in stretched projects.
 - Fix: `exec` no longer reports `RUNTIME_ERROR` for calls to methods without a return value, and handles assignments correctly.

@@ -94,7 +94,7 @@ godra break --clear              # 全部外す
 
 ## 3. 制約と未対応
 
-- `godra start --break-on-error` という書き方は、まだ使えません（`godra debug start --break-on-error` を使います）。
+- `godra start` に `--break` / `--break-on-error` / `--max-pause` を付けると、`godra debug start` として扱います。
 - 条件付きのブレークポイント、止まっている間の式の評価、変数の書き換え、値の監視（ウォッチ）はありません。
 - GDScript の `breakpoint` 文は、`--on-error` が有効なときだけ止まります（エンジンが、エラーと同じ扱いにしているため）。
 - `push_error` / `push_warning` とエンジン内部のエラーでは止まりません（スクリプトの実行時エラーと、失敗した `assert` が対象です）。
