@@ -180,5 +180,3 @@ Defaults are on the safe side, and each inconvenience can be switched off explic
 ## License
 
 [MIT](LICENSE) © 2026 Yuki AOI
-
-The icon's central head silhouette is adapted from the Godot logo (CC BY 4.0, Andrea Calabrese).

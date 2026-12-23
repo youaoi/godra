@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.5.1 — 2026-12-23
+
+- New icon. The third-party attribution (CC BY 4.0) for the old icon was incorrect and has been removed from `README.md`, `README.ja.md` and `NOTICE`; `NOTICE` keeps the Godot trademark disclaimer.
+- `docs/tobe.md` (the roadmap) is no longer published; it is untracked and git-ignored.
+
 ## 0.5.0 — 2026-12-23
 
 - **Behavior change**: headless windows are no longer 64×64; the root window now takes `start --resolution`, or else the project's `display/window/size/viewport_width` / `viewport_height`.

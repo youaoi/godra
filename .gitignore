@@ -4,3 +4,6 @@ node_modules/
 *.tgz
 .env
 .godot/
+
+# 公開しない計画書（手元にだけ置く）
+docs/tobe.md

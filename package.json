@@ -1,6 +1,6 @@
 {
   "name": "@youaoi/godra",
-  "version": "0.5.0",
+  "version": "0.5.1",
   "description": "GODot worktree hydRA debugger — editor-less, worktree-aware runtime CLI for Godot 4.",
   "type": "module",
   "license": "MIT",
@@ -33,6 +33,7 @@
     "src",
     "bridge",
     "docs",
+    "!docs/tobe.md",
     "assets/icon.svg",
     "README.ja.md",
     "CHANGELOG.md",

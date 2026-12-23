@@ -169,5 +169,3 @@ godra marks --wait checkpoint
 ## ライセンス
 
 [MIT](LICENSE) © 2026 Yuki AOI
-
-アイコンの中央の頭部のシルエットは、Godot のロゴ（CC BY 4.0、Andrea Calabrese）を改変したものです。
