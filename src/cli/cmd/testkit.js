@@ -19,7 +19,8 @@ import { runUnit, FRAMEWORKS } from '../../core/testkit-unit.js';
 import { analyze, flakyText } from '../../core/testkit-flaky.js';
 import { buildReport, reportText, DEFAULT_EXCLUDE } from '../../core/testkit-coverage.js';
 import { collectorMain, coverageDir, readJson, startCollector, writeAtomic, writeWrapper } from '../../core/testkit-covrun.js';
-import { collectFile, collectSession, crashesText, logFiles } from '../../core/testkit-crashes.js';
+import { collectFile, collectSession, crashesText, logFiles, splitExitWarnings } from '../../core/testkit-crashes.js';
+import { redactEntries } from '../../core/redact.js';
 import { minimize } from '../../core/testkit-minimize.js';
 import { amber, emerald } from '../format.js';
 
@@ -30,7 +31,8 @@ export const help = [
   '        同じシナリオを何度も流し、失敗率・失敗した step・所要時間のばらつきを出す。1 回でも失敗すれば 1',
   '  coverage start [start の引数…] | report [--all] [--exclude <グロブ>]... [--no-default-exclude] | stop | run <シナリオ…>',
   '        通ったシーン・スクリプト・関数（呼び出し回数）を記録する。行単位は未対応。関数の回数は、coverage で起動したときだけ取れる',
-  '  crashes [ログやフォルダ…] [--limit 10] [--fail]   スクリプトエラー・クラッシュ・ハングを、直前の入力つきで集める（--fail は 1 件でもあれば exit 1）',
+  '  crashes [ログやフォルダ…] [--limit 10] [--fail] [--show-secrets]   スクリプトエラー・クラッシュ・ハングを、直前の入力つきで集める',
+  '        （--fail は 1 件でもあれば exit 1。終了時の定型の警告は別に出し、対象外。key / token などの値は伏せる）',
   '  minimize <シナリオ> [-o out.scenario.json] [--runs N] [--max-tests 200] [--match <正規表現>] [--script-error] [--timeout 5m] [--no-exec] [--force]',
   '        落ちるシナリオの steps を、同じ落ち方をする範囲でできるだけ短くする（ddmin）',
 ];
@@ -218,7 +220,7 @@ async function coverageRun(args) {
   }
   if (projects.size > 1) throw usage('coverage run は、1 つのプロジェクトのシナリオだけをまとめて実行できます');
   const [proj] = projects.values();
-  if (liveOf(proj.id)) throw new GodraError('ALREADY_RUNNING', `${proj.name} は既に起動しています`, { exit: EXIT.CONFLICT, hint: 'godra stop' });
+  if (liveOf(proj.id)) throw new GodraError('ALREADY_RUNNING', `${proj.name} は既に起動しています`, { exit: EXIT.CONFLICT, hint: 'godra stop（coverage start 中なら、godra coverage stop してから）' });
   const p = prepare(proj);
   const c = await startCollector(p.dir);
   const scenarios = [];
@@ -267,7 +269,7 @@ async function coverage(args) {
 // ------------------------------------------------------------ crashes
 
 async function crashes(args) {
-  const { values, positionals } = parse(args, { limit: { type: 'string', default: '10' }, fail: { type: 'boolean' } }, true);
+  const { values, positionals } = parse(args, { limit: { type: 'string', default: '10' }, fail: { type: 'boolean' }, 'show-secrets': { type: 'boolean' } }, true);
   const limit = intOf(values.limit, '--limit', { min: 0, max: 500 });
   let entries;
   let inputsRecorded = false;
@@ -283,10 +285,12 @@ async function crashes(args) {
     entries = r.entries;
     inputsRecorded = r.inputsRecorded;
   }
+  const split = splitExitWarnings(values['show-secrets'] ? entries : redactEntries(entries));
+  entries = split.entries;
   const byKind = {};
   for (const e of entries) byKind[e.kind] = (byKind[e.kind] ?? 0) + e.count;
   if (values.fail && entries.length) process.exitCode = EXIT.GAME;
-  return { data: { ok: entries.length === 0, total: entries.length, byKind, inputsRecorded, entries }, text: crashesText(entries) };
+  return { data: { ok: entries.length === 0, total: entries.length, byKind, inputsRecorded, entries, exitWarnings: split.exitWarnings }, text: crashesText(entries, split.exitWarnings) };
 }
 
 // ------------------------------------------------------------ minimize

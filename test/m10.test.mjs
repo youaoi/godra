@@ -7,6 +7,8 @@ import path from 'node:path';
 import { spawnSync, execFileSync } from 'node:child_process';
 
 const BIN = path.resolve('bin/godra.js');
+// 画面座標 → ウィンドウ座標の換算を試すので、小さいウィンドウ（拡大縮小が効く）で起動する。headless の既定は、プロジェクトの基準サイズ
+const START = ['start', '--frozen', '--resolution', '64x64'];
 const FIXTURE = path.resolve('test/fixtures/scaled');
 const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'godra-m10-')));
 const state = path.join(root, 'state');
@@ -27,7 +29,7 @@ afterEach(() => godra(['stop', '--all', '--force']));
 after(() => { godra(['stop', '--all', '--force']); fs.rmSync(root, { recursive: true, force: true }); });
 
 test('click の既定は画面座標: stretch で拡大されていても、ゲームには指定した座標で届く', () => {
-  assert.equal(godra(['start', '--frozen']).code, 0);
+  assert.equal(godra(START).code, 0);
   const r = godra(['input', 'click', '1000,500', '--then-step', '3']);
   assert.equal(r.code, 0, r.err);
   assert.doesNotMatch(r.out, /warning/);
@@ -36,7 +38,7 @@ test('click の既定は画面座標: stretch で拡大されていても、ゲ�
 });
 
 test('--space window は、渡した値をそのままウィンドウ座標として使う（従来の動き）', () => {
-  assert.equal(godra(['start', '--frozen']).code, 0);
+  assert.equal(godra(START).code, 0);
   assert.equal(godra(['input', 'click', '10,5', '--space', 'window', '--then-step', '3']).code, 0);
   const c = clicks().at(-1);
   // ウィンドウ座標 → 画面座標に戻る。拡大率ぶん大きくなる
@@ -44,7 +46,7 @@ test('--space window は、渡した値をそのままウィンドウ座標と�
 });
 
 test('範囲外の click は、警告つき（エラーにはしない）で、ウィンドウと画面の大きさと拡大率を示す', () => {
-  assert.equal(godra(['start', '--frozen']).code, 0);
+  assert.equal(godra(START).code, 0);
   const r = godra(['input', 'click', '9000,9000', '--then-step', '1']);
   assert.equal(r.code, 0, r.err);
   assert.match(r.out, /warning: click 9000,9000 はウィンドウの外です/);
@@ -76,7 +78,7 @@ test('doctor は godra の版を出す', () => {
 });
 
 test('click_node: ノードの中心を押す（拡大されていても届く）。見えない・無い・Control でないノードは理由つきのエラー、disabled は警告', () => {
-  assert.equal(godra(['start', '--frozen']).code, 0);
+  assert.equal(godra(START).code, 0);
   const presses = () => Number(godra(['exec', 'get_tree().current_scene.presses']).out);
   const r = godra(['input', 'click_node', '/root/Main/Btn', '--then-step', '3']);
   assert.equal(r.code, 0, r.err);
@@ -97,7 +99,7 @@ test('click_node: ノードの中心を押す（拡大されていても届く�
 });
 
 test('click_node は seq からも使える。MCP の kind にもある', async () => {
-  assert.equal(godra(['start', '--frozen']).code, 0);
+  assert.equal(godra(START).code, 0);
   const seq = path.join(root, 'cn.json');
   fs.writeFileSync(seq, JSON.stringify([{ kind: 'click_node', path: '/root/Main/Btn' }]));
   assert.equal(godra(['input', 'seq', seq, '--then-step', '3']).code, 0);

@@ -1,4 +1,5 @@
 import { str, num, bool, f, pos } from '../helpers.js';
+import { uiText } from '../../core/uitext.js';
 
 const strs = (description) => ({ type: 'array', items: { type: 'string' }, description });
 
@@ -33,8 +34,10 @@ export const tools = {
   },
   godra_ui: {
     description: 'いま画面に見えている、操作できる Control の一覧（パス・型・表示テキスト・画面座標の中心と大きさ・disabled・focus）。上に重なって入力を止めているノードは blocked_by（all で表示）',
-    props: { all: bool('隠れているもの・非表示・画面外・mouse_filter=IGNORE も含める'), within: str('このノードの配下だけ'), max: num('最大件数（既定 200）') },
+    props: { all: bool('隠れているもの・非表示・画面外・mouse_filter=IGNORE も含める'), within: str('このノードの配下だけ'), max: num('最大件数（既定 200）'), format: { type: 'string', enum: ['full', 'compact'], description: 'full（既定）: JSON / compact: 1 行 1 Control の要約（短い。output とは一緒に使えません）' } },
+    check: (a) => (a.format === 'compact' && a.output !== undefined && a.output !== 'full' ? 'format: "compact" は、output と一緒に使えません' : null),
     argv: (a) => ['ui', ...(a.all ? ['--all'] : []), ...(a.within ? [f('within', a.within)] : []), ...(a.max !== undefined ? [f('max', a.max)] : [])],
+    present: (result, a) => (a.format === 'compact' ? uiText(result, !!a.all) : result),
   },
   godra_why: {
     description: 'この Control がなぜ押せないか（非表示・親が非表示・disabled・mouse_filter=IGNORE・上に重なる Control・画面外・大きさ 0・SubViewport の中）を、理由の一覧で返す',

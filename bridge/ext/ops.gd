@@ -506,6 +506,42 @@ func _collect_text(n: Node, out: Array) -> void:
 		_collect_text(ch, out)
 
 
+func _visible_controls(n: Node, out: Array) -> void:
+	if n is Control and (n as Control).is_visible_in_tree() and n.get_viewport() == _b.get_tree().root:
+		out.append(n)
+	for ch in n.get_children():
+		_visible_controls(ch, out)
+
+
+# 見えている文字のうち、query に合う候補。exact が真なら完全一致、偽なら部分一致
+func _matches(t: String, query: String, exact: bool) -> bool:
+	if exact:
+		return t == query or t.strip_edges() == query
+	return t.findn(query) >= 0
+
+
+# 重ねた Label・tooltip で指す候補（{node, text, point, by}）。同じ Control は 1 回だけ
+func _alt_candidates(labels: Array, controls: Array, query: String, type: String, scope: Node, by: String, exact: bool) -> Array:
+	var out: Array = []
+	var seen := {}
+	if by == "label":
+		for t in labels:
+			var n: Control = t["target"]
+			if seen.has(n) or not _type_ok(n, type) or not (scope == t["label"] or scope.is_ancestor_of(t["label"]) or scope == n or scope.is_ancestor_of(n)):
+				continue
+			if _matches(t["text"], query, exact):
+				seen[n] = true
+				out.append({"node": n, "text": t["text"], "point": t["center"], "by": by})
+	else:
+		for c in controls:
+			var ctl := c as Control
+			if ctl.mouse_filter == Control.MOUSE_FILTER_IGNORE or ctl.tooltip_text == "" or not _type_ok(ctl, type):
+				continue
+			if _matches(ctl.tooltip_text, query, exact):
+				out.append({"node": ctl, "text": ctl.tooltip_text, "point": null, "by": by})
+	return out
+
+
 func _press(id, args: Dictionary) -> void:
 	var query := str(args.get("text", ""))
 	var type := str(args.get("type", ""))
@@ -527,20 +563,38 @@ func _press(id, args: Dictionary) -> void:
 		if not _type_ok(n, type) or (type == "" and (n as Control).mouse_filter == Control.MOUSE_FILTER_IGNORE):
 			continue
 		var t := _text_of(n)
-		if t == query or t.strip_edges() == query:
-			exact.append(n)
-		elif t.findn(query) >= 0:
-			partial.append(n)
+		if _matches(t, query, true):
+			exact.append({"node": n, "text": t, "point": null, "by": "text"})
+		elif _matches(t, query, false):
+			partial.append({"node": n, "text": t, "point": null, "by": "text"})
 	var list: Array = exact if not exact.is_empty() else partial
+	var labels: Array = []
+	if list.is_empty():
+		# Control の文字に無ければ、重ねた Label の文字と tooltip で探す（完全一致 → 部分一致、Label → tooltip）
+		var ui = _b._ext_cmds.get("ui_list")
+		if ui != null:
+			labels = ui.label_targets(_b)
+		var controls: Array = []
+		_visible_controls(_b.get_tree().root if within == "" else scope, controls)
+		for attempt in [["label", true], ["tooltip", true], ["label", false], ["tooltip", false]]:
+			list = _alt_candidates(labels, controls, query, type, scope, attempt[0], attempt[1])
+			if not list.is_empty():
+				break
 	if list.is_empty():
 		var seen: Array = []
+		var shown: Array = []
 		for n in all:
+			shown.append("\"%s\"(%s)" % [_text_of(n).replace("\n", " "), n.get_class()])
+		for t in labels:
+			if scope == t["target"] or scope.is_ancestor_of(t["target"]):
+				shown.append("\"%s\"(%s に重ねた Label)" % [(t["text"] as String).replace("\n", " "), (t["target"] as Node).get_class()])
+		for x in shown:
 			if seen.size() >= 20:
 				seen.append("…")
 				break
-			seen.append("\"%s\"(%s)" % [_text_of(n).replace("\n", " "), n.get_class()])
+			seen.append(x)
 		return _b._err(id, "NOT_FOUND", "表示テキスト \"%s\" の押せる Control が見つかりません%s" % [query, "（--type %s）" % type if type != "" else ""], "見えているテキスト: %s" % (", ".join(seen) if not seen.is_empty() else "（なし）"))
-	var pick: Node = null
+	var pick: Dictionary = {}
 	if index >= 0:
 		if index >= list.size():
 			return _b._err(id, "BAD_ARGS", "--index %d は範囲外です（候補は %d 個）" % [index, list.size()])
@@ -548,27 +602,37 @@ func _press(id, args: Dictionary) -> void:
 	elif list.size() > 1:
 		var lines: Array = []
 		for i in list.size():
-			lines.append("  [%d] %s (%s) \"%s\"" % [i, (list[i] as Node).get_path(), (list[i] as Node).get_class(), _text_of(list[i]).replace("\n", " ")])
+			var node: Node = list[i]["node"]
+			lines.append("  [%d] %s (%s) \"%s\"" % [i, node.get_path(), node.get_class(), (list[i]["text"] as String).replace("\n", " ")])
 		return _b._err(id, "AMBIGUOUS", "表示テキスト \"%s\" の候補が %d 個あります:\n%s" % [query, list.size(), "\n".join(lines)], "--index N で選ぶか、--type / --within で絞ってください")
 	else:
 		pick = list[0]
-	var c := pick as Control
+	var c := pick["node"] as Control
 	var warnings: Array = []
 	if c is BaseButton and (c as BaseButton).disabled:
 		warnings.append("%s は disabled です（押しても反応しません）" % c.get_path())
-	var center: Vector2 = _b.get_tree().root.get_final_transform() * (c.get_global_transform_with_canvas() * (c.size / 2.0))
-	var wsz := Vector2(_b.get_tree().root.size)
-	if center.x < 0.0 or center.y < 0.0 or center.x > wsz.x or center.y > wsz.y:
-		warnings.append("%s の中心はウィンドウの外です" % c.get_path())
+	var spec: Dictionary = {"kind": "click_node", "path": str(c.get_path())}
+	if pick["point"] != null:
+		# 重ねた Label で指したときは、その Label の中心を押す（利用者がその文字を押すのと同じ）
+		var p: Vector2 = pick["point"]
+		spec = {"kind": "click", "x": p.x, "y": p.y, "space": "viewport"}
+	else:
+		var center: Vector2 = _b.get_tree().root.get_final_transform() * (c.get_global_transform_with_canvas() * (c.size / 2.0))
+		var wsz := Vector2(_b.get_tree().root.size)
+		if center.x < 0.0 or center.y < 0.0 or center.x > wsz.x or center.y > wsz.y:
+			warnings.append("%s の中心はウィンドウの外です" % c.get_path())
 	var before: int = _b._queue.size()
-	_b._queue_input(STEP_ID, {"events": [{"kind": "click_node", "path": str(c.get_path())}]})
+	_b._queue_input(STEP_ID, {"events": [spec]})
 	var queued: int = _b._queue.size() - before
 	if queued == 0:
 		return _b._err(id, "PRESS_FAILED", "%s を押す入力を積めませんでした" % c.get_path())
-	_b._send({"id": id, "ok": true, "result": {
-		"path": str(c.get_path()), "type": c.get_class(), "text": _text_of(c), "matches": list.size(),
+	var result := {
+		"path": str(c.get_path()), "type": c.get_class(), "text": pick["text"], "matches": list.size(),
 		"queued": queued, "frozen": _b.get_tree().paused, "warnings": warnings,
-	}})
+	}
+	if pick["by"] != "text":
+		result["matched_by"] = pick["by"]
+	_b._send({"id": id, "ok": true, "result": result})
 
 
 # ---------------------------------------------------------------- monkey

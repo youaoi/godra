@@ -1,0 +1,8 @@
+{
+  "commands": {
+    "dx_state": { "exec": false },
+    "dx_marks": { "exec": false },
+    "dx_complete": { "exec": false },
+    "plugin_list": { "exec": false }
+  }
+}

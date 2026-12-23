@@ -65,9 +65,11 @@ godra store store.scenario.json --locales ja,en --sizes 1290x2796 -o store/
 | `offscreen` | error | 画面の外にはみ出している |
 | `clipped` | error | 親の `clip_contents` で切れている |
 | `outside_parent` | warn | 親の矩形からはみ出している |
-| `overlap` | warn | 兄弟と重なっている（文字どうし、または文字の上に描かれる兄弟） |
+| `overlap` | warn | 兄弟と重なっている（文字どうし、または文字の上に描かれる兄弟）。ボタン（`BaseButton`）と、`mouse_filter = IGNORE` の `Label` の重なりは、文字を重ねる意図した配置として数えません（`--strict` で数えます） |
 | `outside_safe_area` | warn | `--safe-area` の外 |
 | `scrollable` | info | スクロールすれば読める |
+
+`--locales` は `TranslationServer` の翻訳を切り替えます。翻訳が 1 つも読み込まれていないプロジェクト（独自の i18n を使うゲームなど）では表示が変わらないので、そのことを `note:`（`--json` は `notes`）で知らせます。翻訳を読み込んでいても `tr()` を通さずに文字を出すゲームは、検出できません。
 
 限界: 判定は矩形の比較なので、意図した重なりも出ます。いとこ（親が違うノード）どうしの重なりは調べません。ScrollContainer の中は、はみ出しを調べません。`ItemList` / `Tree` / `TabBar` の項目の文字は対象外です。
 

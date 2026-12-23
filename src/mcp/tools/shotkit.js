@@ -44,8 +44,8 @@ export const tools = {
   },
   godra_textcheck: {
     description: '文字の切れ・画面や親からのはみ出し・兄弟との重なりを調べる（headless でも可）。sizes / locales / themes で組み合わせごとに調べられる',
-    props: { within: str('このノードの中だけ'), ...dims, failOnIssue: bool('問題があればエラーにする') },
-    argv: (a) => ['textcheck', ...(a.within ? [f('within', a.within)] : []), ...dimArgs(a), ...(a.failOnIssue ? ['--fail-on-issue'] : [])],
+    props: { within: str('このノードの中だけ'), ...dims, strict: bool('ボタンに重ねた Label も overlap に数える'), failOnIssue: bool('問題があればエラーにする') },
+    argv: (a) => ['textcheck', ...(a.within ? [f('within', a.within)] : []), ...dimArgs(a), ...(a.strict ? ['--strict'] : []), ...(a.failOnIssue ? ['--fail-on-issue'] : [])],
   },
   godra_demo: {
     description: 'シナリオを再生しながら撮って、GIF / MP4 / 連番 PNG にする。exec 系の step は GODRA_MCP_ALLOW_EXEC=1 のときだけ',

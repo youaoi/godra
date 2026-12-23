@@ -8,7 +8,8 @@ import { NAME_RE, recordingStatus, startRecording, stopRecording } from '../../c
 
 export const help = [
   '  run <scenario.json> [--keep] [--artifacts <dir>] [--timeout 5m] [--no-exec]   シナリオ（godra の step の列）を実行する。全部成功なら exit 0、失敗なら 1',
-  '        start と stop も自動で行う（--keep で stop しない）。失敗したら、--artifacts にログと ps を残す。--no-exec は exec 系の step を拒否し、start に --no-exec を足す',
+  '        シナリオの最上位に "start" キーがあるときは、start と stop も自動で行う（--keep で stop しない。steps の中の start は警告し、終わりに止める）。',
+  '        失敗したら、--artifacts にログと ps を残す。--no-exec は exec 系の step を拒否し、start に --no-exec を足す',
   '  record start [--name <名前>] | stop [<out.json>] [--force] | status   操作を記録し、シナリオ JSON に書き出す（既定の出力先は ./<名前>.scenario.json）',
   '        記録するのは input / step / freeze / thaw / exec / expect / shot など。exec の本文はファイルにそのまま残る',
 ];

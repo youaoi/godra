@@ -1,0 +1,14 @@
+config_version=5
+
+[application]
+
+config/name="godra-dx"
+run/main_scene="res://main.tscn"
+config/features=PackedStringArray("4.7")
+
+[input]
+
+jump={
+"deadzone": 0.5,
+"events": []
+}

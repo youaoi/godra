@@ -13,6 +13,8 @@ import { findGodot, isolatedEnv, runImport, startTimeOf } from '../core/godot.js
 import { inject, retract } from '../core/inject.js';
 import { isAlive, readSession, writeJsonAtomic, writeSession } from '../core/session.js';
 import { markReady, release } from '../core/gui.js';
+import { autoPrune, rotateLog } from '../core/ops2-prune.js';
+import { nativeStack, procStat, stallSampler } from '../core/ops2-hang.js';
 
 export async function supervise(arg) {
   // 引数は ps に見えるので、パラメータは 0600 のファイルで受け取って、読んだらすぐ消す
@@ -60,6 +62,9 @@ export async function supervise(arg) {
   let lastActivity = Date.now();
   let ttlTimer = null;
   let recordOnExit = false; // 正常に stop されたときだけ、シナリオの実行時間を記録する
+  let rotateTimer = null;
+  const stackFile = path.join(sdir, 'native-stack.txt');
+  const stacks = stallSampler(stackFile, () => nativeStack(godot.pid)); // 「止まり」は hb.changedAt で見分ける
 
   // exec.log は 0600。大きくなりすぎたら 1 世代だけ残して入れ替える
   const execLog = (line) => {
@@ -73,6 +78,7 @@ export async function supervise(arg) {
   const cleanup = () => {
     clearInterval(hangTimer);
     clearInterval(ttlTimer);
+    clearInterval(rotateTimer);
     if (p.gui) { try { release(p.id, { record: recordOnExit && !hung }); } catch { /* 無視 */ } }
     try { udp?.close(); } catch { /* 無視 */ }
     try { ctl?.close(); } catch { /* 無視 */ }
@@ -124,7 +130,7 @@ export async function supervise(arg) {
       if (typeof m !== 'object' || m === null || m.t !== token || !Number.isFinite(m.f)) return; // 認証前に届くので、形を確かめる
       if (Date.now() - hb.beatAt > 3000) hb.changedAt = Date.now(); // 心拍が途切れていた（スリープ復帰など）。止まっていた時間は数えない
       const now = Date.now();
-      if (m.f !== hb.frames) hb = { frames: m.f, changedAt: now, beatAt: now };
+      if (m.f !== hb.frames || m.p !== hb.beats) hb = { frames: m.f, beats: m.p, changedAt: now, beatAt: now };
       else hb.beatAt = now;
     });
     udp.on('error', () => { /* 心拍が届かないだけ。止めない */ });
@@ -194,7 +200,9 @@ export async function supervise(arg) {
             await declareHung();
             return reject(hungError());
           }
-          reject(Object.assign(new Error(`${cmd} が ${timeoutMs}ms 以内に返りませんでした`), { code: 'TIMEOUT', exit: EXIT.TIMEOUT }));
+          // SIGSTOP やデバッガで止められていると、心拍も届かないので HUNG にはならない。理由を添える
+          const hint = procStat(godot.pid)?.stopped ? `Godot（pid ${godot.pid}）は停止しています（SIGSTOP やデバッガ）。kill -CONT ${godot.pid} で再開できます` : undefined;
+          reject(Object.assign(new Error(`${cmd} が ${timeoutMs}ms 以内に返りませんでした`), { code: 'TIMEOUT', exit: EXIT.TIMEOUT, hint }));
         }, timeoutMs);
         pending.set(id, { resolve, reject, timer });
         bridge.send(JSON.stringify({ id, cmd, args }));
@@ -209,6 +217,7 @@ export async function supervise(arg) {
       return hangPromise;
     }
     async function doDeclareHung() {
+      const stall = hb.changedAt; // 今回の固まり
       const stalled = Math.round(stalledMs() / 1000);
       let cpu = '?';
       try { cpu = execFileSync('ps', ['-o', '%cpu=', '-p', String(godot.pid)]).toString().trim(); } catch { /* 無視 */ }
@@ -231,7 +240,10 @@ export async function supervise(arg) {
         message: `メインスレッドが ${stalled} 秒以上止まっています（CPU ${cpu}%）${where ? ` at ${where}` : ''}`,
         where, stalled, cpu,
       };
-      fs.writeFileSync(path.join(sdir, 'hang-report.txt'), `HUNG: ${hung.message}\nlast command: ${JSON.stringify(lastCmd)}\nframes: ${hb.frames}\n\n--- godot.log (末尾)\n${log}\n`);
+      // 固まりの途中で取っておいた、全スレッドのネイティブのスタック（macOS の sample など）
+      const sampled = stacks.read(stall);
+      const native = sampled ? `\n--- native stack（固まっている間に取得）\n${sampled}\n` : '';
+      fs.writeFileSync(path.join(sdir, 'hang-report.txt'), `HUNG: ${hung.message}\nlast command: ${JSON.stringify(lastCmd)}\nframes: ${hb.frames}\n\n--- godot.log (末尾)\n${log}\n${native}`);
       writeTombstone({ reason: 'HUNG', message: hung.message, hint: `レポート: ${path.join(sdir, 'hang-report.txt')}` });
       for (const [, w] of pending) { clearTimeout(w.timer); w.reject(hungError()); }
       pending.clear();
@@ -252,13 +264,15 @@ export async function supervise(arg) {
 
     // --- 注入して Godot を起動
     inject({ projectDir: p.projectDir, bridgeDir: path.join(packageRoot(), 'bridge'), sessionId: p.id, journalFile, mergeOverride: !!p.mergeOverride });
-    const out = fs.openSync(logFile, 'w');
+    // 追記モードで開く（ローテーションで空にしたあと、先頭から続けて書けるように）
+    for (const f of [logFile, `${logFile}.1`, path.join(sdir, 'log.jsonl'), path.join(sdir, 'log.jsonl.1'), stackFile]) fs.rmSync(f, { force: true });
+    const out = fs.openSync(logFile, 'a');
     const display = p.gui
       ? ['--audio-driver', 'Dummy', ...(process.platform === 'darwin' ? ['--display-driver', 'macos'] : []), '--resolution', p.resolution || '960x540', '--position', p.position || '40,40']
       : ['--headless'];
     const args = [...display, ...(p.realtime ? [] : ['--fixed-fps', '60']), '--path', p.projectDir, ...(p.scene ? [p.scene] : []), ...(p.userArgs?.length ? ['--', ...p.userArgs] : [])];
     godot = spawn(godotPath, args, {
-      env: { ...env, GODRA_URL: `ws://127.0.0.1:${port}`, GODRA_TOKEN: token, GODRA_SESSION: p.id, GODRA_HB_PORT: String(hbPort), GODRA_FIXED_FPS: p.realtime ? '0' : '60', GODRA_FROZEN: p.frozen ? '1' : '0' },
+      env: { ...env, GODRA_URL: `ws://127.0.0.1:${port}`, GODRA_TOKEN: token, GODRA_SESSION: p.id, GODRA_HB_PORT: String(hbPort), GODRA_LOG_JSON: path.join(sdir, 'log.jsonl'), GODRA_FIXED_FPS: p.realtime ? '0' : '60', GODRA_FROZEN: p.frozen ? '1' : '0', GODRA_HEADLESS_SIZE: p.gui ? '' : p.resolution || '' },
       stdio: ['ignore', out, out],
     });
     fs.closeSync(out);
@@ -267,7 +281,7 @@ export async function supervise(arg) {
     sock = socketPath(p.id);
     writeSession(p.id, {
       id: p.id, name: p.name, project: p.projectDir, pid: process.pid, godotPid: godot.pid,
-      mode: p.gui ? 'gui' : 'headless', git: p.git, godotStart: startTimeOf(godot.pid), ports: { ws: port, hb: hbPort }, status: 'starting', startedAt: new Date().toISOString(), sock, godot: godotPath,
+      mode: p.gui ? 'gui' : 'headless', realtime: !!p.realtime, git: p.git, godotStart: startTimeOf(godot.pid), ports: { ws: port, hb: hbPort }, status: 'starting', startedAt: new Date().toISOString(), sock, godot: godotPath,
     });
 
     godot.on('exit', (code, signal) => {
@@ -333,6 +347,11 @@ export async function supervise(arg) {
     const handlers = {
       ping: async () => ({ pong: true }),
       info: async () => readSession(p.id),
+      // hang-check 用。ゲームには何も送らない（送ると、固まりの判定でゲームを止めうる）
+      health: async () => ({
+        ready, frames: hb.frames, beatAgeMs: hb.beatAt ? Date.now() - hb.beatAt : null, frameAgeMs: hb.beatAt ? Date.now() - hb.changedAt : null,
+        hangAfterMs: p.hangAfterMs, pending: pending.size, lastCommand: lastCmd?.cmd ?? null, connected: !!bridge,
+      }),
       state: async (a) => forward('state', a),
       find: async (a) => forward('find', a),
       freeze: async (a) => forward('freeze', a),
@@ -416,6 +435,8 @@ export async function supervise(arg) {
       clearTimeout(startTimer);
       if (p.hangAfterMs > 0) {
         hangTimer = setInterval(() => {
+          // 判定の半分まで止まったら、生きているうちにネイティブのスタックを取っておく（判定そのものは遅らせない）
+          if (!hung && p.hangAfterMs >= 4000 && stalledMs() >= p.hangAfterMs / 2) stacks.start(hb.changedAt);
           if (!hung && stalledMs() >= p.hangAfterMs) declareHung();
         }, 500);
       }
@@ -431,6 +452,8 @@ export async function supervise(arg) {
       if (p.gui) markReady(p.id);
       const s = writeSession(p.id, { status: 'ready', scene: msg.scene });
       finish({ ok: true, session: s });
+      rotateTimer = setInterval(() => rotateLog(logFile), 2000);
+      setImmediate(() => { try { autoPrune(); } catch (e) { process.stderr.write(`auto clean: ${e.message}\n`); } });
     }
   } catch (e) {
     fail(e.code ?? 'INTERNAL', e.message, e.exit ?? EXIT.GAME, e.hint);

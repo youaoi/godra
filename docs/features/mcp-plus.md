@@ -95,7 +95,7 @@ CLI の動きは変わりません（exec のサンドボックスは、MCP か�
 
 ### godra_ui / godra_act — 見て、動かす
 
-`godra_ui`（既存）で、操作できるものの一覧と画面座標を見て、`godra_act` で動かします。
+`godra_ui`（既存）で、操作できるものの一覧と画面座標を見て、`godra_act` で動かします。`godra_ui { "format": "compact" }` は、CLI の `ui` と同じ 1 行 1 Control の要約を返します（既定の `full` は JSON。`output` とは一緒に使えません）。
 
 ```jsonc
 godra_act { "do": "遊ぶを押す" }
@@ -106,9 +106,9 @@ godra_act { "target": "/root/Main/Play", "action": "long_press", "thenStep": "60
 ```
 
 - **`do`** で読めるのは、決まった形だけです: 「X を押す / クリック / タップ / 選ぶ」「X を長押し」「X をダブルクリック」「X に Y と入力」、`press X`、`long press X`、`double click X`、`type Y into X`。推測はせず、読めなければ `DO_UNREADABLE` です。
-- **`target`** は、表示テキスト → プレースホルダ・ツールチップ・ノード名 の順に、完全一致 → 部分一致で探します。全角・半角と大文字・小文字は区別しません。いちばん強く一致したものだけが候補です（「遊ぶ」は「友だちと遊ぶ」に勝ちます）。
+- **`target`** は、表示テキスト（ボタンに重ねた Label の文字も含む） → プレースホルダ・ツールチップ・ノード名 の順に、完全一致 → 部分一致で探します。全角・半角と大文字・小文字は区別しません。いちばん強く一致したものだけが候補です（「遊ぶ」は「友だちと遊ぶ」に勝ちます）。
 - **`role`**: `button` `checkbox` `select` `textbox` `slider` `spinbox` `tab` `list`。**`action`**: `press` `double_click` `long_press` `hover` `type` `scroll_up` `scroll_down`。
-- **凍結中は、届くまで自動で進めます**（`press` で 4 フレーム）。進める量は `thenStep` で変えられます。
+- **凍結中は、届くまで自動で進めます**（`press` で 4 フレーム）。進める量は `thenStep` で変えられます。`thenStep`（`godra_input` / `godra_input_seq` / `godra_press` / `godra_type_into` も同じ）は、`"30f"` / `"500ms"` の文字列のほか、数値（フレーム数）でも渡せます。
 - 結果の `changes` に、操作の前後で現れた・消えた・変わったもの（`text` `value` `disabled` `focus` の `[前, 後]`）が入ります。
 
 操作しなかったときは `isError` で、次の一手に要るものを返します。
@@ -165,6 +165,8 @@ godra_ab { "a": "/repo", "b": "/repo-wt1",
 godra_state { "path": "/root", "depth": 5, "output": "summary" }   // 件数と、種類ごとの数、見本 3 件
 godra_state { "path": "/root/Main", "depth": 3, "output": "changes" } // 前回の同じ呼び出しとの差分だけ
 ```
+
+`godra_state` の `depth` は `path` と一緒に指定します。`path` が無いと watch グループの状態を返すので、`depth` を指定するとエラーになります（`max` は watch の件数の上限として使います）。
 
 `output` は `godra_state` `godra_find` `godra_ui` `godra_physics` `godra_audio` `godra_timers` `godra_perf` `godra_ps` で使えます。
 

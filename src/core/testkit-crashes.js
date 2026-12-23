@@ -1,6 +1,7 @@
 // godra crashes: ログと出来事の記録から、スクリプトエラー・クラッシュ・ハングを集めて、直前の入力と一緒に出す（純粋な解析とファイルの読み取り）。
 import fs from 'node:fs';
 import path from 'node:path';
+import { attachDumps, readDumps, stateText } from './debug-dump.js';
 
 const AT = /^\s*at:\s*(.*?)\s*\((res:\/\/[^():]+|[^()]+):(\d+)\)\s*$/;
 const FRAME = /^\s*\[\d+\]\s*(.+)$/;
@@ -15,6 +16,16 @@ function tidy(e) {
     if (m) { e.func = m[1]; e.file = m[2]; e.line = Number(m[3]); }
   }
   return e;
+}
+
+// エンジンが終了時に出す、定型の後片付けの警告
+const EXIT_NOISE = /(still in use|exist) at exit|\bleaked at exit|(were|was) leaked|never freed/i;
+// ゲームの push_error などと区別する（GDScript の場所が無いものだけ）
+const isExitWarning = (e) => e.kind === 'error' && EXIT_NOISE.test(e.message)
+  && !(e.location ?? '').startsWith('res://') && !e.backtrace.length && !/^push_(error|warning)$/.test(e.func ?? '');
+
+export function splitExitWarnings(list) {
+  return { entries: list.filter((e) => !isExitWarning(e)), exitWarnings: list.filter(isExitWarning) };
 }
 
 // godot.log（の形のテキスト）→ 出来事の配列 { kind, message, file, line, func, backtrace }
@@ -32,6 +43,14 @@ export function parseLog(text) {
   };
   for (let i = 0; i < lines.length; i++) {
     const l = lines[i];
+    // 終了時の警告（ObjectDB の leak など）は WARNING で出るので、それだけ拾う
+    const warn = /^WARNING:\s*(.*)$/.exec(l);
+    if (warn && EXIT_NOISE.test(warn[1])) {
+      const at = AT.exec(lines[i + 1] ?? '');
+      if (at && (at[1] === 'push_warning' || at[2].startsWith('res://'))) continue; // ゲームが出した警告
+      out.push({ kind: 'error', message: warn[1], file: at?.[2] ?? null, line: at ? Number(at[3]) : null, func: at?.[1] ?? null, backtrace: [] });
+      continue;
+    }
     const head = /^(SCRIPT ERROR|USER SCRIPT ERROR|USER ERROR|ERROR):\s*(.*)$/.exec(l);
     if (head) {
       const e = { kind: head[1].includes('SCRIPT') ? 'script_error' : 'error', message: head[2], file: null, line: null, func: null, backtrace: [] };
@@ -129,7 +148,9 @@ export function collect({ source, log = '', events = [], tombstone = null, hangR
 }
 
 export function collectSession(dir, opts = {}) {
-  const log = readTail(path.join(dir, 'godot.log'));
+  // 大きくなって切り替わった分（godot.log.1）も、続けて読む。行の途中で切り替わるので、間には何も足さない
+  const parts = ['godot.log.1', 'godot.log'].map((f) => readTail(path.join(dir, f))).filter((x) => x !== null);
+  const log = parts.length ? parts.join('') : null;
   const events = read(path.join(dir, 'events.jsonl'));
   if (log === null && events === null) return null;
   let tombstone = null;
@@ -141,7 +162,7 @@ export function collectSession(dir, opts = {}) {
     if (fs.statSync(h).mtimeMs >= fs.statSync(path.join(dir, 'godot.log')).mtimeMs - 1000) hang = read(h);
   } catch { /* 無い */ }
   return {
-    entries: collect({ source: dir, log: log ?? '', events: parseEvents(events ?? ''), tombstone, hangReport: hang, ...opts }),
+    entries: attachDumps(collect({ source: dir, log: log ?? '', events: parseEvents(events ?? ''), tombstone, hangReport: hang, ...opts }), readDumps(dir, log), dir),
     inputsRecorded: events !== null,
   };
 }
@@ -169,13 +190,15 @@ export function logFiles(target) {
 
 const KIND = { crash: 'クラッシュ', hang: 'ハング', script_error: 'スクリプトエラー', error: 'エラー' };
 
-export function crashesText(entries) {
-  if (!entries.length) return '（エラー・クラッシュ・ハングはありません）';
+export function crashesText(entries, exitWarnings = []) {
+  const tail = exitWarnings.length ? ['終了時の警告（エラーには数えません）:', ...exitWarnings.map((e) => `  ${e.count > 1 ? `×${e.count} ` : ''}${e.message}`)] : [];
+  if (!entries.length) return ['（エラー・クラッシュ・ハングはありません）', ...tail].join('\n');
   const out = [];
   for (const e of entries) {
     out.push(`${KIND[e.kind]}${e.count > 1 ? ` ×${e.count}` : ''}: ${e.message}${e.location && !e.message.includes(e.location) ? `  (${e.location})` : ''}`);
     for (const f of e.backtrace.slice(0, 5)) out.push(`    ${f}`);
     if (e.inputs.length) out.push('  直前の入力:', ...e.inputs.slice(-5).map((i) => `    f=${i.frame} ${i.input}`));
+    if (e.state) out.push(...stateText(e.state));
   }
-  return out.join('\n');
+  return [...out, ...tail].join('\n');
 }

@@ -22,6 +22,10 @@ var _last_ran := false         # 直前の process が凍結されずに回っ�
 var _it := 0                   # 起動から数えたイテレーションの数（凍結中も含む）
 var _journal = null            # 操作の記録と再生（bridge/ext/time.gd）。on_event / on_command / on_pause / on_tick を持つ
 var _busy := false             # 再生中。凍結中でも待たずに回す
+var _at_break := false         # デバッガで止まっている（bridge/ext/debug.gd が立てる）
+var _break_beats := 0          # 止まっている間に受け側から届いた知らせの数（心拍の別スレッドも読む）
+var _handling = null           # いま処理している要求の id（exec の途中で止まったときに、すぐ返事をするため）
+var _rearm := false            # ステップ実行の続きを、このフレームの終わりから数え直す
 
 
 # exec のエラーを集めるロガー
@@ -59,6 +63,7 @@ func _enter_tree() -> void:
 	var fps_env := OS.get_environment("GODRA_FIXED_FPS")
 	_fps = int(fps_env) if fps_env != "" else 0
 	Input.use_accumulated_input = false
+	_size_headless()
 	if OS.get_environment("GODRA_FROZEN") == "1":
 		get_tree().paused = true
 	_pace()
@@ -72,6 +77,19 @@ func _enter_tree() -> void:
 	if hb_port != "":
 		_hb_thread = Thread.new()
 		_hb_thread.start(_hb_loop.bind(int(hb_port), OS.get_environment("GODRA_TOKEN")))
+
+
+# headless のルートウィンドウは、プロジェクトの設定に関係なく 64x64 になる（レイアウトと座標が実機と変わる）。
+# --resolution、無ければプロジェクトの基準サイズに合わせる。ほかの autoload やシーンの _ready より前に済ませる
+func _size_headless() -> void:
+	if DisplayServer.get_name() != "headless":
+		return
+	var size := Vector2i(int(ProjectSettings.get_setting("display/window/size/viewport_width", 0)), int(ProjectSettings.get_setting("display/window/size/viewport_height", 0)))
+	var wanted := OS.get_environment("GODRA_HEADLESS_SIZE").split("x", false)
+	if wanted.size() == 2:
+		size = Vector2i(int(wanted[0]), int(wanted[1]))
+	if size.x > 0 and size.y > 0:
+		get_tree().root.size = size
 
 
 # 拡張: bridge/ext/*.gd。各スクリプトは const COMMANDS := ["cmd", …] と func handle(b, id, cmd: String, args: Dictionary) -> void を持つ。
@@ -114,7 +132,9 @@ func _hb_loop(port: int, token: String) -> void:
 	var udp := PacketPeerUDP.new()
 	udp.set_dest_address("127.0.0.1", port)
 	while not _hb_stop:
-		var msg := JSON.stringify({"t": token, "f": Engine.get_process_frames(), "ms": Time.get_ticks_msec()})
+		# デバッガで止まっている間はフレームが進まないので、受け側からの知らせの数（p）も送る。
+		# 受け側が消えて再開したあとは増えないので、本当の固まりは、固まりと分かる
+		var msg := JSON.stringify({"t": token, "f": Engine.get_process_frames(), "p": _break_beats, "ms": Time.get_ticks_msec()})
 		udp.put_packet(msg.to_utf8_buffer())
 		OS.delay_msec(250)
 
@@ -127,8 +147,20 @@ func _send(msg: Dictionary) -> void:
 		push_error("godra: 応答を送れません（%d）" % err)
 
 
+func _say_hello() -> void:
+	if _said_hello:
+		return
+	_said_hello = true
+	_send({"ev": "hello", "token": OS.get_environment("GODRA_TOKEN"), "proto": PROTO,
+		"godot": Engine.get_version_info()["string"],
+		"headless": DisplayServer.get_name() == "headless"})
+
+
 func _process(_delta: float) -> void:
 	# ブリッジは autoload なので、毎フレーム、ゲームのノードより先に process される。
+	# 止まっている間は、ここは回らない。回っているのに立ったままなら、受け側が消えて「再開した」が届かなかった
+	if _at_break and _ext_cmds.has("reload"):
+		_ext_cmds["reload"]._on_resumed()
 	_ws.poll()
 	var completed := _last_ran  # 直前のフレームは、凍結されずにゲームが 1 回進んだ
 	if completed:
@@ -136,11 +168,7 @@ func _process(_delta: float) -> void:
 	_it += 1
 	match _ws.get_ready_state():
 		WebSocketPeer.STATE_OPEN:
-			if not _said_hello:
-				_said_hello = true
-				_send({"ev": "hello", "token": OS.get_environment("GODRA_TOKEN"), "proto": PROTO,
-					"godot": Engine.get_version_info()["string"],
-					"headless": DisplayServer.get_name() == "headless"})
+			_say_hello()
 			if not _said_ready and Engine.get_process_frames() >= 1 and get_tree().current_scene != null:
 				_said_ready = true
 				_send({"ev": "ready", "scene": get_tree().current_scene.scene_file_path})
@@ -160,6 +188,12 @@ func _process(_delta: float) -> void:
 	# --fixed-fps のときは Engine.max_fps が効かない。凍結中に CPU を食い続けないよう、自分で待つ。
 	if get_tree().paused and _step.is_empty() and not _busy:
 		OS.delay_msec(90)
+	if _rearm:
+		_rearm = false
+		if get_tree().paused and _step.is_empty():
+			EngineDebugger.send_message("godra:idle", [])  # 凍結中。ゲームの行は、もう動かない
+		else:
+			EngineDebugger.set_lines_left(1)  # この関数の最後に置く。次に動く行（ゲームのスクリプト）で止まる
 
 
 # godra が時間を止める・動かすときは、必ずここを通す（再生のために記録する）
@@ -174,6 +208,7 @@ func _handle(text: String) -> void:
 	if typeof(req) != TYPE_DICTIONARY or not req.has("id"):
 		return
 	var id = req["id"]
+	_handling = id
 	var args: Dictionary = req.get("args", {})
 	if _journal != null:
 		_journal.on_command(self, str(req.get("cmd", "")), args)
@@ -221,6 +256,7 @@ func _handle(text: String) -> void:
 				_ext_cmds[cname].handle(self, id, cname, args)
 			else:
 				_send({"id": id, "ok": false, "error": {"code": "UNKNOWN_CMD", "message": "未対応のコマンド: %s" % cname}})
+	_handling = null
 
 
 # ---------------------------------------------------------------- state
