@@ -1,5 +1,5 @@
 // 操作系の新 tool（wait_for / emit / call / type_into / press / monkey）。CLI の src/cli/cmd/ops.js を呼ぶだけ。
-import { str, num, bool, f, pos } from '../helpers.js';
+import { str, num, bool, f, pos, amount } from '../helpers.js';
 
 const argList = (a) => (a.args ?? []).map((x) => f('arg', x));
 
@@ -33,13 +33,13 @@ export const tools = {
   },
   godra_type_into: {
     description: 'LineEdit / TextEdit にフォーカスして、文字を入力する（日本語も可）。凍結中は step で届く（thenStep で続けて進められる）',
-    props: { path: str('LineEdit / TextEdit のパス'), text: str('入力する文字列'), submit: bool('最後に Enter を押す'), clear: bool('先に全部消す'), thenStep: str('送ったあとに進める量（例 2f）') },
+    props: { path: str('LineEdit / TextEdit のパス'), text: str('入力する文字列'), submit: bool('最後に Enter を押す'), clear: bool('先に全部消す'), thenStep: amount('送ったあとに進める量（例 2f。数値はフレーム数）') },
     required: ['path', 'text'],
     argv: (a) => ['type_into', ...(a.submit ? ['--submit'] : []), ...(a.clear ? ['--clear'] : []), ...(a.thenStep ? [f('then-step', a.thenStep)] : []), pos(a.path), pos(a.text)],
   },
   godra_press: {
-    description: '画面に見えている Control を、表示テキスト（text）で探して、その中心を押す。複数見つかれば AMBIGUOUS（候補を列挙）、見つからなければ NOT_FOUND（見えているテキストの一覧つき）',
-    props: { text: str('表示テキスト（完全一致が優先、なければ部分一致）'), type: str('ノード型で絞る（例 Button）'), index: num('候補が複数あるときの番号（0 から）'), within: str('このノードの下だけ探す'), thenStep: str('送ったあとに進める量（例 2f）') },
+    description: '画面に見えている Control を、表示テキスト（text。無ければ重ねた Label や tooltip）で探して、その中心を押す。複数見つかれば AMBIGUOUS（候補を列挙）、見つからなければ NOT_FOUND（見えているテキストの一覧つき）',
+    props: { text: str('表示テキスト（完全一致が優先、なければ部分一致）'), type: str('ノード型で絞る（例 Button）'), index: num('候補が複数あるときの番号（0 から）'), within: str('このノードの下だけ探す'), thenStep: amount('送ったあとに進める量（例 2f。数値はフレーム数）') },
     required: ['text'],
     argv: (a) => ['press', ...(a.type ? [f('type', a.type)] : []), ...(a.index !== undefined ? [f('index', a.index)] : []), ...(a.within ? [f('within', a.within)] : []), ...(a.thenStep ? [f('then-step', a.thenStep)] : []), pos(a.text)],
   },

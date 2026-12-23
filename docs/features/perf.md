@@ -46,6 +46,8 @@ godra userdir --diff          # 追加 (+)・変更 (~)・削除 (-)。テキス
 - 読むのは、そのセッションの `user://` の中だけです。symlink はたどりません。
 - `logs/` `shader_cache/` `vulkan/` は除きます（`--all` で含める。範囲は `--snapshot` のときに決まります）。
 - 内容の差分は、UTF-8 で 128KB 以下（合計 8MB まで）のファイルだけです。JSON は整形してから比べます。
+- キー名（または ConfigFile のセクション名）に `key` `token` `secret` `password` `passwd` `auth` `credential` を含む値は、`<redacted>` にして出します（比較は元の値で行うので、秘密だけの変化も行に出ます）。`--show-secrets` でそのまま出します。
+  名前で判断するので、`keycode` や `author` のような値も伏せます。名前に出ない秘密は残ります。
 - 基準は `<state>/userdir/<セッション id>/baseline.json`（0600）に、テキストの内容も含めて保存します。`--data shared` では、実データの写しがここに残ります。
 - セッションを止めたあとでも `--diff` できます（終了時の保存も見えます）。
 
@@ -56,6 +58,8 @@ godra loads --start    # 記録を始める
 godra loads --log      # どの res:// が、何フレーム後に読み込まれたか
 godra loads --stop     # 見て、記録をやめる
 ```
+
+`--log` の表示は、同じ時刻・同じリソースの行を `×N` にまとめます（`--json` の `loads` は、まとめません）。
 
 `ResourceLoader` の先頭に、道を書き留めるだけのローダーを足して記録します（`--start` するまで、何も足しません）。取れない範囲:
 

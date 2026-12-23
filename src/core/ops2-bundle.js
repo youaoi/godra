@@ -9,6 +9,7 @@ import { dataHome, packageRoot, sessionDir } from './paths.js';
 import { ctlRequest } from './ctl.js';
 import { psRows } from './fleet.js';
 import { procStat } from './ops2-hang.js';
+import { redactText, redactValues } from './redact.js';
 
 const MAX_LOG = 4 * 1024 * 1024;
 const MAX_USERDATA = 100 * 1024 * 1024;
@@ -66,7 +67,7 @@ function userFiles(dir, rel = '', out = []) {
 }
 
 // 返すのは { files: [{name, data}], manifest }
-export async function collect({ proj, session, includeUserdata = false, shot = true }) {
+export async function collect({ proj, session, includeUserdata = false, shot = true, showSecrets = false }) {
   const dir = sessionDir(proj.id);
   const files = [];
   const skipped = [];
@@ -74,22 +75,31 @@ export async function collect({ proj, session, includeUserdata = false, shot = t
   const add = (name, data) => files.push({ name, data });
   const text = (name, data) => add(name, redactPaths(data));
   const json = (name, v) => text(name, `${JSON.stringify(v, null, 2)}\n`);
+  // 秘密らしい名前の値を伏せる（ログと user:// の中身と state）
+  const clean = (s) => (showSecrets ? s : redactText(s));
+  const cleanFile = (buf) => {
+    if (showSecrets || buf.includes(0)) return buf; // バイナリは、そのまま
+    let s;
+    try { s = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(buf); } catch { return buf; }
+    const out = redactText(s);
+    return out === s ? buf : Buffer.from(out);
+  };
 
   for (const f of ['godot.log', 'godot.log.1', 'log.jsonl', 'log.jsonl.1', 'supervisor.log', 'import.log', 'native-stack.txt', 'hang-check-stack.txt', 'last-exit.json']) {
     const b = read(path.join(dir, f));
-    if (b) text(`logs/${f}`, tail(b, MAX_LOG).toString('utf8'));
+    if (b) text(`logs/${f}`, clean(tail(b, MAX_LOG).toString('utf8')));
   }
   const hang = read(path.join(dir, 'hang-report.txt'));
-  if (hang) text('logs/hang-report.txt', includeUserdata ? hang.toString('utf8') : hang.toString('utf8').replace(/^last command: .*$/m, 'last command: <redacted>'));
+  if (hang) text('logs/hang-report.txt', clean(includeUserdata ? hang.toString('utf8') : hang.toString('utf8').replace(/^last command: .*$/m, 'last command: <redacted>')));
   if (files.length) warnings.push('ログには、ゲームが print した内容がそのまま入っています。添付の前に確かめてください');
 
   if (includeUserdata) {
     const b = read(path.join(dir, 'exec.log'));
-    if (b) text('logs/exec.log', tail(b, MAX_LOG).toString('utf8'));
+    if (b) text('logs/exec.log', clean(tail(b, MAX_LOG).toString('utf8')));
   } else skipped.push('exec.log（実行した式）');
 
   const rec = read(path.join(dir, 'record.jsonl'));
-  if (rec) text('input/record.jsonl', `${includeUserdata ? rec.toString('utf8') : redactSteps(rec.toString('utf8'))}\n`);
+  if (rec) text('input/record.jsonl', `${clean(includeUserdata ? rec.toString('utf8') : redactSteps(rec.toString('utf8')))}\n`);
 
   const env = {
     godra: JSON.parse(fs.readFileSync(path.join(packageRoot(), 'package.json'), 'utf8')).version,
@@ -110,7 +120,8 @@ export async function collect({ proj, session, includeUserdata = false, shot = t
     const alive = health && !procStat(session.godotPid)?.stopped && health.beatAgeMs !== null && health.beatAgeMs < 2000 && health.frameAgeMs < 2000;
     if (alive) {
       const state = await ask('state', { path: '/root', fields: [], depth: 8, max: 500, timeoutMs: 5000 }, 'state');
-      if (state) json('state.json', includeUserdata ? state : redactState(state, 'root'));
+      const shown = state && (includeUserdata ? state : redactState(state, 'root'));
+      if (state) json('state.json', showSecrets ? shown : redactValues(shown));
       const input = await ask('input_log', { redact: !includeUserdata, timeoutMs: 5000 }, 'input');
       if (input) json('input/input.json', input);
       if (shot && session.mode === 'gui') {
@@ -141,9 +152,10 @@ export async function collect({ proj, session, includeUserdata = false, shot = t
       const size = fs.statSync(f.path).size;
       if (total + size > MAX_USERDATA) { warnings.push(`user data が大きすぎるので、途中で打ち切りました（${MAX_USERDATA / 1024 / 1024}MB まで）`); break; }
       total += size;
-      add(`userdata/${f.rel}`, fs.readFileSync(f.path));
+      add(`userdata/${f.rel}`, cleanFile(fs.readFileSync(f.path)));
     }
     warnings.push('user data・打った文字・式が、そのまま入っています。渡す相手を確かめてください');
+    if (!showSecrets) warnings.push('秘密らしい名前（key / token / password など）の値は伏せました（--show-secrets でそのまま入れる）。名前で分からない秘密と、バイナリの中身は残ります');
   } else skipped.push('user:// の中身、打った文字、画面の文字（--include-userdata で入れる）');
 
   const manifest = { godra: env.godra, createdAt: new Date().toISOString(), project: proj.name, includeUserdata, files: files.map((f) => f.name), skipped, warnings };

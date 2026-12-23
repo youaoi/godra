@@ -105,6 +105,9 @@ godra press 'OK' --index 1
 見えている Control（自分と親がすべて visible）から、`text` プロパティで探して、その中心を押します（`click_node` と同じ入力を積みます）。
 
 - 完全一致（前後の空白は無視）が優先で、なければ部分一致（大文字小文字を区別しない）。
+- どの Control の文字にも一致しないときは、次の順に探します（結果の `matched_by` に `label` / `tooltip` が入ります）。Label の完全一致 → tooltip の完全一致 → Label の部分一致 → tooltip の部分一致。
+  - **Label**: ボタンが文字を持たず、重ねた Label が名前を出している作りのためのものです。Label の中心で実際に入力を受ける Control（ボタンや入力欄、`_gui_input` / `gui_input` を持つ Control）があるときだけ、Label の中心を押します。
+    受け手が無い Label（見出しなど）は、押さずに `NOT_FOUND` です。`_input` で座標を自分で判定するゲームの Label も、対象外です。
 - 既定では、マウスを受けない Control（`mouse_filter=IGNORE`。Label など）は対象にしません。`--type` を付けると、型だけで絞ります。
 - 複数あれば `AMBIGUOUS`（exit 2）。候補を `[0] /path (Type) "text"` で列挙するので、`--index N`（0 から）、`--type`、`--within` で選びます。
 - 無ければ `NOT_FOUND`。見えているテキストの一覧が hint に入ります。隠れているもの（`visible_in_tree` でない）は対象外です。
@@ -139,4 +142,5 @@ godra monkey --seed 7 --duration 30s --keys Space,Enter --only-buttons --out seq
 
 - 凍結中の `type_into` / `press` / `monkey` の入力は、`input` と同じ仕組み（`_queue`）で積むので、進めるのは `step`（または `--then-step`、`wait_for`）です。
   `monkey` と `wait_for` は、自分でフレームを進めます。
-- headless の既定のウィンドウは 64x64 です。座標は `godra state` と同じ画面（ビューポート）座標なので、`stretch` の設定があるプロジェクトでも、そのまま届きます。
+- headless のルートウィンドウは、`start --resolution WxH`、無指定ならプロジェクトの `display/window/size/viewport_width` / `viewport_height` の大きさにします（Godot の headless は、そのままだと 64x64 です）。座標は `godra state` と同じ画面（ビューポート）座標で、`stretch` の設定があるプロジェクトでは、実機の基準サイズと同じ配置になります。
+- headless の `thaw` は、`--realtime` を付けずに起動したセッションでは、実時間より速く進みます（固定 fps を上限なしで回すので、CPU を使い切ります）。実時間で進めたいときは `godra start --realtime` です。`thaw` は、この条件のときに 1 行の hint を出します（`--json` は `hint`）。

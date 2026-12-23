@@ -124,7 +124,8 @@ async function runScen(o, runs) {
     const r = await runCli(['start', ...startArgs(o)], o.env, o.proj.dir);
     if (r.code !== 0) throw cliError(r, '起動');
   }
-  const r = await runScenario(o.file, { env: o.env, keep: true, noExec: o.noExec, sessionNoExec: true, timeoutMs: o.timeoutMs });
+  // シナリオがプロジェクトの外にあっても、cwd（または -s）のプロジェクトで流す
+  const r = await runScenario(o.file, { env: o.env, keep: true, noExec: o.noExec, sessionNoExec: true, timeoutMs: o.timeoutMs, projectDir: o.proj.dir });
   if (!r.ok) throw new GodraError('SCENARIO_FAILED', `シナリオが失敗しました: ${r.error}`, { exit: EXIT.GAME, hint: r.steps.at(-1)?.err });
   const s = readSession(o.proj.id);
   if (!s) throw usage('シナリオの途中でセッションが終わっています', '最後まで動いたままのシナリオを指定してください（stop を入れない）');

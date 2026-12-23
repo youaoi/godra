@@ -227,7 +227,8 @@ async function runOne(sc, ctx) {
   const base = { name: sc.name, file: sc.rel, skipped: false, flaky: false, attempts: 0, retriedFailures: [] };
   // 先に検証する。不正なシナリオは、実行せず失敗として見せる（再試行もしない）
   try {
-    mod.loadScenario(sc.file);
+    const warnings = mod.loadScenario(sc.file)?.warnings ?? [];
+    if (warnings.length) base.warnings = warnings;
   } catch (e) {
     return { ...base, ok: false, attempts: 1, durationMs: 0, error: e.message, steps: [], artifacts: [], failedStep: null };
   }

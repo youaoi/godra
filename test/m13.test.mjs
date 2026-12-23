@@ -7,6 +7,8 @@ import path from 'node:path';
 import { spawn, spawnSync, execFileSync } from 'node:child_process';
 
 const BIN = path.resolve('bin/godra.js');
+// 画面座標 → ウィンドウ座標の換算を試すので、小さいウィンドウ（拡大縮小が効く）で起動する。headless の既定は、プロジェクトの基準サイズ
+const START = ['start', '--frozen', '--resolution', '64x64'];
 const FIXTURE = path.resolve('test/fixtures/input-kinds');
 const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'godra-m13-')));
 const state = path.join(root, 'state');
@@ -44,7 +46,7 @@ before(() => {
   }
   const pg = path.join(B, 'project.godot');
   fs.writeFileSync(pg, fs.readFileSync(pg, 'utf8').replace('"expand"', '"keep"'));
-  assert.equal(godra(['start', '--frozen']).code, 0);
+  assert.equal(godra(START).code, 0);
 });
 after(() => { godra(['stop', '--all', '--force']); fs.rmSync(root, { recursive: true, force: true }); });
 
@@ -432,7 +434,7 @@ test('MCP: godra_input と godra_input_seq から、新しい種類を送れる�
 });
 
 test('レターボックス（aspect=keep、ウィンドウ座標に平行移動が入る）でも、座標・relative・SubViewport が正しい', () => {
-  assert.equal(godra(['start', '--frozen'], B).code, 0);
+  assert.equal(godra(START, B).code, 0);
   try {
     const t = exec('get_tree().root.get_final_transform().origin.y', B);
     assert.ok(t > 1, `平行移動がある: ${t}`);

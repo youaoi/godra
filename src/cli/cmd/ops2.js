@@ -28,7 +28,8 @@ export const help = [
   '        フレーム番号・レベル・発生元つきのログ',
   '  node add <親のパス> <クラス> [--name N] [--set k=v]... | node rm <パス> [--force] | node set <パス> k=v...',
   '        ノードを足す・消す・値を変える（--no-exec でも使える。script やリソースは変えられない）',
-  '  bundle -o bug.zip [--include-userdata] [--no-shot] [--force]   バグ報告に添付する 1 ファイル（打った文字と user:// は既定で入れない）',
+  '  bundle -o bug.zip [--include-userdata] [--no-shot] [--show-secrets] [--force]',
+  '        バグ報告に添付する 1 ファイル（打った文字と user:// は既定で入れない。key / token / password などの値は伏せる）',
   '  prune [--dry-run] [--days N] [--snapshot-days N]   止まったセッションの古いログ・画像・スナップショットを消す（start の後に 1 日 1 回、自動でも動く）',
 ];
 
@@ -324,14 +325,14 @@ async function node(args) {
 // ------------------------------------------------------------ bundle / prune
 
 async function bundle(args) {
-  const { values } = parse(args, { o: { type: 'string', short: 'o' }, 'include-userdata': { type: 'boolean' }, 'no-shot': { type: 'boolean' }, force: { type: 'boolean' } });
+  const { values } = parse(args, { o: { type: 'string', short: 'o' }, 'include-userdata': { type: 'boolean' }, 'no-shot': { type: 'boolean' }, force: { type: 'boolean' }, 'show-secrets': { type: 'boolean' } });
   if (!values.o) throw usage('godra bundle -o bug.zip');
   const out = path.resolve(values.o);
   if (fs.existsSync(out) && !values.force) throw new GodraError('EXISTS', `既にあります: ${out}`, { exit: EXIT.CONFLICT, hint: '--force で上書きします' });
   if (!fs.existsSync(path.dirname(out))) throw usage(`${path.dirname(out)} がありません`);
   const proj = target(values);
   if (!fs.existsSync(sessionDir(proj.id))) throw new GodraError('NO_SESSION', `${proj.name} の記録がありません`, { exit: EXIT.NO_SESSION, hint: 'godra start' });
-  const { files: list, manifest } = await collect({ proj, session: liveOrNull(proj.id), includeUserdata: !!values['include-userdata'], shot: !values['no-shot'] });
+  const { files: list, manifest } = await collect({ proj, session: liveOrNull(proj.id), includeUserdata: !!values['include-userdata'], shot: !values['no-shot'], showSecrets: !!values['show-secrets'] });
   const buf = zip(list);
   fs.writeFileSync(out, buf, { mode: 0o600 });
   fs.chmodSync(out, 0o600);

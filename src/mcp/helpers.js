@@ -9,6 +9,8 @@ export const str = (description) => ({ type: 'string', description });
 export const num = (description) => ({ type: 'number', description }); // 0 以上の整数だけ
 export const float = (description) => ({ type: 'number', description, fraction: true }); // 0 以上の小数も受ける
 export const bool = (description) => ({ type: 'boolean', description });
+// 進める量: "5f" / "500ms" の文字列。数値はフレーム数（CLI の --then-step 90 と同じ）
+export const amount = (description) => ({ type: 'string', description, alsoNumber: true });
 // 値は --name=値 の形で渡す（'-' で始まる値がオプションに誤読されない）。位置引数は pos() で包み、'--' の後ろに回す。
 export const f = (name, v) => `--${name}=${v}`;
 export const pos = (v) => ({ pos: String(v) });

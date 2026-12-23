@@ -46,12 +46,13 @@ MCP からは `godra_run`（`file`、`keep`、`artifacts`）と `godra_record`�
 | `godra` | 形式の版。`1` だけ |
 | `name` | 名前。省くとファイル名（`.scenario.json` / `.json` を除く） |
 | `description` | 説明（任意） |
-| `start` | `godra start` の引数（文字列の配列）。`true` は引数なしの start。省くと start しない（既に動いているセッションを使う） |
+| `start` | `godra start` の引数（文字列の配列）。`true` は引数なしの start。省くと start しない（既に動いているセッションを使う）。起動は、`steps` ではなくここに書く |
 | `steps` | step の配列。各要素は、godra の argv（コマンド名から始まる文字列の配列）か、`{ name?, argv, allowFail? }` |
 | `stop` | 終わりに `godra stop` するか。省くと、`start` を書いたときだけ止める（自分で起動したものだけ片付ける） |
 
 - step は、godra の CLI をサブプロセスで呼びます。CLI にあるコマンドは、すべて書けます（`record` が出力するのも、同じ形）。
 - **相対パス**（`--seed seed`、`shot -o out.png`、`exec -f probe.gd`、基準画像など）は、**シナリオファイルのあるフォルダ**が基準です。step は、そのフォルダを cwd にして動きます。プロジェクトは、そのフォルダから上へ `project.godot` を探して決まるので、シナリオはプロジェクトの中に置きます。
+- `steps` の中に `["start", …]` があると、警告します（結果の `warnings`、テキストの `warning:`、`godra test` の「警告」）。そのシナリオが起動したセッションは、`run` の終わりに止めます（`"stop": false` と `--keep` は残します）。途中の再起動のための `start` は、そのままでかまいません。
 - step が失敗する（exit 0 以外）と、そこで止まります（`allowFail: true` の step を除く）。失敗しても、`start` したものは**必ず `stop` します**（普通の stop が通らなければ `--force`）。
 - シナリオの中では、`run` / `mcp` / `record` は呼べません（入れ子やブロックを避けるため）。
 - 未知のキーや、型の違いは、`USAGE`（exit 2）で、どこが悪いかを知らせます（`loadScenario` が検証します）。タイポで step が黙って無視されることはありません。

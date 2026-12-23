@@ -62,6 +62,7 @@ func _enter_tree() -> void:
 	var fps_env := OS.get_environment("GODRA_FIXED_FPS")
 	_fps = int(fps_env) if fps_env != "" else 0
 	Input.use_accumulated_input = false
+	_size_headless()
 	if OS.get_environment("GODRA_FROZEN") == "1":
 		get_tree().paused = true
 	_pace()
@@ -75,6 +76,19 @@ func _enter_tree() -> void:
 	if hb_port != "":
 		_hb_thread = Thread.new()
 		_hb_thread.start(_hb_loop.bind(int(hb_port), OS.get_environment("GODRA_TOKEN")))
+
+
+# headless のルートウィンドウは、プロジェクトの設定に関係なく 64x64 になる（レイアウトと座標が実機と変わる）。
+# --resolution、無ければプロジェクトの基準サイズに合わせる。ほかの autoload やシーンの _ready より前に済ませる
+func _size_headless() -> void:
+	if DisplayServer.get_name() != "headless":
+		return
+	var size := Vector2i(int(ProjectSettings.get_setting("display/window/size/viewport_width", 0)), int(ProjectSettings.get_setting("display/window/size/viewport_height", 0)))
+	var wanted := OS.get_environment("GODRA_HEADLESS_SIZE").split("x", false)
+	if wanted.size() == 2:
+		size = Vector2i(int(wanted[0]), int(wanted[1]))
+	if size.x > 0 and size.y > 0:
+		get_tree().root.size = size
 
 
 # 拡張: bridge/ext/*.gd。各スクリプトは const COMMANDS := ["cmd", …] と func handle(b, id, cmd: String, args: Dictionary) -> void を持つ。

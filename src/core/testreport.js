@@ -106,6 +106,11 @@ export function consoleText(results, summary) {
     out.push('', 'フレーキー（再実行で成功）');
     for (const r of flaky) out.push(`  ~ ${r.name}  (${r.file})  ${r.attempts} 回目で成功`);
   }
+  const warned = results.filter((r) => r.warnings?.length);
+  if (warned.length) {
+    out.push('', '警告');
+    for (const r of warned) out.push(...r.warnings.map((w) => `  ${r.name}: ${w}`));
+  }
   out.push('', summaryLine(summary));
   return out.join('\n');
 }

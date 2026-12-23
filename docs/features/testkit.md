@@ -4,7 +4,7 @@
 godra unit [--framework gut|gdunit4|auto] [--dir res://test] [--junit out.xml] [--tap] [--timeout 10m] [-- ランナーへの引数]
 godra flaky <シナリオ…> [--runs 10] [--jobs M] [--no-exec]
 godra coverage start [start の引数…] | report | stop | run <シナリオ…>
-godra crashes [ログやフォルダ…] [--limit 10] [--fail]
+godra crashes [ログやフォルダ…] [--limit 10] [--fail] [--show-secrets]
 godra minimize <シナリオ> [-o out.scenario.json] [--runs N] [--max-tests 200] [--match <正規表現>] [--script-error]
 ```
 
@@ -59,7 +59,7 @@ godra minimize <シナリオ> [-o out.scenario.json] [--runs N] [--max-tests 200
 
 - 関数の回数は **起動のときにデバッガをつなぐ** 必要があります。動いているゲームには、あとから足せません。
   `godra coverage start`（起動中なら `--restart`）か、`godra coverage run <シナリオ…>` を使います。
-- `run` は、`start` を持つシナリオを順に流して、まとめて 1 つの結果にします。`--all` で呼ばれた関数の回数も出します。
+- `run` は、`start` を持つシナリオを順に流して、まとめて 1 つの結果にします。`coverage start` のセッションが動いていると `ALREADY_RUNNING` なので、`godra coverage stop` してから実行します。`--all` で呼ばれた関数の回数も出します。
 - 除外は `addons/**` `test/**` `tests/**` が既定です。`--exclude <グロブ>` で足し、`--no-default-exclude` で外します。
 - supervisor とブリッジ本体は変えていません。`--godot` に「デバッガの引数を足して本物の Godot を呼ぶシェルスクリプト」を渡し、
   受け側（別プロセス、`127.0.0.1` のみ）を立てます。ブレークポイントを `bridge.gd` の `_enter_tree` と終了の行に置いて、
@@ -73,6 +73,10 @@ godra minimize <シナリオ> [-o out.scenario.json] [--runs N] [--max-tests 200
 いまの（または直前の）セッションから、`godot.log`（クラッシュダンプを含む）、`last-exit.json`、`hang-report.txt`、
 `events.jsonl` を読んで、同じ内容はまとめて出します。引数にログのファイルやフォルダ（`godra-artifacts` など）を渡すこともできます
 （その場合、直前の入力はありません）。
+
+- エンジンが終了時に出す定型の後片付けの警告（`... resources still in use at exit`、`... leaked at exit`（`DummyTexture`、`ObjectDB instances` など）など）は、エラーに数えず、**終了時の警告** として別に出します（`--json` は `exitWarnings`。`ok` / `total` / `--fail` の対象外）。
+  GDScript の場所やバックトレースがあるもの（ゲーム自身の `push_error`）は、エラーのままです。
+- メッセージと、止まった時点の変数のうち、名前が `key` `token` `secret` `password` `passwd` `auth` `credential` を含むものの値は `<redacted>` にします（`--show-secrets` で出します）。
 
 `events.jsonl` は、ブリッジ拡張 `testkit_events` が、届いた入力と出たエラーを起きた順に書くものです。
 

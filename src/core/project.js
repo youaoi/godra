@@ -5,7 +5,9 @@ import { GodraError, EXIT } from './errors.js';
 import { projectId } from './paths.js';
 
 // cwd から上へ project.godot を探す（git のトップまで。なければファイルシステムの根まで）。
-export function findProject(startDir = process.cwd()) {
+export function findProject(dir0) {
+  // 場所の指定が無いときは cwd。シナリオの step は、cwd（シナリオの置き場所）ではなく、指定されたプロジェクトを使う（determinism）
+  const startDir = dir0 ?? (process.env.GODRA_SCENARIO_PROJECT || process.cwd());
   let top = null;
   try {
     top = execFileSync('git', ['rev-parse', '--show-toplevel'], { cwd: startDir, stdio: ['ignore', 'pipe', 'ignore'] })
