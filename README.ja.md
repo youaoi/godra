@@ -23,7 +23,7 @@
 
 ## ステータス
 
-0.3.0 です。[docs/design.md](docs/design.md) のマイルストーン M0〜M4 と、[docs/features/](docs/features/) で説明している機能を実装し、macOS と Godot 4.7 で開発とテストをしています。npm に `@youaoi/godra` として公開しています（コマンド名は `godra` のままです）。
+0.5.0 です。[docs/design.md](docs/design.md) のマイルストーン M0〜M4 と、[docs/features/](docs/features/) で説明している機能を実装し、macOS と Godot 4.7 で開発とテストをしています。npm に `@youaoi/godra` として公開しています（コマンド名は `godra` のままです）。
 
 ## クイックスタート
 
@@ -48,11 +48,13 @@ godra data export ./seed          # 隔離した HOME（user:// を含む）を�
 godra start --seed ./seed         # 毎回、このコピーのきれいな複製から始まります
 ```
 
-`input click x,y` の座標は、**画面（ビューポート）座標**です。`godra state` が返す数値（`global_position` や `size`）と同じなので、そのまま使えます。headless のウィンドウは 64×64 と小さく、ゲームは基準解像度に引き伸ばされるため、godra がウィンドウのピクセルに換算して注入します。ノードのパスで押す `input click_node /root/Main/PlayButton` もあります。Control の中心を押すので、座標を調べて換算する必要がありません（ノードが無い、見えない、`CanvasItem` でない、SubViewport の中にある場合は、理由つきのエラーになります。disabled のときは警告が出ます）。ウィンドウのピクセルをそのまま渡したいときは `--space window` を使います。座標がウィンドウの外に出ると `warning:` の行が出ます。
+`input click x,y` の座標は、**画面（ビューポート）座標**です。`godra state` が返す数値（`global_position` や `size`）と同じなので、そのまま使えます。ウィンドウとゲームの基準解像度が違う（stretch がある）場合に備えて、godra がウィンドウのピクセルに換算して注入します。headless の画面の大きさは、`--resolution`、無ければプロジェクトの基準サイズです。ノードのパスで押す `input click_node /root/Main/PlayButton` もあります。Control の中心を押すので、座標を調べて換算する必要がありません（ノードが無い、見えない、`CanvasItem` でない、SubViewport の中にある場合は、理由つきのエラーになります。disabled のときは警告が出ます）。ウィンドウのピクセルをそのまま渡したいときは `--space window` を使います。座標がウィンドウの外に出ると `warning:` の行が出ます。
 
 シードは OS ごとに別物で、ゲームの個人データを含むことがあります。リポジトリには入れないでください。`--seed` は、既定の `--data isolated` でだけ使えます。
 
 全コマンドは `godra --help`、不調のときは `godra doctor` を見てください。`godra mcp` は、同じコマンドを stdio の MCP サーバーとして公開します。
+
+`userdir --diff`、`bundle`、`crashes` は、秘密らしい名前（`key`、`token`、`password` など）の値を伏せます。`--show-secrets` で表示できます。
 
 godra がプロジェクトに足したものは、残りません。`override.cfg` とブリッジのシンボリックリンクは、ゲームが hello を返すまでしか存在せず、godra 自身のファイルが `git status` に出ることもありません。ただし、次の 2 点に注意してください。
 
@@ -120,6 +122,39 @@ godra worktree rm feat/x
 ```
 
 `ps`、ラベル、`start --share-cache`、`worktree new` / `rm`、セッション数・CPU・メモリの上限、GUI の複数同時（`GODRA_MAX_GUI`）: [parallel.md](docs/features/parallel.md)
+
+### デバッグ
+
+```sh
+godra debug start --frozen --break res://player.gd:42
+godra step 60                  # ブレークポイントで止まります（PAUSED_AT_BREAKPOINT）
+godra locals && godra stepover && godra continue
+godra reload                   # 変わったスクリプト・シーン・リソースを差し替えます
+```
+
+`debug start` / `break` / `continue` / `stepover`・`stepin`・`stepout` / `locals` / `--break-on-error` / `reload`: [debug.md](docs/features/debug.md)。デバッガは起動のときにだけつなげます。条件付きのブレークポイントと値の監視はありません。Windows と C# は対象外です。
+
+### 運用
+
+```sh
+godra profile run 3s
+godra leaks --watch 30s
+godra log-query --level error
+godra bundle -o bug.zip
+```
+
+`profile` / `leaks` / `hang-check` / `log-query` / `node add|rm|set` / `bundle` / `prune` と、`godot.log` のローテーション: [ops2.md](docs/features/ops2.md)。自動の掃除は既定で無効です（`GODRA_AUTO_CLEAN=1` で有効になります）。
+
+### 開発体験
+
+```sh
+godra init --sdk                         # godra.toml、CI の workflow、smoke シナリオ、ゲーム側の SDK
+godra --profile ci start                 # strict | dev | ci
+source <(godra completion zsh)
+godra marks --wait checkpoint
+```
+
+`init`、`godra.toml`、プロファイル、シェル補完、プロジェクトのプラグイン、ゲーム側の SDK（`Godra.mark` / `Godra.hook`。`marks` / `hook` で読み出し・呼び出し）: [dx.md](docs/features/dx.md)。`godra.toml` は、`GODRA_TRUST_PROJECT=1` を指定しない限り、安全側の設定を緩められません。
 
 ## 安全性
 
