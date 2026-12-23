@@ -1,4 +1,4 @@
-import { str, num, bool, f, pos, allowExec } from '../helpers.js';
+import { str, num, float, bool, f, pos, allowExec } from '../helpers.js';
 
 const strs = (description) => ({ type: 'array', items: { type: 'string' }, description });
 const safe = () => (allowExec() ? [] : ['--no-exec']); // 記録やシナリオに exec が含まれるものは、ALLOW_EXEC が無ければ断る
@@ -17,7 +17,7 @@ export const tools = {
   },
   godra_speed: {
     description: 'ゲームの速度の倍率（Engine.time_scale）と物理 tick。引数なしで現在値',
-    props: { scale: num('倍率（0 より大きく 100 以下）'), physicsTicks: num('物理 tick（毎秒）'), fine: bool('倍率に合わせて tick を増やし、物理の 1 歩の長さを保つ'), reset: bool('起動時の値に戻す') },
+    props: { scale: float('倍率（0 より大きく 100 以下）'), physicsTicks: num('物理 tick（毎秒）'), fine: bool('倍率に合わせて tick を増やし、物理の 1 歩の長さを保つ'), reset: bool('起動時の値に戻す') },
     argv: (a) => ['speed', ...opt('physics-ticks', a.physicsTicks), ...(a.fine ? ['--fine'] : []), ...(a.reset ? ['--reset'] : []), ...(a.scale === undefined ? [] : [pos(a.scale)])],
   },
   godra_determinism: {

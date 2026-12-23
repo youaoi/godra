@@ -55,13 +55,26 @@ class _Peer extends MultiplayerPeerExtension:
 			return
 		if lost:
 			delay += maxf(2.0 * float(cfg["latency"]), 50.0)   # 届く保証のある送り方では、失われたぶんは再送で遅れる
-		var at := maxf(t, float(cfg["cut_until"])) + delay
-		if e["mode"] != MultiplayerPeer.TRANSFER_MODE_UNRELIABLE:
-			var key := "%s:%d:%d:%d" % [dir, e["peer"], e["ch"], e["mode"]]
+		e["t"] = t
+		e["delay"] = delay
+		e["key"] = "" if e["mode"] == MultiplayerPeer.TRANSFER_MODE_UNRELIABLE else "%s:%d:%d:%d" % [dir, e["peer"], e["ch"], e["mode"]]
+		_schedule(e)
+		q.append(e)
+
+	func _schedule(e: Dictionary) -> void:
+		var at := maxf(float(e["t"]), float(cfg["cut_until"])) + float(e["delay"])
+		var key: String = e["key"]
+		if key != "":
 			at = maxf(at, float(last_at.get(key, 0.0)))
 			last_at[key] = at
 		e["at"] = at
-		q.append(e)
+
+	# 遮断を解いた（短くした）とき: 前の遮断の終わりを元にした時刻（期間なしなら INF）が残るので、待っているものを決め直す。
+	# last_at も、待っているものだけから作り直す（順番は、積んだ順のまま）
+	func reschedule() -> void:
+		last_at.clear()
+		for e in inbox + outbox:
+			_schedule(e)
 
 	func _take_due(q: Array) -> Array:
 		var t := now()
@@ -231,7 +244,12 @@ func handle(b, id, cmd: String, args: Dictionary) -> void:
 			if args.has("cutMs"):
 				var ms := float(args["cutMs"])
 				var t: float = b._clock * 1000.0 / b._fps if b._fps > 0 else float(Time.get_ticks_msec())
-				c["cut_until"] = 0.0 if ms == 0.0 else (INF if ms < 0.0 else t + ms)
+				var until := 0.0 if ms == 0.0 else (INF if ms < 0.0 else t + ms)
+				var shorter: bool = until < float(c["cut_until"])
+				c["cut_until"] = until
+				var cut_mp := _mp(path)
+				if shorter and cut_mp != null and cut_mp.multiplayer_peer is _Peer:
+					(cut_mp.multiplayer_peer as _Peer).reschedule()
 			b._send({"id": id, "ok": true, "result": _info(path)})
 		"net_disconnect":
 			var mp := _mp(path)

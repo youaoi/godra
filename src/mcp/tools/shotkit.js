@@ -21,6 +21,7 @@ export const tools = {
     description: '画面に、操作できる Control の矩形と名前を重ねて撮る（--gui のセッションのみ）。画像を返す。wireframe を指定すると SVG を書き出す（headless でも可）',
     props: { all: bool('隠れた Control も含める'), allNodes: bool('描画されるノード全部'), noLabel: bool('名前を描かない'), wireframe: str('SVG の出力先（画像は返さない）') },
     image: true,
+    textOnly: (a) => !!a.wireframe, // SVG を書くだけ。画像として添えず、path もそのまま返す
     argv: (a, tmp) => ['annotate', ...(a.wireframe ? [f('wireframe', a.wireframe)] : [f('o', tmp)]), ...(a.all ? ['--all'] : []), ...(a.allNodes ? ['--all-nodes'] : []), ...(a.noLabel ? ['--no-label'] : [])],
   },
   godra_color: {

@@ -146,8 +146,8 @@ export function validate(t, args, props = { ...t.props, cwd }) {
       if (!ok) return `${k} は ${d.items === 'object' ? 'オブジェクト' : '文字列'}の配列です`;
     } else if (d.type === 'object') {
       if (typeof v !== 'object' || v === null || Array.isArray(v)) return `${k} はオブジェクトです`;
-    } else if (typeof v !== d.type || (d.type === 'number' && (!Number.isInteger(v) || v < 0))) {
-      return `${k} は ${d.type === 'number' ? '0 以上の整数' : d.type} です`;
+    } else if (typeof v !== d.type || (d.type === 'number' && (v < 0 || !(d.fraction ? Number.isFinite(v) : Number.isInteger(v))))) {
+      return `${k} は ${d.type === 'number' ? (d.fraction ? '0 以上の数' : '0 以上の整数') : d.type} です`;
     }
     if (typeof v === 'string' && (v.includes('\0') || v.length > 100_000)) return `${k} の値が不正です`;
     if (d.enum && !d.enum.includes(v)) return `${k} は ${d.enum.join(' | ')} のどれかです`;
@@ -185,7 +185,7 @@ async function execTool(name, args = {}) {
   };
   if (t.run) return t.run(args, { cli, cwd: dir, invoke: execTool, store, journal, limit: limitOf(args) });
   if (name === 'godra_exec' && sandboxed()) return sandboxEval(args.code, dir);
-  if (!t.image) return cli(t.argv(args), { stdin: t.stdin?.(args) });
+  if (!t.image || t.textOnly?.(args)) return cli(t.argv(args), { stdin: t.stdin?.(args) }); // textOnly: この引数では画像を作らない
   return shot(t, args, cli);
 }
 

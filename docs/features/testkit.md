@@ -22,6 +22,7 @@ godra minimize <シナリオ> [-o out.scenario.json] [--runs N] [--max-tests 200
 | gdUnit4 | `addons/gdUnit4/bin/GdUnitCmdTool.gd` | `-d --ignore-error-breaks -s … --ignoreHeadlessMode --continue -a <dir> -rd … -rc 1` |
 
 - 結果は JUnit XML から読み、`godra test` と同じ形（`total` `passed` `failed` `results[]`）にそろえます。`--junit` `--tap` も使えます。
+  GUT の `junit_xml_timestamp` が有効で、ファイル名に時刻が付いても読みます。
 - ユーザーデータは、`godra start` の既定と同じ隔離した場所です（実データには触れません）。`.godot` が無ければ、先に `--import` します。
 - 読めないテストファイル（Parse Error）は、ランナーが数から落とすだけなので、godra は「読み込みエラー」として失敗にします。
 - ログと JUnit は、`<状態>/sessions/<id>/unit/`（`--artifacts` で変更）に残ります。
@@ -86,6 +87,9 @@ godra minimize <シナリオ> [-o out.scenario.json] [--runs N] [--max-tests 200
 
 シナリオの `steps` を ddmin で削り、同じ落ち方をする範囲で、どの 1 step を外しても再現しない列にします。
 候補ごとに `start` から流し直すので、`start` の無いシナリオは使えません。結果は `<名前>.min.scenario.json`（`-o`）に書きます。
+
+- シナリオの相対パスは、置いたフォルダが基準です。元のフォルダに実在するものを相対パスで指しているシナリオは、`-o` で別のフォルダに書こうとすると、実行する前に `USAGE` で断ります。
+- 同じプロジェクトのセッションが起動中のときは、`start` の失敗を返します。起動中のセッションのログは消しません。
 
 「同じ落ち方」は、最初の実行から自動で決めます。
 
