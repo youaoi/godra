@@ -90,7 +90,7 @@ godra break --clear              # 全部外す
 | `reload [res://…]… [--restart-scene]` | 差し替える。省略すると、変わったもの全部。1 つでも失敗すれば exit 1（`RELOAD_FAILED`） |
 
 - エラー: `NO_DEBUGGER`（デバッガなしのセッション。exit 4）、`NOT_PAUSED`（止まっていない。exit 7）、`PAUSED_AT_BREAKPOINT`（止まっているので実行できない。exit 1）。
-- **Godot 4.5 系の `stepout`**: デバッガに「関数を抜ける」命令（`out`）があるのは 4.6 からです。4.5 系では、hub が `next`（1 行進める）を、関数を抜けるまで繰り返します。途中のブレークポイントには止まります。1 行に約 20 ms かかるので、長いループが残っていると `--timeout` を超え、そのまま走らせます（呼び出し元にブレークポイントを置いて `continue` してください）。
+- **Godot 4.5 系の `stepout`**: デバッガに「関数を抜ける」命令（`out`）があるのは 4.6 からです。4.5 系では、hub が `next`（1 行進める）を、関数を抜けるまで繰り返します。途中のブレークポイントには止まります。1 行に約 30 ms かかる（4.5.1・macOS の実測）ので、残りが約 150 行（短いループなら数十周）を超えると、既定の `--timeout 5s` に収まりません。超えたら、そのまま走らせます（`--timeout` を延ばすか、呼び出し元にブレークポイントを置いて `continue` してください）。
 - MCP の tool: `godra_debug_start` `godra_break` `godra_locals`（`read` の権限で使える）`godra_continue` `godra_stepover` `godra_stepin` `godra_stepout`。`godra_reload` は任意コードなので、`exec` の権限があるときだけ公開します。
 
 ## 3. 制約と未対応
