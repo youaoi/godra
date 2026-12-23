@@ -6,7 +6,8 @@ import { packageRoot } from '../core/paths.js';
 import { rawExec } from '../core/mcpperm.js';
 
 export const str = (description) => ({ type: 'string', description });
-export const num = (description) => ({ type: 'number', description });
+export const num = (description) => ({ type: 'number', description }); // 0 以上の整数だけ
+export const float = (description) => ({ type: 'number', description, fraction: true }); // 0 以上の小数も受ける
 export const bool = (description) => ({ type: 'boolean', description });
 // 値は --name=値 の形で渡す（'-' で始まる値がオプションに誤読されない）。位置引数は pos() で包み、'--' の後ろに回す。
 export const f = (name, v) => `--${name}=${v}`;

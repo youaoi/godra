@@ -54,7 +54,7 @@ export function inject({ projectDir, bridgeDir, sessionId, journalFile, mergeOve
 
   const backupFile = original ? `${journalFile}.override.orig` : undefined;
   const journal = { projectDir, overrideFile, linkFile, bridgeDir, sessionId, pid: process.pid, backupFile, backupMode: original?.mode, at: new Date().toISOString() };
-  fs.writeFileSync(journalFile, JSON.stringify(journal, null, 2));
+  writeAtomic(journalFile, JSON.stringify(journal, null, 2));
   if (original) writeAtomic(backupFile, original.body, 0o600);
 
   ensureExcluded(projectDir);

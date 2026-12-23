@@ -56,7 +56,8 @@ export function runnerArgs(framework, { projectDir, dir, reportDir, extra = [] }
   return [...base, '-d', '--ignore-error-breaks', '-s', `res://${FRAMEWORKS.gdunit4.runner}`, '--ignoreHeadlessMode', '--continue', '-a', dir ?? 'res://test', '-rd', reportDir, '-rc', '1', ...extra];
 }
 
-// gdUnit4 は <reportDir>/report_<n>/results.xml に書く
+// gdUnit4 は <reportDir>/report_<n>/results.xml に書く。
+// GUT は、junit_xml_timestamp（.gutconfig.json など）が有効だと results_<unix 時刻>.xml にする
 export function findReport(reportDir) {
   const out = [];
   const walk = (d, depth) => {
@@ -65,7 +66,7 @@ export function findReport(reportDir) {
     for (const e of entries) {
       const f = path.join(d, e.name);
       if (e.isDirectory() && depth < 2) walk(f, depth + 1);
-      else if (e.isFile() && e.name === 'results.xml') out.push(f);
+      else if (e.isFile() && /^results(_\d+(\.\d+)?)?\.xml$/.test(e.name)) out.push(f);
     }
   };
   walk(reportDir, 0);

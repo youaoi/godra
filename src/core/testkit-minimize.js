@@ -96,6 +96,15 @@ export function targetOf(obs, { match, scriptError } = {}) {
 
 // ------------------------------------------------------------ 実行
 
+// シナリオの相対パスは、置いたフォルダが基準。別のフォルダに書くと指す先が変わる引数（元のフォルダに実在するものを指すもの）を返す
+function relativeRefs(sc) {
+  const all = [...sc.start, ...sc.steps.flatMap((s) => s.argv.slice(1))];
+  const values = all.map((a) => (a.startsWith('-') ? /^--?[\w-]+=(.+)$/s.exec(a)?.[1] : a));
+  return [...new Set(values.filter((v) => v && !path.isAbsolute(v) && fs.existsSync(path.resolve(sc.dir, v))))];
+}
+
+const realDir = (d) => { try { return fs.realpathSync(d); } catch { return path.resolve(d); } };
+
 const SENTINEL = { name: 'godra-minimize: alive', argv: ['state', '/', '--depth', '0'] };
 
 export async function minimize(file, { out, runs = 1, maxTests = 200, match, scriptError = false, noExec = false, timeoutMs = 300_000, force = false, env = process.env, onTest } = {}) {
@@ -105,6 +114,10 @@ export async function minimize(file, { out, runs = 1, maxTests = 200, match, scr
   const dest = path.resolve(out ?? abs.replace(/(\.scenario)?\.json$/, '.min.scenario.json'));
   if (dest === abs) throw new GodraError('USAGE', '出力先は、元のシナリオと別のファイルにしてください', { exit: EXIT.USAGE });
   if (fs.existsSync(dest) && !force) throw new GodraError('EXISTS', `既にあります: ${dest}`, { exit: EXIT.CONFLICT, hint: '-o で別の名前にするか、--force で上書きします' });
+  if (realDir(path.dirname(dest)) !== realDir(sc.dir)) {
+    const refs = relativeRefs(sc);
+    if (refs.length) throw new GodraError('USAGE', `別のフォルダに書くと、相対パスの指す先が変わります: ${refs.slice(0, 5).join(', ')}`, { exit: EXIT.USAGE, hint: `-o は、元のシナリオと同じフォルダ（${sc.dir}）にしてください` });
+  }
   const project = findProject(sc.dir);
   const logFile = path.join(sessionDir(project.id), 'godot.log');
   const raw = JSON.parse(fs.readFileSync(abs, 'utf8'));
@@ -123,11 +136,12 @@ export async function minimize(file, { out, runs = 1, maxTests = 200, match, scr
     const keepGoing = target && (target.kind === 'script_error' || target.kind === 'match');
     const steps = indexes.map((i) => (keepGoing ? { argv: sc.steps[i].argv, allowFail: true } : raw.steps[i]));
     fs.writeFileSync(tmp, JSON.stringify({ godra: 1, name: sc.name, start: sc.start, steps: [...steps, SENTINEL] }), { mode: 0o600 });
-    fs.rmSync(logFile, { force: true });
+    // ログは消さない（起動中のセッションがあれば、そのセッションのもの）。supervisor は、起動のたびに空から書く
     const r = await runScenario(tmp, { env, noExec, timeoutMs, signal: controller.signal });
     if (controller.signal.aborted) throw new GodraError('ABORTED', '中断しました', { exit: EXIT.GAME });
     let log = '';
-    try { log = fs.readFileSync(logFile, 'utf8'); } catch { /* 起動前に失敗した */ }
+    // start が失敗したときのログは、この候補のものとは限らない
+    if (r.start?.ok) { try { log = fs.readFileSync(logFile, 'utf8'); } catch { /* 無い */ } }
     return observe(r, log);
   };
 

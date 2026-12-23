@@ -29,6 +29,8 @@ Godot には、動いているシーンを丸ごと複製する仕組みがあ�
 - `restore` は、プロセスを起動し直し、同じユーザーデータと種から、同じイテレーションに同じことをします。
   最後に**保存したツリーと比べて、一致したか（`exact`）と差分を必ず報告します**。
 - `rewind N` は、いまのテープを使って「N フレーム前」で止めます。
+- `determinism` / `restore` / `rewind` の起動では、supervisor への接続が済んでから最初のフレームを進めます。
+  接続にかかる時間は回ごとに違い、その間に凍結中のフレームが回ると、結果がずれるためです。
 
 | 復元できる（ゲームが決定的なら） | 復元できない |
 |---|---|
@@ -215,6 +217,7 @@ godra net                                        # 状態とパケットの数
 - `--net` なしで起動した場合は、ゲームが接続する前に `net set` してください。接続が成立したあとは `NET_TOO_LATE` で断ります。
 - 遅延は**片道**で、送信と受信の両方にかかります（片側に 100ms を入れると、往復は 200ms 延びます）。時間はゲームのフレームで数えます。
 - 欠落と遮断で本当に失われるのは、unreliable の通信だけです。reliable は、再送のぶん遅れて届きます。
+- 遮断で止めていた reliable の通信は、`net off` や短い `net cut --for` で遮断を早く解くと、その時点を基準に届き直します（順番は保ちます）。
 - 遮断中も、ENet の接続そのものは生きています。**タイムアウトによる切断は起きません**（切断を試すなら `disconnect`）。
 - 欠落とゆらぎの乱数は固定の種なので、毎回同じになります。ただし相手のプロセスとは時間がそろわないので、通信を含む実行は決定的になりません。
 - 包んだあとは `multiplayer.multiplayer_peer is ENetMultiplayerPeer` が false になります。ENet 固有のメソッドを呼ぶゲームでは使えません。
@@ -233,7 +236,7 @@ $ godra rewind 5 --json
 
 MCP の tool は `godra_rng` `godra_clock` `godra_speed` `godra_determinism` `godra_save` `godra_restore` `godra_rewind` `godra_net` です
 （起動時の指定は `godra_start` の `rngSeed` `clock` `net`）。MCP で任意コードの実行を許していないときは、`godra_determinism` `godra_restore`
-`godra_rewind` に `--no-exec` が付きます。
+`godra_rewind` に `--no-exec` が付きます。`godra_speed` の `scale` は、`0.5` のような小数も指定できます。
 
 ## 確かめていないこと
 

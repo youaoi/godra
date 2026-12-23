@@ -31,12 +31,16 @@ export function readSession(id) {
   }
 }
 
-export function writeSession(id, patch) {
-  const file = path.join(sessionDir(id), 'session.json');
-  const next = { ...(readSession(id) ?? {}), ...patch };
+// 読む側に、書き込みの途中（空・半端な JSON）を見せないように、一時ファイルに書いて rename する
+export function writeJsonAtomic(file, data) {
   const tmp = `${file}.${process.pid}.tmp`;
-  fs.writeFileSync(tmp, JSON.stringify(next, null, 2));
+  fs.writeFileSync(tmp, JSON.stringify(data, null, 2), { mode: 0o600 });
   fs.renameSync(tmp, file);
+}
+
+export function writeSession(id, patch) {
+  const next = { ...(readSession(id) ?? {}), ...patch };
+  writeJsonAtomic(path.join(sessionDir(id), 'session.json'), next);
   return next;
 }
 

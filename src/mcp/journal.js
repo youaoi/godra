@@ -102,7 +102,7 @@ function replaceFile(file, body) {
 }
 
 // ファイルを指すオプション。シナリオの step は、シナリオのあるフォルダで動くので、そこからの相対パスに直す
-const PATH_OPTS = ['seed', 'compare', 'diff-out', 'out'];
+const PATH_OPTS = ['seed', 'share-cache', 'compare', 'diff-out', 'out'];
 function relocate(argv, from, to) {
   return argv.map((a) => {
     const m = /^--([a-z-]+)=(.+)$/s.exec(a);

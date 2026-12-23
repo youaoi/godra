@@ -15,7 +15,7 @@ export function at(value, pointer = '') {
   }, value);
 }
 
-// 縮められる場所（要素が 2 つ以上の配列、長い文字列）を集める
+// 縮められる場所（要素が 2 つ以上の配列、長い文字列、キーが 2 つ以上のオブジェクト）を集める
 function collect(v, ptr, out) {
   if (typeof v === 'string') { if (v.length > 200) out.push({ ptr, kind: 'string', size: v.length, len: v.length }); return; }
   if (Array.isArray(v)) {
@@ -23,7 +23,15 @@ function collect(v, ptr, out) {
     const sizes = v.map(size);
     if (v.length > 1) out.push({ ptr, kind: 'array', size: sizes.reduce((x, y) => x + y, 0), loss: sizes.reduce((x, y) => x + y, 0) - Math.max(...sizes), len: v.length });
     v.forEach((x, i) => collect(x, `${ptr}/${i}`, out));
-  } else if (isObj(v)) for (const [k, x] of Object.entries(v)) collect(x, `${ptr}/${esc(k)}`, out);
+  } else if (isObj(v)) {
+    const entries = Object.entries(v);
+    if (entries.length > 1) {
+      const sizes = entries.map(([k, x]) => k.length + 4 + size(x));
+      const sum = sizes.reduce((x, y) => x + y, 0);
+      out.push({ ptr, kind: 'object', size: sum, loss: sum - Math.max(...sizes), len: entries.length });
+    }
+    for (const [k, x] of entries) collect(x, `${ptr}/${esc(k)}`, out);
+  }
 }
 
 function replaceAt(root, pointer, next) {
@@ -33,6 +41,8 @@ function replaceAt(root, pointer, next) {
   return root;
 }
 
+const countOf = (x) => (typeof x === 'string' || Array.isArray(x) ? x.length : Object.keys(x).length);
+
 // value を limit 文字以内の JSON にする。tail: 末尾（新しいほう）を残す配列の場所。
 // → { value, omitted: [{ at, kind, from, to, total }] }（from〜to が、見せている範囲）。縮めきれなければ null
 export function fit(value, limit, { tail } = {}) {
@@ -41,16 +51,17 @@ export function fit(value, limit, { tail } = {}) {
   while (size(v) > limit) {
     const spots = [];
     collect(v, '', spots);
-    // 配列を先に減らす。大きいものから。配列で減らせなくなったら、長い文字列を切る
-    const best = spots.filter((s) => s.kind === 'array').sort((a, b) => b.loss - a.loss)[0] ?? spots.sort((a, b) => b.size - a.size)[0];
+    // 配列を先に減らす。大きいものから。配列で減らせなくなったら、長い文字列を切る。それも無ければ、オブジェクトのキーを減らす
+    const largest = (kind, by) => spots.filter((s) => s.kind === kind).sort((a, b) => b[by] - a[by])[0];
+    const best = largest('array', 'loss') ?? largest('string', 'size') ?? largest('object', 'loss');
     if (!best) return null;
     // 超えている割合に合わせて減らす（1 回で大きく減らしすぎないよう、少なくとも 1 つ残す）
     const over = size(v) - limit;
     const keep = Math.max(1, Math.min(best.len - 1, Math.floor(best.len * Math.max(0.1, 1 - over / best.size))));
     const cur = at(v, best.ptr);
-    const cut = best.ptr === tail ? cur.slice(-keep) : cur.slice(0, keep);
+    const cut = best.kind === 'object' ? Object.fromEntries(Object.entries(cur).slice(0, keep)) : best.ptr === tail ? cur.slice(-keep) : cur.slice(0, keep);
     v = replaceAt(v, best.ptr, cut);
-    cuts.set(best.ptr, { kind: best.kind, keep, total: at(value, best.ptr).length });
+    cuts.set(best.ptr, { kind: best.kind, keep, total: countOf(at(value, best.ptr)) });
     // 減らした配列の中の切り方は、要素ごと消えたものを忘れる
     for (const p of cuts.keys()) if (p !== best.ptr && at(v, p) === undefined) cuts.delete(p);
   }
@@ -148,10 +159,16 @@ export function render(value, limit, store, { tail, hint, dense = false } = {}) 
   if (compact.length <= limit) return { text: compact };
   const total = compact.length;
   const f = typeof value === 'string' ? null : fit(value, limit, { tail });
-  if (!f) {
-    // 縮められる配列も文字列も無い（または、もともと文字列）。文字の途中で切って、続きを文字の位置で取れるようにする
+  if (!f && typeof value === 'string') {
+    // もともと文字列。文字の途中で切って、続きを文字の位置で取れるようにする
     const id = store.put(compact);
     return { text: compact.slice(0, limit), notice: notice(total, limit, [{ at: '', kind: 'string', from: 0, to: limit, total }], id, hint) };
+  }
+  if (!f) {
+    // どこを減らしても収まらない形。JSON は途中で切ると壊れるので、要約だけを返し、全体は JSON の文字列として取れるようにする
+    const id = store.put(compact);
+    const text = JSON.stringify({ truncated: true, chars: total });
+    return { text, notice: notice(total, text.length, [{ at: '', kind: 'string', from: 0, to: 0, total }], id, hint) };
   }
   const id = store.put(value);
   const text = JSON.stringify(f.value);
@@ -163,9 +180,9 @@ function notice(total, shown, omitted, id, hint) {
   const rows = [...omitted].sort((a, b) => (b.total - b.to + b.from) - (a.total - a.to + a.from));
   return {
     truncated: true,
-    message: `結果が長いので、${total} 文字のうち ${shown} 文字だけを返しました（JSON の形は同じで、配列や文字列の一部を省いています）。続きは godra_more で取れます`,
+    message: `結果が長いので、${total} 文字のうち ${shown} 文字だけを返しました（配列・文字列・キーの一部を省いています）。続きは godra_more で取れます`,
     omitted: rows.slice(0, LIST).map((o) => ({
-      at: o.at, shown: `${o.from}-${o.to}`, total: o.total, unit: o.kind === 'array' ? '件' : '文字',
+      at: o.at, shown: `${o.from}-${o.to}`, total: o.total, unit: { array: '件', object: 'キー', string: '文字' }[o.kind],
       more: { tool: 'godra_more', arguments: { id, at: o.at, offset: o.from > 0 ? Math.max(0, o.from - (o.to - o.from)) : o.to } },
     })),
     ...(rows.length > LIST ? { omittedPlaces: rows.length } : {}),
@@ -203,7 +220,13 @@ export function page(value, { id, at: pointer = '', offset = 0, limit }) {
     const end = offset + items.length;
     return { ...base, offset, total: v.length, items, ...(omitted ? { omitted } : {}), ...(end < v.length ? { next: { id, at: pointer, offset: end } } : {}) };
   }
-  const f = size(v) > max ? fit(v, max) : { value: v, omitted: [] };
-  if (!f) return { error: `${pointer} は大きすぎて縮められません。もっと深い場所を at で指してください（キー: ${Object.keys(v).slice(0, 30).join(', ')}）` };
-  return { ...base, value: f.value, ...(f.omitted.length ? { omitted: f.omitted.map((o) => ({ ...o, at: `${pointer}${o.at}` })) } : {}) };
+  // オブジェクトは、offset 番目のキーから
+  const keys = isObj(v) ? Object.keys(v) : [];
+  const rest = offset && isObj(v) ? Object.fromEntries(Object.entries(v).slice(offset)) : v;
+  const f = size(rest) > max ? fit(rest, max) : { value: rest, omitted: [] };
+  if (!f) return { error: `${pointer} は大きすぎて縮められません。もっと深い場所を at で指してください（キー: ${keys.slice(0, 30).join(', ')}）` };
+  const top = f.omitted.find((o) => o.at === '' && o.kind === 'object'); // ここのキーを減らした
+  const end = top ? offset + top.to : keys.length;
+  const omitted = f.omitted.filter((o) => o !== top).map((o) => ({ ...o, at: `${pointer}${o.at}` }));
+  return { ...base, ...(offset || top ? { offset, total: keys.length } : {}), value: f.value, ...(omitted.length ? { omitted } : {}), ...(end < keys.length ? { next: { id, at: pointer, offset: end } } : {}) };
 }
