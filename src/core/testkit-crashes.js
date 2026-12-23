@@ -1,6 +1,7 @@
 // godra crashes: ログと出来事の記録から、スクリプトエラー・クラッシュ・ハングを集めて、直前の入力と一緒に出す（純粋な解析とファイルの読み取り）。
 import fs from 'node:fs';
 import path from 'node:path';
+import { attachDumps, readDumps, stateText } from './debug-dump.js';
 
 const AT = /^\s*at:\s*(.*?)\s*\((res:\/\/[^():]+|[^()]+):(\d+)\)\s*$/;
 const FRAME = /^\s*\[\d+\]\s*(.+)$/;
@@ -141,7 +142,7 @@ export function collectSession(dir, opts = {}) {
     if (fs.statSync(h).mtimeMs >= fs.statSync(path.join(dir, 'godot.log')).mtimeMs - 1000) hang = read(h);
   } catch { /* 無い */ }
   return {
-    entries: collect({ source: dir, log: log ?? '', events: parseEvents(events ?? ''), tombstone, hangReport: hang, ...opts }),
+    entries: attachDumps(collect({ source: dir, log: log ?? '', events: parseEvents(events ?? ''), tombstone, hangReport: hang, ...opts }), readDumps(dir, log), dir),
     inputsRecorded: events !== null,
   };
 }
@@ -176,6 +177,7 @@ export function crashesText(entries) {
     out.push(`${KIND[e.kind]}${e.count > 1 ? ` ×${e.count}` : ''}: ${e.message}${e.location && !e.message.includes(e.location) ? `  (${e.location})` : ''}`);
     for (const f of e.backtrace.slice(0, 5)) out.push(`    ${f}`);
     if (e.inputs.length) out.push('  直前の入力:', ...e.inputs.slice(-5).map((i) => `    f=${i.frame} ${i.input}`));
+    if (e.state) out.push(...stateText(e.state));
   }
   return out.join('\n');
 }
