@@ -34,6 +34,7 @@
     "bridge",
     "docs",
     "!docs/tobe.md",
+    "!docs/iphone-app.md",
     "assets/icon.svg",
     "README.ja.md",
     "CHANGELOG.md",

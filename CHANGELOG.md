@@ -3,7 +3,7 @@
 ## 0.5.1 — 2026-12-23
 
 - New icon. The third-party attribution (CC BY 4.0) for the old icon was incorrect and has been removed from `README.md`, `README.ja.md` and `NOTICE`; `NOTICE` keeps the Godot trademark disclaimer.
-- `docs/tobe.md` (the roadmap) is no longer published; it is untracked and git-ignored.
+- `docs/tobe.md` (the roadmap) and `docs/iphone-app.md` are not published; they are git-ignored and excluded from the npm package.
 
 ## 0.5.0 — 2026-12-23
 
