@@ -265,7 +265,10 @@ test('プラグインも SDK も無いプロジェクトでは、従来どおり
 test('補完: コマンド・オプション・セッション名・ノード・アクション・シーン・フック・プラグイン', () => {
   const dir = project({ sdk: true });
   const c = (words, cwd = dir) => ok(['__complete', '--', ...words], cwd).split('\n').filter(Boolean);
-  assert.deepEqual(c(['st']).filter((x) => x.startsWith('st')), ['start', 'state', 'step', 'stop', 'store']);
+  // 他の担当のコマンド（stepin など）が増えても壊れないよう、必須の候補が含まれることを確かめる
+  const st = c(['st']).filter((x) => x.startsWith('st'));
+  for (const name of ['start', 'state', 'step', 'stop', 'store']) assert.ok(st.includes(name), `${name} が候補にある: ${st}`);
+  assert.deepEqual(st, [...st].sort(), '候補は並んでいる');
   assert.ok(c(['start', '--']).includes('--rng-seed'));
   assert.ok(c(['step', '--']).includes('--until') && !c(['step', '--']).includes('--rng-seed'));
   assert.deepEqual(c(['--profile', 's']), ['strict']);
