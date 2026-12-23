@@ -20,6 +20,10 @@
 - A `start` inside a scenario's `steps` now warns, and the session it started is stopped at the end of the run; `determinism` accepts scenarios outside the project.
 - MCP: `godra_ui` `format: "compact"`.
 - Fix: piping output into a command that exits early (e.g. `| head`) no longer fails with `EPIPE`.
+- Fix: `debug stepout` on Godot 4.5.x (which has no step-out command) no longer stays paused; it steps over lines until the function returns (slower: about 30 ms per line).
+- Fix: hang detection keeps working when the debugger hub dies while paused, and only native stacks captured for the current hang are attached to its report.
+- `bundle` and `crashes` redact more secrets and typed input (including nested variables and recorded command arguments); `crashes` also reads the rotated `godot.log.1`.
+- `node set` checks component names before writing, rolls back on failure, and rejects non-numeric components with `PROP_FORBIDDEN`.
 
 ## 0.4.0 — 2026-12-23
 
