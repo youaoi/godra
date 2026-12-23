@@ -3,20 +3,26 @@ on:
   push:
     branches: [main]   # PR のブランチは pull_request で走るので、push では main だけ（二重に走らせない）
   pull_request:
+  schedule:
+    - cron: '0 18 * * *'   # 毎日 03:00（JST）。全 OS × 全 Node の組み合わせを、分割なしで流す
+  workflow_dispatch:
 
-# 同じ PR に続けて push したら、古い実行は止める（main は止めない）
+# 同じ PR に続けて push したら、古い実行は止める（main と定期実行は止めない）
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-${{ github.ref }}-${{ github.event_name }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   test:
+    name: test (${{ matrix.os }}, node ${{ matrix.node }}, ${{ matrix.shard }}/${{ matrix.shards }})
     strategy:
       fail-fast: false
-      matrix:
-        os: [ubuntu-latest, macos-latest]
-        node: [20, 22]
+      # PR と main: 速さのため、テストのファイルを 3 つに分けて並列に流す（全テストは必ずどれかに入る）。
+      #   Node 22 は ubuntu と macOS、Node 20 は ubuntu だけ。
+      # 定期実行（毎日）: 全 OS × 全 Node の組み合わせを、分割なしで流す。PR で省いた組み合わせの不具合は、ここで見つかる。
+      matrix: ${{ fromJSON(github.event_name == 'schedule' && '{"os":["ubuntu-latest","macos-latest"],"node":[20,22],"shard":[1],"shards":[1]}' || '{"os":["ubuntu-latest","macos-latest"],"node":[22],"shard":[1,2,3],"shards":[3],"include":[{"os":"ubuntu-latest","node":20,"shard":1,"shards":3},{"os":"ubuntu-latest","node":20,"shard":2,"shards":3},{"os":"ubuntu-latest","node":20,"shard":3,"shards":3}]}') }}
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -28,4 +34,17 @@ jobs:
           use-dotnet: false
       - run: npm ci
       - run: git config --global user.email ci@example.com && git config --global user.name ci
-      - run: npm run test:fast
+      - name: test (shard ${{ matrix.shard }}/${{ matrix.shards }})
+        run: GODRA_SKIP_GUI=1 node --test --test-concurrency=3 --test-shard=${{ matrix.shard }}/${{ matrix.shards }} test/*.test.mjs
+
+  # 分割したジョブがすべて成功したことの集約（ブランチ保護で必須にするなら、これを指定する）
+  ci-ok:
+    if: always()
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - run: |
+          if [ "${{ needs.test.result }}" != "success" ]; then
+            echo "test: ${{ needs.test.result }}"
+            exit 1
+          fi
