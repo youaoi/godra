@@ -30,7 +30,7 @@ export const help = [
   '        ノードを足す・消す・値を変える（--no-exec でも使える。script やリソースは変えられない）',
   '  bundle -o bug.zip [--include-userdata] [--no-shot] [--show-secrets] [--force]',
   '        バグ報告に添付する 1 ファイル（打った文字と user:// は既定で入れない。key / token / password などの値は伏せる）',
-  '  prune [--dry-run] [--days N] [--snapshot-days N]   止まったセッションの古いログ・画像・スナップショットを消す（start の後に 1 日 1 回、自動でも動く）',
+  '  prune [--dry-run] [--days N] [--snapshot-days N]   止まったセッションの古いログ・画像・スナップショットを消す（自動で消すには GODRA_AUTO_CLEAN=1。start の後に 1 日 1 回動く）',
 ];
 
 const usage = (message, hint) => new GodraError('USAGE', message, { exit: EXIT.USAGE, hint });
