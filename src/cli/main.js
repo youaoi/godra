@@ -33,9 +33,11 @@ const HELP = `godra — エディタなしで、ワークツリーごとに Godo
 
 使い方: godra <コマンド> [オプション]
 
-  start [--gui [--scenario <名前>] [--expect 3m] [--grace 1.2] [--wait 30s] [--resolution WxH]] [--scene res://x.tscn] [--data isolated|shared|<dir>] [--fresh] [--seed <dir>]
+  start [--gui [--scenario <名前>] [--expect 3m] [--grace 1.2] [--wait 30s]] [--resolution WxH] [--frozen] [--realtime] [--scene res://x.tscn] [--data isolated|shared|<dir>] [--fresh] [--seed <dir>]
         [--import auto|always|never] [--godot <path>] [--timeout 60s] [--restart] [--share-cache <元の worktree>] [--label k=v]... [--name <名前>] [-- ゲームへの引数]
         （--share-cache は .godot/ が無いときだけ複製して、差分を import する。GODRA_MAX_SESSIONS などの上限に当たれば --wait の間待つ）
+        headless の画面の大きさは --resolution（無ければプロジェクトの display/window/size/viewport_*）。
+        時間は --fixed-fps 60 で、headless では実時間より速く進む。実時間で進めるには --realtime
   data path | data export <dir> [--force] [--full]   隔離したユーザーデータ（user:// を含む HOME）の場所 / 取り出し。取り出したものは start --seed で入れられる（既定は shader_cache / vulkan / logs を除く軽量版）
   state [nodepath] [--group g] [--fields a,b] [--depth N] [--max N] [--diff <スナップショット名> [--ignore <グロブ>]... [--only-props a,b] [--fail-on-diff]]
   find <pattern> [--type T] [--max N]
@@ -543,7 +545,16 @@ async function simple(cmd, args, fmt) {
   return { data: r, text: fmt(r) };
 }
 const freeze = (args) => simple('freeze', args, () => 'frozen');
-const thaw = (args) => simple('thaw', args, () => 'running');
+// headless で固定 fps のままだと、ゲームの時間は実時間より速く進む（描画の待ちが無い）。動かし始めるときに知らせる
+const FAST_HINT = 'headless は実時間より速く進みます。実時間で進めるには start --realtime';
+async function thaw(args) {
+  const { values } = parse(args, { timeout: { type: 'string', default: '10s' } });
+  const s = liveSession(target(values));
+  const ms = parseDuration(values.timeout, '--timeout');
+  const r = await ctlRequest(s.sock, 'thaw', { timeoutMs: ms }, ms + 5000);
+  const fast = s.mode === 'headless' && s.realtime === false;
+  return { data: fast ? { ...r, hint: FAST_HINT } : r, text: fast ? `running\nhint: ${FAST_HINT}` : 'running' };
+}
 
 async function step(args) {
   const { values, positionals } = parse(args, {
@@ -700,6 +711,8 @@ async function logs(args) {
   if (!values.follow) return { data: { lines: cut, mark: size }, text: `${cut.join('\n')}${cut.length ? '\n' : ''}# mark=${size}` };
 
   if (process.argv.includes('--json') || process.env.GODRA_FORMAT === 'json') throw new GodraError('USAGE', '-f は --json と一緒に使えません', { exit: EXIT.USAGE });
+  let closed = false; // 読み手がパイプを閉じた（`| head` など）
+  process.stdout.once('error', () => { closed = true; });
   if (cut.length) process.stdout.write(`${cut.join('\n')}\n`);
   let mark = size;
   let carry = '';
@@ -711,7 +724,7 @@ async function logs(args) {
     const out = values.errors ? filter(parts) : parts;
     if (out.length) process.stdout.write(`${out.join('\n')}\n`);
   };
-  for (;;) {
+  while (!closed) {
     await new Promise((r) => setTimeout(r, 200));
     let r;
     try { r = readFrom(file, mark); } catch { break; }
@@ -721,6 +734,7 @@ async function logs(args) {
     const live = readSession(proj.id);
     if (r.buf.length === 0 && !(live && isAlive(live.pid))) break; // セッションが終わり、読み切った
   }
+  if (closed) return {};
   emit(decoder.end());
   if (carry) process.stdout.write(`${values.errors ? '' : carry}\n`);
   return {};

@@ -484,6 +484,50 @@ func _row(e: _E, st: Dictionary) -> Dictionary:
 	return row
 
 
+# ---------------------------------------------------------------- 重ねた Label
+
+# ボタンに文字を持たせず、Label を重ねて名前を出す作りのためのもの。表示されている Label ごとに、
+# その中心をクリックしたときに反応する Control を返す（反応するものが無い Label は含めない）: [{text, label, target, center}]
+func label_targets(b, st: Dictionary = {}) -> Array:
+	if st.is_empty():
+		st = _collect(b)
+	var out: Array = []
+	var modal = st["modal"]
+	for e in st["entries"]:
+		if not e.is_ctl or not (e.node is Label) or not e.vis or e.vp != 0:
+			continue
+		var l := e.node as Label
+		var text := l.atr(l.text).strip_edges()
+		if text == "" or (modal != null and not (modal.node as Node).is_ancestor_of(l)):
+			continue
+		var center: Vector2 = e.xform * (e.size / 2.0)
+		var top: _E = null
+		for o in st["entries"]:
+			if o.vp != e.vp or not o.vis or o.mf == Control.MOUSE_FILTER_IGNORE or o.size.x <= 0.0 or o.size.y <= 0.0 or not _hits(o, center):
+				continue
+			if top == null or _above(o, top):
+				top = o
+		if top == null or top.is_window:
+			continue
+		var target := _receiver(top.node)
+		if target != null:
+			out.append({"text": text, "label": l, "target": target, "center": center})
+	return out
+
+
+# クリックを受けた Control から、親へ届く範囲で、実際に反応するものを探す
+func _receiver(n: Node) -> Control:
+	while n is Control:
+		var c := n as Control
+		if c is BaseButton or c is LineEdit or c is TextEdit or c is Range or c is ItemList or c is Tree or c is TabBar \
+				or c.has_method("_gui_input") or not c.gui_input.get_connections().is_empty():
+			return c
+		if _mf(c) == Control.MOUSE_FILTER_STOP:
+			return null
+		n = n.get_parent()
+	return null
+
+
 # ---------------------------------------------------------------- ui_list
 
 func _ui_list(b, args: Dictionary) -> Dictionary:
@@ -502,6 +546,10 @@ func _ui_list(b, args: Dictionary) -> Dictionary:
 	var hidden := 0
 	var blocked := {}
 	var inactive := 0
+	var labels := {}   # 文字の無い Control → 重ねた Label の文字
+	for t in label_targets(b, st):
+		var id: int = (t["target"] as Node).get_instance_id()
+		labels[id] = (labels.get(id, []) as Array) + [(t["text"] as String).substr(0, 80)]
 	for e in st["entries"]:
 		if not e.is_ctl or not _interactive(e):
 			continue
@@ -519,7 +567,10 @@ func _ui_list(b, args: Dictionary) -> Dictionary:
 				inactive += 1
 		if ok or all:
 			if rows.size() < max_n:
-				rows.append(_row(e, st))
+				var row := _row(e, st)
+				if str(row["text"]) == "" and labels.has(e.node.get_instance_id()):
+					row["labels"] = labels[e.node.get_instance_id()]
+				rows.append(row)
 	var vr: Rect2 = st["vps"][0]["rect"]
 	var by: Array = []
 	for k in blocked:

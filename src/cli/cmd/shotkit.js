@@ -22,7 +22,8 @@ export const help = [
   '        凍結中は step で進め、実行中は実時間で待つ。MP4 は ffmpeg が PATH にあるときだけ（無ければ GIF と連番 PNG）',
   '  matrix -o <フォルダ> [--sizes 390x844,1024x768] [--locales ja,en] [--themes default,res://x.tres] [--safe-area 上,右,下,左 [--show-safe-area]]',
   '        大きさ・ロケール・テーマの組み合わせで撮り、終わったら元に戻す（--gui）',
-  '  textcheck [--within path] [--sizes …] [--locales …] [--themes …] [--safe-area …] [--fail-on-issue]   文字の切れ・はみ出し・重なりを調べる（headless でも使える）',
+  '  textcheck [--within path] [--sizes …] [--locales …] [--themes …] [--safe-area …] [--strict] [--fail-on-issue]   文字の切れ・はみ出し・重なりを調べる（headless でも使える）',
+  '        ボタンに重ねた Label（mouse_filter = IGNORE）は overlap に数えない。--strict で数える',
   '  demo <scenario.json> -o <out.gif|out.mp4|フォルダ> [--every 6] [--max-width 960] [--hold 1.5s] [--keep] [--no-exec]   シナリオを再生しながら撮って 1 本にする',
   '  store <scenario.json> -o <フォルダ> [--locales ja,en] [--sizes …] [--themes …] [--safe-area …] [--no-exec]   言語×大きさごとに再生して、shot の step を撮り直す',
 ];
@@ -217,23 +218,31 @@ async function matrixCmd(args) {
 }
 
 async function textcheckCmd(args) {
-  const { values } = parse(args, { within: { type: 'string' }, ...DIMENSIONS, 'fail-on-issue': { type: 'boolean' }, timeout: TIMEOUT });
+  const { values } = parse(args, { within: { type: 'string' }, ...DIMENSIONS, strict: { type: 'boolean' }, 'fail-on-issue': { type: 'boolean' }, timeout: TIMEOUT });
   const list = combos(dimensions(values));
   const safe = safeOf(values);
   const { s } = session(values);
+  let translations = null;
   const runs = await eachCombo(s, list, safe, async (c) => {
-    const r = await bridge(s, 'textcheck', { within: values.within }, parseDuration(values.timeout, '--timeout'));
+    const r = await bridge(s, 'textcheck', { within: values.within, strict: !!values.strict }, parseDuration(values.timeout, '--timeout'));
+    translations = r.translations;
     return { combo: comboName(c), locale: r.locale, window: r.window, checked: r.checked, issues: r.issues };
   });
   const all = runs.flatMap((r) => r.issues.map((i) => ({ ...i, combo: r.combo })));
   const count = (level) => all.filter((i) => i.level === level).length;
   const data = { ok: count('error') + count('warn') === 0, errors: count('error'), warnings: count('warn'), infos: count('info'), runs };
+  // 独自の i18n のゲームは、ロケールを切り替えても表示が変わらない
+  const notes = values.locales !== undefined && translations === 0
+    ? ['--locales は TranslationServer の翻訳を切り替えます。このプロジェクトには翻訳が読み込まれていないので、表示は変わりません（独自の i18n を使うゲームは、ゲーム側の言語設定を切り替えてください）']
+    : [];
+  if (notes.length) data.notes = notes;
   const lines = [];
   for (const r of runs) {
     if (runs.length > 1) lines.push(`== ${r.combo}（${r.window.join('x')}、${r.locale}） ${r.checked} 件を確認`);
     for (const i of r.issues) lines.push(`${i.level === 'error' ? '✗' : i.level === 'warn' ? '!' : '・'} [${i.kind}] ${i.path} ${JSON.stringify(i.text)} ${i.message}${i.other ? `（相手: ${i.other}）` : ''}`);
   }
   lines.push(`文字のあるノード ${runs.reduce((a, r) => a + r.checked, 0)} 件: エラー ${data.errors}、警告 ${data.warnings}、情報 ${data.infos}`);
+  lines.push(...notes.map((n) => `note: ${n}`));
   const text = lines.join('\n');
   if (values['fail-on-issue'] && !data.ok) {
     process.stdout.write(values.json ? `${JSON.stringify({ ok: false, result: data })}\n` : `${text}\n`);

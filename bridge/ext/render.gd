@@ -248,10 +248,11 @@ func _textcheck(b, id, args: Dictionary) -> void:
 		checked += 1
 		_check_cut(c, issues)
 		_check_bounds(c, issues, safe)
-		_check_overlap(c, issues)
+		_check_overlap(c, issues, bool(args.get("strict", false)))
 	var res := _screen(b)
 	res["locale"] = TranslationServer.get_locale()
 	res["checked"] = checked
+	res["translations"] = TranslationServer.get_loaded_locales().size()
 	res["issues"] = issues
 	b._send({"id": id, "ok": true, "result": res})
 
@@ -407,7 +408,14 @@ func _check_bounds(c: Control, issues: Array, safe) -> void:
 
 
 # 兄弟との重なり。文字どうしは順序を問わず、文字の無いものは、上に描かれる場合だけ
-func _check_overlap(c: Control, issues: Array) -> void:
+# ボタンに文字の Label を重ねた作り（Label はクリックを通す）は、意図した配置
+func _overlay_pair(a: Control, b: Control) -> bool:
+	var label := a if a is Label else b
+	var button := b if label == a else a
+	return label is Label and button is BaseButton and label.mouse_filter == Control.MOUSE_FILTER_IGNORE
+
+
+func _check_overlap(c: Control, issues: Array, strict := false) -> void:
 	var p := c.get_parent()
 	if p == null:
 		return
@@ -423,6 +431,8 @@ func _check_overlap(c: Control, issues: Array) -> void:
 			if o.get_index() < c.get_index():
 				continue   # 組は 1 回だけ出す
 		elif o.get_index() < c.get_index() or o.get_class() == "Control" or o is Container:
+			continue
+		if not strict and _overlay_pair(c, o):
 			continue
 		var i := r.intersection(_node_rect(o))
 		if i.size.x > EPS and i.size.y > EPS:

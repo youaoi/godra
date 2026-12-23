@@ -1,4 +1,5 @@
 // 観測 2: 性能・物理・オーディオ・user:// の差分・リソース読み込みの記録。ブリッジ側は bridge/ext/perf.gd、説明は docs/features/perf.md。
+import { MASK, redactLines } from '../../core/redact.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
@@ -142,14 +143,17 @@ function lines(text) {
 }
 
 // 行の差分（前後の同じ部分を除いて、残りを LCS。大きすぎるときは、まるごと置き換えとして扱う）
-export function lineDiff(a, b) {
+// showA / showB: 比べるのは a / b で、出力に使う行（秘密を伏せた行。長さは同じ）
+export function lineDiff(a, b, showA = a, showB = b) {
   let head = 0;
   while (head < a.length && head < b.length && a[head] === b[head]) head += 1;
   let tail = 0;
   while (tail < a.length - head && tail < b.length - head && a[a.length - 1 - tail] === b[b.length - 1 - tail]) tail += 1;
   const x = a.slice(head, a.length - tail);
   const y = b.slice(head, b.length - tail);
-  if (x.length * y.length > 4_000_000) return [...x.map((l) => `-${l}`), ...y.map((l) => `+${l}`)];
+  const sx = showA.slice(head, a.length - tail);
+  const sy = showB.slice(head, b.length - tail);
+  if (x.length * y.length > 4_000_000) return [...sx.map((l) => `-${l}`), ...sy.map((l) => `+${l}`)];
   const w = y.length + 1;
   const t = new Uint32Array((x.length + 1) * w);
   for (let i = x.length - 1; i >= 0; i--) {
@@ -159,13 +163,14 @@ export function lineDiff(a, b) {
   let i = 0;
   let j = 0;
   while (i < x.length || j < y.length) {
-    if (i < x.length && j < y.length && x[i] === y[j]) { i += 1; j += 1; } else if (j >= y.length || (i < x.length && t[(i + 1) * w + j] >= t[i * w + j + 1])) out.push(`-${x[i++]}`);
-    else out.push(`+${y[j++]}`);
+    if (i < x.length && j < y.length && x[i] === y[j]) { i += 1; j += 1; } else if (j >= y.length || (i < x.length && t[(i + 1) * w + j] >= t[i * w + j + 1])) out.push(`-${sx[i++]}`);
+    else out.push(`+${sy[j++]}`);
   }
   return out;
 }
 
-export function diffFiles(before, after, maxLines = 20) {
+export function diffFiles(before, after, maxLines = 20, { showSecrets = false } = {}) {
+  let redacted = false;
   const added = [];
   const changed = [];
   const removed = [];
@@ -175,7 +180,10 @@ export function diffFiles(before, after, maxLines = 20) {
       entry.content = { available: false, reason: `テキストでないか、${TEXT_MAX / 1024}KB より大きいので、内容は比べていません` };
       return;
     }
-    const d = lineDiff(a.text === '' ? [] : lines(a.text), lines(b.text));
+    const [x, y] = [a.text === '' ? [] : lines(a.text), lines(b.text)];
+    const [sx, sy] = showSecrets ? [x, y] : [redactLines(x), redactLines(y)];
+    const d = lineDiff(x, y, sx, sy);
+    if (d.some((l) => l.includes(MASK))) redacted = true;
     entry.content = { available: true, added: d.filter((l) => l[0] === '+').length, removed: d.filter((l) => l[0] === '-').length, lines: d.slice(0, maxLines).map(cut), more: Math.max(0, d.length - maxLines) };
   };
   for (const [name, b] of Object.entries(after)) {
@@ -193,7 +201,7 @@ export function diffFiles(before, after, maxLines = 20) {
     changed.push(entry);
   }
   for (const [name, a] of Object.entries(before)) if (!Object.hasOwn(after, name)) removed.push({ path: `user://${name}`, size: a.size });
-  return { added, changed, removed };
+  return { added, changed, removed, ...(redacted ? { redacted } : {}) };
 }
 
 const baselinePath = (id) => path.join(stateDir(), 'userdir', id, 'baseline.json');
@@ -209,7 +217,7 @@ async function userDirOf(values) {
 }
 
 async function userdir(args) {
-  const { values } = parse(args, { snapshot: { type: 'boolean' }, diff: { type: 'boolean' }, all: { type: 'boolean' }, lines: { type: 'string', default: '20' } });
+  const { values } = parse(args, { snapshot: { type: 'boolean' }, diff: { type: 'boolean' }, all: { type: 'boolean' }, lines: { type: 'string', default: '20' }, 'show-secrets': { type: 'boolean' } });
   if (!!values.snapshot === !!values.diff) throw usage('--snapshot か --diff のどちらかを指定してください', 'godra userdir --snapshot → 操作 → godra userdir --diff');
   const maxLines = intOf(values.lines, '--lines', { min: 0, max: 10_000 });
   const proj = target(values);
@@ -235,8 +243,9 @@ async function userdir(args) {
   const dir = live.dir ?? baseline.dir;
   if (dir !== baseline.dir) throw new GodraError('USERDIR_CHANGED', `user:// の場所が、基準を取ったときと違います（${baseline.dir} → ${dir}）`, { exit: EXIT.CONFLICT, hint: 'godra userdir --snapshot で取り直してください' });
   const now = scan(dir, baseline.all); // 範囲は基準に合わせる（違うと、すべて追加に見える）
-  const d = diffFiles(baseline.files, now.files, maxLines);
+  const d = diffFiles(baseline.files, now.files, maxLines, { showSecrets: !!values['show-secrets'] });
   const notes = [];
+  if (d.redacted) notes.push('秘密らしい名前（key / token / password など）の値は伏せています（--show-secrets で表示）');
   if (!live.dir) notes.push(`セッションは動いていません（${live.error.code}: ${live.error.message}）。ディスクの内容を比べました`);
   if (!!values.all !== baseline.all) notes.push(`範囲は基準に合わせています（--all ${baseline.all ? 'あり' : 'なし'}）`);
   if (now.truncated || baseline.truncated) notes.push(`${FILES_MAX} ファイルを超えた分は見ていません`);
@@ -271,7 +280,13 @@ async function loads(args) {
   const r = await bridge(values, 'loads', { action });
   if (action === 'start') return { data: { ...r, limits: LOAD_LIMITS }, text: ['記録を始めました（godra loads --log で見る）', ...LOAD_LIMITS.map((n) => `note: ${n}`)].join('\n') };
   const rows = r.loads.map((l) => ({ ...l, after_ms: l.t_ms - r.since.t_ms, after_frames: l.frame - r.since.frame }));
-  const text = clip(rows.map((l) => `+${l.after_frames}f ${(l.after_ms / 1000).toFixed(2)}s ${l.path}${l.cached === false ? ' cached=false' : ''}${l.thread ? ' thread' : ''}`), '--json で全部');
+  // 同じ時刻の同じリソースは、1 行にまとめる（--json は、まとめない）
+  const counts = new Map();
+  for (const l of rows) {
+    const line = `+${l.after_frames}f ${(l.after_ms / 1000).toFixed(2)}s ${l.path}${l.cached === false ? ' cached=false' : ''}${l.thread ? ' thread' : ''}`;
+    counts.set(line, (counts.get(line) ?? 0) + 1);
+  }
+  const text = clip([...counts].map(([line, n]) => (n > 1 ? `${line} ×${n}` : line)), '--json で全部');
   return {
     data: { recording: r.recording, since: r.since, loads: rows, dropped: r.dropped, limits: LOAD_LIMITS },
     text: [`${rows.length} 件${r.recording ? '（記録中）' : '（停止）'}${r.dropped ? ` 上限を超えて ${r.dropped} 件を捨てました` : ''}`, ...text, ...LOAD_LIMITS.map((n) => `note: ${n}`)].join('\n'),

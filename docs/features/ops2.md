@@ -80,6 +80,8 @@ godra node rm /root/Main/Marker
 
 既定で入れない・伏せる: `user://`、`exec.log`、打った文字（印字できるキー）、式やコマンドの引数、状態の中の文字列のプロパティと `_godra_state`。ホームフォルダのパスは `~` にします。`--include-userdata` で全部入れます（`user://` は 100MB まで）。
 
+ログ、状態のツリー、`user://` のテキストのうち、キー名が `key` `token` `secret` `password` `passwd` `auth` `credential` を含む値は、`--include-userdata` を付けても `<redacted>` にします（`--show-secrets` でそのまま入れます）。名前で分からない秘密と、バイナリのファイルの中身は残ります。
+
 **伏せられないもの**: ログにゲームが print した内容と、画面に写っている文字はそのままです（`--no-shot` で画像を外せます）。添付の前に確かめてください。zip は 0600 で作ります。
 
 ## 7. 自動の掃除とローテーション

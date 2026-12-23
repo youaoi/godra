@@ -10,7 +10,7 @@ import { ctlRequest } from '../core/ctl.js';
 import { EXIT } from '../core/errors.js';
 import { findProject } from '../core/project.js';
 import { denied, permission, sandboxAllow, sandboxed, visible } from '../core/mcpperm.js';
-import { str, num, bool, f, pos, cwd, errorText, imageContent, runCli } from './helpers.js';
+import { str, num, bool, amount, f, pos, cwd, errorText, imageContent, runCli } from './helpers.js';
 import { KINDS } from '../core/input-kinds.js';
 import { Store, changes, render, summarize } from './budget.js';
 import { Journal } from './journal.js';
@@ -28,7 +28,8 @@ export const TOOLS = {
   },
   godra_state: {
     description: 'ノードツリー・プロパティ・watch グループの状態を読む',
-    props: { path: str('ノードのパス（例 /root/Main/Player）'), group: str('グループ名'), fields: str('カンマ区切りのプロパティ名'), depth: num('深さ'), max: num('最大件数'), diff: str('保存したスナップショットの名前。いまの状態との差分を返す（godra_snapshot で保存）') },
+    props: { path: str('ノードのパス（例 /root/Main/Player）'), group: str('グループ名'), fields: str('カンマ区切りのプロパティ名'), depth: num('深さ（path と一緒に）'), max: num('最大件数'), diff: str('保存したスナップショットの名前。いまの状態との差分を返す（godra_snapshot で保存）') },
+    check: (a) => (a.depth !== undefined && !a.path && !a.diff ? 'depth は path と一緒に指定してください（path が無いときは watch グループの状態を返し、深さは使いません）' : null),
     argv: (a) => ['state', ...(a.path ? [pos(a.path)] : []), ...(a.group ? [f('group', a.group)] : []), ...(a.fields ? [f('fields', a.fields)] : []), ...(a.depth !== undefined ? [f('depth', a.depth)] : []), ...(a.max !== undefined ? [f('max', a.max)] : []), ...(a.diff ? [f('diff', a.diff)] : [])],
   },
   godra_find: {
@@ -63,7 +64,7 @@ export const TOOLS = {
       kind: { type: 'string', enum: KINDS },
       value: str('種類ごとの引数。key: キー名 / action: アクション名 / text: 文字列 / click・double_click・long_press・mouse_move・touch・touch_down・touch_move・touch_up: "x,y"（画面座標。godra_state の座標と同じ） / *_node: ノードのパス（/root/Main/PlayButton） / drag・swipe: "x1,y1 x2,y2" / drag_node: "pathA pathB" / scroll: "x,y down" / scroll_node: "path down" / pinch: "cx,cy"（from と to が必要） / joy_button: "番号" / joy_axis: "軸 値（-1.0〜1.0）"'),
       space: { type: 'string', enum: ['viewport', 'window'], description: '座標系。viewport（既定）は画面座標、window はウィンドウのピクセル座標' },
-      at: str('いつ（例 3f, 200ms）'), hold: str('押している長さ（long_press の既定は 30f）'), thenStep: str('送ったあとに進める量（例 5f）'),
+      at: str('いつ（例 3f, 200ms）'), hold: str('押している長さ（long_press の既定は 30f）'), thenStep: amount('送ったあとに進める量（例 5f。数値はフレーム数）'),
       button: num('マウスのボタン（1 左・2 右・3 中、既定 1）'), steps: num('drag / swipe / pinch の途中経過の数（既定 5、pinch は 8）'),
       amount: str('scroll の量（factor。既定 1）'), from: str('pinch の最初の 2 点間の距離（ピクセル）'), to: str('pinch の最後の 2 点間の距離'),
       mode: { type: 'string', enum: ['both', 'gesture', 'touches'], description: 'pinch の送り方。both（既定）は MagnifyGesture と 2 点のタッチの両方、gesture は MagnifyGesture だけ、touches は 2 点のタッチだけ' },
@@ -75,7 +76,7 @@ export const TOOLS = {
   },
   godra_input_seq: {
     description: '複数の入力をまとめて送る（イベントの配列。ファイルは読まない）。godra_input で送れる種類は、すべて入る',
-    props: { events: { type: 'array', items: 'object', description: `各要素は { kind: ${KINDS.join('|')}, … } のオブジェクト。項目は種類ごと（key | action | text | x,y,space,button | path | x2,y2,path2,steps | direction,amount | from,to,mode,angle | index,device | axis,value）と、at, hold` }, thenStep: str('送ったあとに進める量（例 5f）') },
+    props: { events: { type: 'array', items: 'object', description: `各要素は { kind: ${KINDS.join('|')}, … } のオブジェクト。項目は種類ごと（key | action | text | x,y,space,button | path | x2,y2,path2,steps | direction,amount | from,to,mode,angle | index,device | axis,value）と、at, hold` }, thenStep: amount('送ったあとに進める量（例 5f。数値はフレーム数）') },
     required: ['events'],
     argv: (a) => ['input', pos('seq'), pos('-'), ...(a.thenStep ? [f('then-step', a.thenStep)] : [])],
     stdin: (a) => JSON.stringify(a.events),
@@ -132,7 +133,7 @@ const HINTS = {
 const propsOf = (name, t) => ({ ...(VIEWS.has(name) ? VIEW_PROPS : {}), ...(LONG.has(name) || t.long ? MAX_CHARS : {}), ...t.props, cwd });
 
 // 公開するスキーマには、内部用の印（gated など）を出さない
-const schemaOf = (d) => ({ type: d.type, description: d.description, ...(d.enum ? { enum: d.enum } : {}), ...(d.type === 'array' ? { items: { type: d.items === 'object' ? 'object' : 'string' } } : {}) });
+const schemaOf = (d) => ({ type: d.alsoNumber ? ['string', 'number'] : d.type, description: d.description, ...(d.enum ? { enum: d.enum } : {}), ...(d.type === 'array' ? { items: { type: d.items === 'object' ? 'object' : 'string' } } : {}) });
 
 // inputSchema に合うかを確かめる（型・enum・未知の引数・cwd）
 export function validate(t, args, props = { ...t.props, cwd }) {
@@ -141,7 +142,9 @@ export function validate(t, args, props = { ...t.props, cwd }) {
   for (const k of t.required ?? []) if (args[k] === undefined) return `引数 ${k} が必要です`;
   for (const [k, v] of Object.entries(args)) {
     const d = props[k];
-    if (d.type === 'array') {
+    if (d.alsoNumber && typeof v === 'number') {
+      if (!Number.isInteger(v) || v < 0) return `${k} は 0 以上の整数か、"5f" / "500ms" の文字列です`;
+    } else if (d.type === 'array') {
       const ok = Array.isArray(v) && v.every((x) => (d.items === 'object' ? typeof x === 'object' && x !== null && !Array.isArray(x) : typeof x === 'string'));
       if (!ok) return `${k} は ${d.items === 'object' ? 'オブジェクト' : '文字列'}の配列です`;
     } else if (d.type === 'object') {
@@ -173,7 +176,7 @@ async function execTool(name, args = {}) {
   const t = Object.hasOwn(TOOLS, name) ? TOOLS[name] : null;
   if (!t) return usage(`未知の tool: ${name}`);
   const isObject = typeof args === 'object' && args !== null && !Array.isArray(args);
-  const problem = denied(name, t, isObject ? args : {}) ?? validate(t, args, propsOf(name, t));
+  const problem = denied(name, t, isObject ? args : {}) ?? validate(t, args, propsOf(name, t)) ?? t.check?.(args);
   if (problem) return usage(problem);
   const dir = cwdOf(args);
   // CLI を呼び、成功した操作を記録する
@@ -185,7 +188,10 @@ async function execTool(name, args = {}) {
   };
   if (t.run) return t.run(args, { cli, cwd: dir, invoke: execTool, store, journal, limit: limitOf(args) });
   if (name === 'godra_exec' && sandboxed()) return sandboxEval(args.code, dir);
-  if (!t.image || t.textOnly?.(args)) return cli(t.argv(args), { stdin: t.stdin?.(args) }); // textOnly: この引数では画像を作らない
+  if (!t.image || t.textOnly?.(args)) { // textOnly: この引数では画像を作らない
+    const r = await cli(t.argv(args), { stdin: t.stdin?.(args) });
+    return r.ok && t.present ? { ...r, result: t.present(r.result, args) } : r; // present: 結果の見せ方を変える（format など）
+  }
   return shot(t, args, cli);
 }
 

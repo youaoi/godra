@@ -61,6 +61,8 @@ export function loadScenario(file) {
     if (FORBIDDEN.has(step.argv[0])) throw bad(abs, `${at}: シナリオの中では ${step.argv[0]} を呼べません`);
     return { name: step.name, argv: step.argv, allowFail: step.allowFail === true };
   });
+  // steps の start は、run の「終わりに stop」の対象にならないと思い違いやすいので、知らせる
+  const warnings = steps.flatMap((s, i) => (s.argv[0] === 'start' ? [`steps[${i}] の start は、最上位の "start" キーを使ってください（途中の再起動なら、そのままでかまいません。run が起動したセッションは、終わりに止めます）`] : []));
   const base = path.basename(abs).replace(/\.scenario\.json$|\.json$/, '');
   return {
     godra: SCENARIO_VERSION,
@@ -71,6 +73,8 @@ export function loadScenario(file) {
     start,
     // stop を省くと、start を書いたときだけ、終わりに止める（自分で起動したものだけ片付ける）
     stop: j.stop ?? start !== null,
+    keepRunning: j.stop === false, // 利用者が明示して残すとき（steps の start で起動したものにも効く）
+    warnings,
     steps,
   };
 }
@@ -154,19 +158,21 @@ export function failureText(s) {
 // cwd: file が相対パスのときの基準（既定は process.cwd()）。step は、シナリオのあるフォルダで動く（相対パスの基準になる）。
 // keep: true なら、終わりに stop しない。noExec: 任意コードの実行と --godot を許さない（上の「--no-exec」）。
 // sessionNoExec: 呼び出し側が --no-exec で起動済みなので、start の無いシナリオも受ける。
-export async function runScenario(file, { cwd = process.cwd(), env = process.env, godraBin, artifactsDir, timeoutMs = 300_000, keep = false, noExec = false, sessionNoExec = false, signal } = {}) {
+// projectDir: シナリオの置き場所ではなく、このプロジェクトのセッションに向けて流す（determinism）。
+export async function runScenario(file, { cwd = process.cwd(), env = process.env, godraBin, artifactsDir, timeoutMs = 300_000, keep = false, noExec = false, sessionNoExec = false, signal, projectDir } = {}) {
   const sc = loadScenario(path.resolve(cwd, file));
   const bin = godraBin ?? path.join(packageRoot(), 'bin', 'godra.js');
   const merged = { ...process.env, ...env, NO_COLOR: '1' };
   const stepEnv = noExec ? noExecEnv(merged) : merged;
   delete stepEnv.GODRA_FORMAT; // 出力は人間向けの形で受ける
+  if (projectDir) stepEnv.GODRA_SCENARIO_PROJECT = projectDir; // step の findProject が、cwd より優先する
   const ctx = { cwd: sc.dir, env: stepEnv, godraBin: bin, timeoutMs, signal };
-  const result = { name: sc.name, file: sc.file, ok: false, durationMs: 0, start: null, steps: [], stop: null, artifacts: [] };
+  const result = { name: sc.name, file: sc.file, ok: false, durationMs: 0, start: null, steps: [], stop: null, artifacts: [], warnings: sc.warnings };
   const t0 = Date.now();
   const finishResult = () => { result.durationMs = Date.now() - t0; return result; };
 
   // シナリオを置いたフォルダから、プロジェクトが見つからないときは、始める前に知らせる
-  try { findProject(sc.dir); } catch (e) {
+  try { findProject(projectDir ?? sc.dir); } catch (e) {
     result.error = e.message;
     return finishResult();
   }
@@ -177,6 +183,7 @@ export async function runScenario(file, { cwd = process.cwd(), env = process.env
   }
 
   let started = false;
+  let startedInSteps = false;
   try {
     if (sc.start !== null) {
       const startArgs = noExec ? noExecStartArgs(sc.start) : sc.start;
@@ -197,6 +204,8 @@ export async function runScenario(file, { cwd = process.cwd(), env = process.env
       const r = await runCli(argv, ctx);
       const rec = { index: i, name: stepLabel(st), argv, ok: r.code === 0, ...(st.allowFail ? { allowFail: true } : {}), ...r };
       result.steps.push(rec);
+      // steps の start で起動できたら、自分のセッションとして、終わりに片付ける（既に動いていたものは失敗するので、含まれない）
+      if (rec.ok && argv[0] === 'start') startedInSteps = true;
       if (!rec.ok && !st.allowFail) {
         result.error = `step ${i + 1}（${rec.name}）が失敗しました`;
         break;
@@ -205,7 +214,7 @@ export async function runScenario(file, { cwd = process.cwd(), env = process.env
     if (!result.error) result.ok = true;
     else if (!signal?.aborted) await collectArtifacts(result, artifactsDir, ctx);
   } finally {
-    if (sc.start !== null && started && sc.stop && !keep) {
+    if (!keep && ((sc.start !== null && started && sc.stop) || (startedInSteps && !sc.keepRunning))) {
       // 途中で失敗しても、自分で起動したものは必ず止める。普通の stop で止まらなければ強制で止める
       let r = await runCli(['stop'], { ...ctx, signal: undefined });
       if (r.code !== 0 && r.code !== EXIT.NO_SESSION) r = await runCli(['stop', '--force'], { ...ctx, signal: undefined });
@@ -251,6 +260,7 @@ export function resultText(r) {
   for (const s of r.steps) row(s, `[${s.index}] ${s.name}`);
   if (r.stop) row(r.stop, 'stop');
   if (r.error && !r.start && !r.steps.length) lines.push(`  ✗ ${r.error}`);
+  lines.push(...(r.warnings ?? []).map((w) => `warning: ${w}`));
   const failed = r.steps.filter((s) => !s.ok && !s.allowFail).length;
   lines.push(r.ok ? `OK: ${r.steps.length} step（${secs(r.durationMs)}）` : `FAILED: ${r.error ?? '失敗'}（${r.steps.length} step を実行、失敗 ${failed}、${secs(r.durationMs)}）`);
   if (r.artifacts.length) lines.push(`artifacts: ${path.dirname(r.artifacts[0])}（${r.artifacts.map((a) => path.basename(a)).join(', ')}）`);

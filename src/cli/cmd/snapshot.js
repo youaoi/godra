@@ -6,6 +6,7 @@ import { EXIT, GodraError } from '../../core/errors.js';
 import { checkName, dumpCurrent, exists, list, read, remove, save, savedPath } from '../../core/snapshots.js';
 import { compareSnapshots, finishDiff } from '../../core/snapdiff.js';
 import { blue, emerald } from '../format.js';
+import { uiText } from '../../core/uitext.js';
 
 export const help = [
   '  snapshot save <名前> [<path>] [--depth 32] [--max 5000] [--fields a,b] [--force]   いまのノードツリー（既定は /root 全体、プロパティ多め）を保存する',
@@ -15,8 +16,6 @@ export const help = [
   '  ui [--all] [--within <path>] [--max N]   いま画面で操作できる Control の一覧（中心の画面座標・大きさ・文字・disabled・focus）。--all で隠れているものや非表示も',
   '  why <path>   その Control がなぜ押せないか（非表示・disabled・mouse_filter・上に重なる Control・画面外・大きさ 0・SubViewport）を日本語で列挙する',
 ];
-
-const at = (p) => `(${p[0]},${p[1]})`;
 
 function tree(node, indent, lines) {
   const props = Object.entries(node.props ?? {}).map(([k, v]) => `${k}=${short(v)}`).join(' ');
@@ -81,12 +80,6 @@ async function diffCmd(args) {
   return finishDiff(r, values);
 }
 
-const flag = (r) => [
-  r.disabled ? 'disabled' : null, r.focus ? 'focus' : null, r.in_subviewport ? 'SubViewport内' : null, r.in_window ? `Window内${r.window_origin ? `(原点 ${at(r.window_origin)})` : ''}` : null,
-  !r.visible ? '非表示' : null, r.visible && !r.onscreen ? '画面外' : null, r.mouse_filter === 'ignore' ? 'mouse=IGNORE' : null,
-  r.blocked_by ? `隠れ:${r.blocked_by}` : null, r.clipped_by ? `clip:${r.clipped_by}` : null,
-].filter(Boolean).join(' ');
-
 async function uiCmd(args) {
   const { values } = parse(args, {
     all: { type: 'boolean' }, within: { type: 'string' }, max: { type: 'string', default: '200' }, timeout: { type: 'string', default: '10s' },
@@ -94,17 +87,7 @@ async function uiCmd(args) {
   const s = liveSession(target(values));
   const ms = parseDuration(values.timeout, '--timeout');
   const r = await ctlRequest(s.sock, 'ui_list', { all: !!values.all, within: values.within, max: intOf(values.max, '--max', { min: 1, max: 10000 }), timeoutMs: ms }, ms + 5000);
-  const lines = [`画面 ${r.viewport[0]}x${r.viewport[1]}（座標は画面座標。click と同じ） 操作できる Control ${values.all ? `${r.listed}/${r.total}` : r.listed} 件`];
-  for (const c of r.controls) {
-    const label = [c.text ? JSON.stringify(c.text) : '', c.placeholder ? `placeholder=${JSON.stringify(c.placeholder)}` : '', c.tooltip ? `tooltip=${JSON.stringify(c.tooltip)}` : '', c.value !== undefined && c.value !== null && !Array.isArray(c.value) ? `value=${c.value}` : ''].filter(Boolean).join(' ');
-    lines.push(`${c.path} ${blue(c.type)} ${label} 中心${at(c.center)} ${c.size[0]}x${c.size[1]} ${flag(c)}`.replace(/ +/g, ' ').trimEnd());
-  }
-  if (r.truncated) lines.push('…まだあります（--max）');
-  if (!values.all && (r.hidden || r.inactive)) {
-    lines.push(`（隠れている ${r.hidden} 件・非表示/画面外/無効な入力 ${r.inactive} 件は --all で表示）`);
-    for (const b of r.blocked_by) lines.push(`  ${b.path} が ${b.count} 件の入力を止めています`);
-  }
-  return { data: r, text: lines.join('\n') };
+  return { data: r, text: uiText(r, !!values.all) };
 }
 
 async function whyCmd(args) {

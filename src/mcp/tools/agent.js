@@ -11,7 +11,7 @@ import { readSession } from '../../core/session.js';
 import { dumpCurrent } from '../../core/snapshots.js';
 import { diffTrees, flatten } from '../../core/treediff.js';
 import { page } from '../budget.js';
-import { str, num, bool, f, pos } from '../helpers.js';
+import { str, num, bool, f, pos, amount } from '../helpers.js';
 
 const done = (result) => ({ ok: true, code: 0, result });
 // 失敗も、読み取れる JSON で返す（candidates など、次の一手に要るものを入れる）
@@ -73,9 +73,10 @@ function score(c, want) {
   if (want === undefined) return 1;
   if (norm(c.path) === want) return 5;
   const others = [c.placeholder, c.tooltip, nameOf(c.path)].map(norm);
-  if (norm(c.text) === want) return 4;
+  const texts = [c.text, ...(c.labels ?? [])].map(norm); // labels: ボタンに重ねた Label の文字
+  if (texts.includes(want)) return 4;
   if (others.includes(want)) return 3;
-  if (norm(c.text).includes(want)) return 2;
+  if (texts.some((x) => x.includes(want))) return 2;
   return others.some((x) => x.includes(want)) ? 1 : 0;
 }
 
@@ -87,7 +88,7 @@ export function pick(controls, { target, role }) {
 }
 
 const row = (c, index) => ({
-  ...(index === undefined ? {} : { index }), path: c.path, type: c.type, role: roleOf(c.type), ...(c.text ? { text: c.text } : {}), ...(c.placeholder ? { placeholder: c.placeholder } : {}),
+  ...(index === undefined ? {} : { index }), path: c.path, type: c.type, role: roleOf(c.type), ...(c.text ? { text: c.text } : {}), ...(c.labels ? { labels: c.labels } : {}), ...(c.placeholder ? { placeholder: c.placeholder } : {}),
   center: c.center, ...(c.disabled ? { disabled: true } : {}),
 });
 
@@ -286,11 +287,11 @@ export const tools = {
     description: '画面の操作を、表示テキストや役割で指定して行う（do: "遊ぶを押す"、または target / role / action）。押せる場所を探して操作し、凍結中なら届くまで進めて、画面がどう変わったかを返す。候補が複数なら、操作せずに candidates を返す（AMBIGUOUS）。見つからない・押せないときは、見えているもの、または理由を返す',
     props: {
       do: str('短い文。「X を押す」「X を長押し」「X をダブルクリック」「X に Y と入力」、"press X"、"type Y into X"'),
-      target: str('表示テキスト・プレースホルダ・ツールチップ・ノード名・ノードのパスのどれか（完全一致が優先、なければ部分一致）'),
+      target: str('表示テキスト（ボタンに重ねた Label も）・プレースホルダ・ツールチップ・ノード名・ノードのパスのどれか（完全一致が優先、なければ部分一致）'),
       role: { type: 'string', enum: Object.keys(ROLES), description: '役割で絞る（target なしでも可）' },
       action: { type: 'string', enum: ACTIONS, description: '操作（既定 press。value があれば type）' },
       value: str('type で入力する文字列'), clear: bool('type の前に全部消す'), submit: bool('type のあとに Enter を押す'),
-      index: num('候補が複数あるときの番号（candidates の index）'), within: str('このノードの下だけ探す'), thenStep: str('凍結中に、操作のあと進める量（例 30f、500ms。既定は、入力が届くまで）'),
+      index: num('候補が複数あるときの番号（candidates の index）'), within: str('このノードの下だけ探す'), thenStep: amount('凍結中に、操作のあと進める量（例 30f、500ms。数値はフレーム数。既定は、入力が届くまで）'),
     },
     run: act,
   },

@@ -1,0 +1,9 @@
+{
+  "godra": 1,
+  "name": "smoke",
+  "start": ["--frozen"],
+  "steps": [
+    ["step", "3"],
+    ["expect", "get_tree().current_scene.viewport_at_ready.x == 1920.0"]
+  ]
+}

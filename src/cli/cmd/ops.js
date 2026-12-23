@@ -14,6 +14,7 @@ export const help = [
   '  call <nodepath> <method> [--arg <JSON>]... [--allow-private]   ノードのメソッドを呼んで、戻り値を返す（exec 扱い。識別子だけで、式は評価しない。_ で始まるものは --allow-private）',
   '  type_into <nodepath> \'<文字列>\' [--submit] [--clear] [--then-step N]   LineEdit / TextEdit にフォーカスして、文字を入力する（日本語も可）',
   '  press \'<表示テキスト>\' [--type Button] [--index N] [--within <path>] [--then-step N]   見えている Control を表示テキストで探して、中心を押す',
+  '        Control の文字に無ければ、重ねた Label の文字（その中心を押す）と tooltip でも探す',
   '  monkey [--seed N] [--steps N] [--ms-per-step 100ms] [--duration 30s] [--only-buttons] [--keys Space,Enter] [--no-stop-on-error] [--out seq.json]',
   '        シード固定のモンキーテスト。見えている操作できる Control をランダムに押し、ゲームのエラーが出たら、そこまでの操作の列（godra input seq に渡せる）を保存して止める',
 ];

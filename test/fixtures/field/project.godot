@@ -1,0 +1,17 @@
+config_version=5
+
+[application]
+
+config/name="godra-field"
+run/main_scene="res://main.tscn"
+
+[autoload]
+
+Boot="*res://boot.gd"
+
+[display]
+
+window/size/viewport_width=1920
+window/size/viewport_height=1080
+window/stretch/mode="canvas_items"
+window/stretch/aspect="expand"
