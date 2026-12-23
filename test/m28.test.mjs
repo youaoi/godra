@@ -184,11 +184,11 @@ test('break: 場所の誤り・デバッガなしのセッションは、理由�
 
 test('止まったまま残らない: 上限で自動的に再開し、continue --all で全部外し、stop で終わる', async () => {
   ok(['debug', 'start', '--break', at('if fail:'), '--max-pause', '1s']);
-  assert.equal(json(['break', '--wait', '5s']).paused, true);
-  assert.ok(await until(() => statusOf() === 'ready'), '1 秒で再開する');
+  // 1 秒で自動的に外れるので、別のコマンドで「止まった」を捕まえようとしない（遅いマシンでは、呼ぶ前に再開している）
+  assert.ok(await until(() => /再開しました/.test(json(['break', '--list']).note ?? '')), '止まって、1 秒で再開する');
   const st = json(['break', '--list']);
   assert.deepEqual([st.paused, st.breakpoints], [false, []]);
-  assert.match(st.note, /再開しました/);
+  assert.equal(statusOf(), 'ready');
 
   ok(['break', at('if fail:'), '--max-pause', '10m', '--on-error', '--wait', '5s']);
   const all = json(['continue', '--all']);
