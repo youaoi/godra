@@ -2,6 +2,14 @@ extends Node2D
 
 var ticks := 0
 var typed: Array[int] = []
+# 停止中に state で読むと、行を大量に実行しながら 1.5 秒かかる
+var heavy: int:
+	get:
+		var count := 0
+		var until := Time.get_ticks_msec() + 1500
+		while Time.get_ticks_msec() < until:
+			count += 1
+		return count
 
 
 func _process(_delta: float) -> void:

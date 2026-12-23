@@ -35,6 +35,8 @@ func _on_message(message: String, data: Array) -> bool:
 			_b._break_beats += 1
 			if _b._at_break:
 				_poll()
+			# 処理し終えた番号を返す。hub は、これで次を送り、捨てられた命令を見つける
+			EngineDebugger.send_message("godra:polled", [data[0]])
 		"tree":
 			_reply(data[0], _b._state({"path": str(data[1]), "depth": int(data[2]), "max": int(data[3])}))
 		"describe":

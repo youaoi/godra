@@ -49,7 +49,12 @@ export async function serveHub(id) {
   let stops = []; // 止まっているスレッド（先頭が、いま見ているもの）
   let stopCount = 0;
   let stepping = false;
+  // メインスレッドがデバッガの中にいる間（debug_enter から debug_exit まで）は、poll を送り続ける
   let ticker = null;
+  let pollSeq = 0; // 送った poll の番号
+  let polled = 0; // ブリッジが処理し終えた番号
+  let pollAt = 0;
+  let leaving = null; // 止まりを抜ける命令を送って、debug_exit を待っている（メインスレッドだけ）
   let note = null; // 上限で自動的に再開した、などの知らせ
   let waiters = []; // 次の停止（または、止まらずに終わったこと）を待つ人
   const walks = new Map(); // "out" が無い版で、関数を抜けるまで "next" を繰り返しているスレッド
@@ -63,6 +68,30 @@ export async function serveHub(id) {
     head.writeUInt32LE(body.length);
     game.write(Buffer.concat([head, body]));
   };
+
+  // 前の poll が処理し終わるまで、次は送らない（処理が間隔より遅いと待ち行列が伸びて、ほかの命令が後回しになる）
+  const poll = () => {
+    if (pollSeq > polled && Date.now() - pollAt < 1000) return;
+    pollAt = Date.now();
+    send('godra:poll', [++pollSeq]);
+  };
+  const stopTicker = () => { clearInterval(ticker); ticker = null; leaving = null; };
+
+  // 止まりを抜ける命令（continue / next / step / out）
+  const go = (cmd, thread) => {
+    send(cmd, [], thread);
+    if (thread === MAIN) leaving = { cmd, after: pollSeq + 1 };
+  };
+  // Godot 4.5 と 4.6 は、停止中にブリッジのスクリプトが動くと、line_poll が待ち行列を取り出して、
+  // 上の命令や get_stack_dump を黙って捨てる（4.7 で直っている）。
+  // 後から送った poll が処理されたのに、効いた様子がなければ、捨てられたので送り直す
+  function onPolled(seq) {
+    polled = seq;
+    if (leaving && seq >= leaving.after) go(leaving.cmd, MAIN);
+    for (const a of asks.values()) {
+      if (a.again && a.left == null && seq >= a.after) { a.after = pollSeq + 1; a.again(); }
+    }
+  }
 
   // ---------------------------------------------------------------- ゲームへの問い合わせ
 
@@ -81,8 +110,13 @@ export async function serveHub(id) {
   let chain = Promise.resolve();
   const inOrder = (fn) => { const r = chain.then(fn); chain = r.catch(() => {}); return r; };
 
-  const stackOf = (thread) => inOrder(() => ask(`${thread}:stack_dump`, () => send('get_stack_dump', [], thread)));
-  const varsOf = (thread, level) => inOrder(() => ask(`${thread}:vars`, () => send('get_stack_frame_vars', [level], thread), { left: null, items: [] }));
+  // デバッガ自身への問い合わせ。捨てられることがあるので、送り直せるようにしておく（onPolled）
+  const query = (thread, key, name, data, extra = {}) => inOrder(() => {
+    const go = () => send(name, data, thread);
+    return ask(`${thread}:${key}`, go, thread === MAIN ? { ...extra, again: go, after: pollSeq + 1 } : extra);
+  });
+  const stackOf = (thread) => query(thread, 'stack_dump', 'get_stack_dump', []);
+  const varsOf = (thread, level) => query(thread, 'vars', 'get_stack_frame_vars', [level], { left: null, items: [] });
   // ブリッジ（bridge/ext/debug.gd）への問い合わせ
   const bridge = (name, ...args) => { const n = ++askId; return ask(`godra:${n}`, () => send(`godra:${name}`, [n, ...args])); };
 
@@ -117,13 +151,13 @@ export async function serveHub(id) {
   };
   // いちばん上の関数を抜けるまで実行する。stack は、godra の段も含む全部
   function leave(thread, stack) {
-    if (hasStepOut()) return send('out', [], thread);
+    if (hasStepOut()) return go('out', thread);
     walks.set(thread, { depth: stack.length, file: stack[0].file, func: stack[0].func });
-    return send('next', [], thread);
+    return go('next', thread);
   }
 
   async function onEnter(thread, message) {
-    const release = () => send('continue', [], thread);
+    const release = () => go('continue', thread);
     if (closing || quiet) return release();
     let stack;
     try { stack = await stackOf(thread); } catch { return release(); }
@@ -134,8 +168,8 @@ export async function serveHub(id) {
     if (walk) {
       const outer = stack[stack.length - walk.depth]; // 抜ける関数が、まだ同じ深さに残っているか
       if (stepping && !isError && !hit && outer?.file === walk.file && outer.func === walk.func) {
-        if (thread === MAIN) send('godra:poll'); // 固まりと間違われないように、進んでいることを知らせる
-        return send('next', [], thread);
+        if (thread === MAIN) poll(); // 固まりと間違われないように、進んでいることを知らせる
+        return go('next', thread);
       }
       walks.delete(thread);
     }
@@ -155,7 +189,6 @@ export async function serveHub(id) {
       send('set_skip_breakpoints', [true]);
       send('set_ignore_error_breaks', [true]);
       send('godra:paused', [`${locationOf(stack[0])}（${stack[0].func}）`]);
-      ticker ??= setInterval(() => { send('godra:poll'); setStatus(true); }, 50);
     }
     if (isError) await dump(stop).catch((e) => { note = `状態を保存できませんでした: ${e.message}`; });
     if (!stops.includes(stop)) return undefined; // 保存の間に終わった
@@ -177,15 +210,13 @@ export async function serveHub(id) {
     clearTimeout(stop.timer);
     stops = stops.filter((s) => s !== stop);
     if (stop.thread === MAIN) {
-      clearInterval(ticker);
-      ticker = null;
       send('set_skip_breakpoints', [false]);
       send('set_ignore_error_breaks', [!cfg.onError]);
       send('godra:resumed');
     }
     walks.delete(stop.thread);
     if (kind === 'out') leave(stop.thread, stop.raw);
-    else send(kind, [], stop.thread);
+    else go(kind, stop.thread);
     if (!current()) setStatus(false);
   }
 
@@ -230,7 +261,17 @@ export async function serveHub(id) {
       return;
     }
     const { name, thread, data } = m;
-    if (name === 'debug_enter') { onEnter(data[3] ?? thread, String(data[1])).catch(() => send('continue', [], data[3] ?? thread)); return; }
+    if (name === 'debug_enter') {
+      const t = data[3] ?? thread;
+      if (t === MAIN) {
+        leaving = null;
+        ticker ??= setInterval(() => { poll(); if (stops.some((s) => s.thread === MAIN)) setStatus(true); }, 50);
+      }
+      onEnter(t, String(data[1])).catch(() => go('continue', t));
+      return;
+    }
+    if (name === 'debug_exit') { if (thread === MAIN) stopTicker(); return; }
+    if (name === 'godra:polled') { onPolled(data[0]); return; }
     if (name === 'stack_dump') {
       const frames = [];
       for (let i = 1; i + 2 < data.length; i += 3) frames.push({ file: data[i], line: data[i + 1], func: data[i + 2] });
@@ -280,7 +321,7 @@ export async function serveHub(id) {
     sock.on('error', () => {});
     sock.on('close', () => {
       game = null;
-      clearInterval(ticker);
+      stopTicker();
       settle({ closed: true });
       for (const a of [...asks.values()]) a.reject(fault('DEAD', 'ゲームとの接続が切れました', EXIT.DEAD));
       setTimeout(quit, 200);

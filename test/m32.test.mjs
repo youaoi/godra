@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import zlib from 'node:zlib';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { redactSteps } from '../src/core/ops2-bundle.js';
 import { redactEntries } from '../src/core/redact.js';
 import { collectSession } from '../src/core/testkit-crashes.js';
@@ -212,6 +212,26 @@ test('debug: stepout が時間内に抜けられなければ、そのまま走�
   const r = json(['stepout', '--timeout', '500ms']);
   assert.equal(r.paused, false);
   await sleep(4000);
+  assert.equal(statusOf(), 'ready');
+  assert.equal(run('return 1'), 1);
+});
+
+test('debug: 停止中の処理の最中に届いた命令がエンジンに捨てられても、送り直す（止まったまま固まり扱いにしない）', async () => {
+  ok(['debug', 'start', '--frozen', '--hang-after', '2s', '--break', at('var total := 0')]);
+  fails(['step', '1'], 'PAUSED_AT_BREAKPOINT');
+  assert.equal(json(['break', '--wait', '5s']).paused, true);
+  // getter を読んでいる間に届いた命令は、Engine の line_poll に取り出されて捨てられる（4.5・4.6）
+  const during = async (args) => {
+    const reader = spawn(process.execPath, [BIN, 'state', '/root/Main', '--fields', 'heavy', '--json'], { cwd: A, env, stdio: 'ignore' });
+    const done = new Promise((r) => reader.on('close', r));
+    await sleep(700);
+    const out = json(args);
+    await done;
+    return out;
+  };
+  assert.ok((await during(['locals'])).vars.some((v) => v.name === 'n'));
+  assert.equal((await during(['continue'])).paused, false);
+  await sleep(4000); // --hang-after を超えても、固まりにならない
   assert.equal(statusOf(), 'ready');
   assert.equal(run('return 1'), 1);
 });
