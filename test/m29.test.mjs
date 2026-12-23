@@ -230,7 +230,7 @@ test('prune: 止まったセッションの古いものだけを消し、exec.lo
   assert.equal(json(['prune']).removed.length, 3);
   for (const f of gone) assert.ok(!fs.existsSync(f), f);
   assert.ok(fs.existsSync(exec) && fs.existsSync(save));
-  // start のあとの自動掃除。GODRA_AUTO_CLEAN=0 で止められる
+  // start のあとの自動掃除。既定は無効で、GODRA_AUTO_CLEAN=1 のときだけ動く
   const again = make(path.join(dir, 'shots', 'b.png'));
   fs.rmSync(path.join(state, 'auto-clean.json'), { force: true });
   const other = path.join(root, 'b');
@@ -239,9 +239,9 @@ test('prune: 止まったセッションの古いものだけを消し、exec.lo
     const r = spawnSync(process.execPath, [BIN, 'start', '--restart'], { cwd: other, env: { ...env, ...extra }, encoding: 'utf8', timeout: 120_000 });
     assert.equal(r.status, 0, r.stderr);
   };
-  start({ GODRA_AUTO_CLEAN: '0' });
-  assert.ok(fs.existsSync(again));
   start({});
+  assert.ok(fs.existsSync(again), '既定では自動で消さない');
+  start({ GODRA_AUTO_CLEAN: '1' });
   for (let i = 0; i < 50 && fs.existsSync(again); i++) spawnSync('sleep', ['0.1']);
   assert.ok(!fs.existsSync(again));
 });

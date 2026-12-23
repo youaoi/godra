@@ -85,7 +85,7 @@ godra node rm /root/Main/Marker
 ## 7. 自動の掃除とローテーション
 
 - `godot.log` が 20MB を超えると、直前のぶんを `godot.log.1` に残して空にします（`GODRA_LOG_MAX`、0 で無効）。2 秒ごとの確認で、コピーと切り詰めの間の数行は失われることがあります。`godra logs --since <mark>` の mark は、切り替えをまたぐと使えません。
-- `start` のあと 1 日 1 回、**止まっているセッション**の次のものを消します（`GODRA_AUTO_CLEAN=0` で無効）。手動は `godra prune [--dry-run]`。
+- 自動の掃除は**既定で無効**です。`GODRA_AUTO_CLEAN=1`（または `cleanup.auto`）にすると、`start` のあと 1 日 1 回、**止まっているセッション**の次のものを消します。手動は `godra prune [--dry-run]`。
 
 | 対象 | 既定の上限 | 環境変数 |
 |---|---|---|

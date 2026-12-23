@@ -28,7 +28,7 @@ const number = (v, fallback) => (Number.isFinite(Number(v)) && Number(v) >= 0 ? 
 
 export function limits() {
   return {
-    auto: !/^(0|false|no|off)$/i.test(String(option('GODRA_AUTO_CLEAN', 'cleanup.auto', '1'))),
+    auto: /^(1|true|yes|on)$/i.test(String(option('GODRA_AUTO_CLEAN', 'cleanup.auto', '0'))), // 既定は無効（消すのは明示したときだけ。手動は godra prune）
     days: number(option('GODRA_KEEP_DAYS', 'cleanup.days', 30), 30),
     snapshotDays: number(option('GODRA_SNAPSHOT_KEEP_DAYS', 'cleanup.snapshotDays', 90), 90),
     maxShots: number(option('GODRA_KEEP_SHOTS', 'cleanup.maxShots', 500), 500),

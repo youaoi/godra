@@ -212,6 +212,9 @@ function fillWait(args) {
 
 async function start(args) {
   args = fillWait(args);
+  // ブレークポイント・エラー時の停止は、起動時にデバッガをつなぐ必要があるので debug start に回す
+  const own = args.includes('--') ? args.slice(0, args.indexOf('--')) : args;
+  if (own.some((a) => /^--(break|break-on-error|max-pause)(=|$)/.test(a))) return (await import('./cmd/debug.js')).commands.debug(['start', ...args]);
   const sep = args.indexOf('--');
   const userArgs = sep >= 0 ? args.slice(sep + 1) : [];
   const { values } = parse(sep >= 0 ? args.slice(0, sep) : args, {
