@@ -9,6 +9,7 @@ const BUILTIN_PROPS := ["position", "global_position", "rotation", "scale", "vis
 var _ws := WebSocketPeer.new()
 var _said_hello := false
 var _said_ready := false
+var _reconnect_wait := 0.0     # GODRA_KEEP_ALIVE=1 のとき、つなぎ直すまでの待ち（秒）
 var _hb_thread: Thread
 var _hb_stop := false
 var _cap := _Cap.new()
@@ -100,11 +101,19 @@ func _load_ext() -> void:
 	var d := DirAccess.open(dir_path)
 	if d == null:
 		return
-	var files := Array(d.get_files())
+	var files := []
+	for f in d.get_files():
+		var n := str(f)
+		# 書き出し後は .gd.remap / .gdc になる
+		for suf in [".remap", ".gdc"]:
+			if n.ends_with(suf):
+				n = n.trim_suffix(suf)
+				if suf == ".gdc":
+					n += ".gd"
+		if n.ends_with(".gd") and not files.has(n):
+			files.append(n)
 	files.sort()
 	for fn in files:
-		if not str(fn).ends_with(".gd"):
-			continue
 		var sc = load(dir_path + "/" + str(fn))
 		if sc == null or not (sc is Script):
 			push_error("godra: 拡張を読めません: %s" % fn)
@@ -156,6 +165,17 @@ func _say_hello() -> void:
 		"headless": DisplayServer.get_name() == "headless"})
 
 
+# GODRA_KEEP_ALIVE=1: supervisor が居ない・切れたときに、終わらずにつなぎ直す
+func _reconnect() -> void:
+	_reconnect_wait = 2.0
+	_ws = WebSocketPeer.new()
+	_ws.outbound_buffer_size = 16 * 1024 * 1024
+	_ws.inbound_buffer_size = 16 * 1024 * 1024
+	_said_hello = false
+	_said_ready = false
+	_ws.connect_to_url(OS.get_environment("GODRA_URL"))
+
+
 func _process(_delta: float) -> void:
 	# ブリッジは autoload なので、毎フレーム、ゲームのノードより先に process される。
 	# 止まっている間は、ここは回らない。回っているのに立ったままなら、受け側が消えて「再開した」が届かなかった
@@ -175,8 +195,14 @@ func _process(_delta: float) -> void:
 			while _ws.get_available_packet_count() > 0:
 				_handle(_ws.get_packet().get_string_from_utf8())
 		WebSocketPeer.STATE_CLOSED:
-			# supervisor が居なくなったら、孤児にならないよう自分も終わる
-			get_tree().quit()
+			if OS.get_environment("GODRA_KEEP_ALIVE") == "1":
+				# Egg（iPhone アプリ）: 終わるとアプリごと落ちる。終わらずに、待ってつなぎ直す
+				_reconnect_wait -= _delta
+				if _reconnect_wait <= 0.0:
+					_reconnect()
+			else:
+				# supervisor が居なくなったら、孤児にならないよう自分も終わる
+				get_tree().quit()
 	if _journal != null:
 		_journal.on_tick(self, completed)
 	if _said_ready:
