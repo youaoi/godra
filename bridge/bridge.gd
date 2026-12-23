@@ -22,7 +22,8 @@ var _last_ran := false         # 直前の process が凍結されずに回っ�
 var _it := 0                   # 起動から数えたイテレーションの数（凍結中も含む）
 var _journal = null            # 操作の記録と再生（bridge/ext/time.gd）。on_event / on_command / on_pause / on_tick を持つ
 var _busy := false             # 再生中。凍結中でも待たずに回す
-var _at_break := false         # デバッガで止まっている（bridge/ext/debug.gd が立てる。心拍の別スレッドも読む）
+var _at_break := false         # デバッガで止まっている（bridge/ext/debug.gd が立てる）
+var _break_beats := 0          # 止まっている間に受け側から届いた知らせの数（心拍の別スレッドも読む）
 var _handling = null           # いま処理している要求の id（exec の途中で止まったときに、すぐ返事をするため）
 var _rearm := false            # ステップ実行の続きを、このフレームの終わりから数え直す
 
@@ -131,9 +132,9 @@ func _hb_loop(port: int, token: String) -> void:
 	var udp := PacketPeerUDP.new()
 	udp.set_dest_address("127.0.0.1", port)
 	while not _hb_stop:
-		# デバッガで止まっている間はフレームが進まない。固まりと間違われないように、変わり続ける値を送る
-		var f := -Time.get_ticks_msec() if _at_break else Engine.get_process_frames()
-		var msg := JSON.stringify({"t": token, "f": f, "ms": Time.get_ticks_msec()})
+		# デバッガで止まっている間はフレームが進まないので、受け側からの知らせの数（p）も送る。
+		# 受け側が消えて再開したあとは増えないので、本当の固まりは、固まりと分かる
+		var msg := JSON.stringify({"t": token, "f": Engine.get_process_frames(), "p": _break_beats, "ms": Time.get_ticks_msec()})
 		udp.put_packet(msg.to_utf8_buffer())
 		OS.delay_msec(250)
 
@@ -157,6 +158,9 @@ func _say_hello() -> void:
 
 func _process(_delta: float) -> void:
 	# ブリッジは autoload なので、毎フレーム、ゲームのノードより先に process される。
+	# 止まっている間は、ここは回らない。回っているのに立ったままなら、受け側が消えて「再開した」が届かなかった
+	if _at_break and _ext_cmds.has("reload"):
+		_ext_cmds["reload"]._on_resumed()
 	_ws.poll()
 	var completed := _last_ran  # 直前のフレームは、凍結されずにゲームが 1 回進んだ
 	if completed:

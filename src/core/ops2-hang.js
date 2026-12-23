@@ -35,6 +35,28 @@ export async function nativeStack(pid, { seconds = 1 } = {}) {
   return { error: 'このOSでは、ネイティブのスタックは取れません' };
 }
 
+// 固まりの途中で取るネイティブのスタック。どの固まり（stall）で採取し終えたかを覚えて、今回のものだけを返す。
+// 前の固まりの結果は、ファイルに残っていても返さない
+export function stallSampler(file, sample) {
+  let started = null;
+  let done = null;
+  return {
+    start(stall) {
+      if (started === stall) return;
+      started = stall;
+      Promise.resolve().then(sample).then((r) => {
+        if (started !== stall || !r?.text) return; // 次の固まりの採取が始まっていれば、捨てる
+        fs.writeFileSync(file, r.text.slice(0, 200_000), { mode: 0o600 });
+        done = stall;
+      }).catch(() => {});
+    },
+    read(stall) {
+      if (done !== stall) return null;
+      try { return fs.readFileSync(file, 'utf8'); } catch { return null; }
+    },
+  };
+}
+
 // sample の Call graph を、スレッドごとの「いちばん深い枝（= サンプルが多い枝）」にする
 export function parseSample(text) {
   const threads = [];

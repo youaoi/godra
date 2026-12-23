@@ -4,6 +4,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
+import { parseArgs } from 'node:util';
+import { KINDS, OPTION_DEFS, protectNegatives } from './input-kinds.js';
 import { findGodot } from './godot.js';
 import { dataHome, packageRoot, sessionDir } from './paths.js';
 import { ctlRequest } from './ctl.js';
@@ -36,16 +38,33 @@ function redactProps(props) {
   return Object.fromEntries(Object.entries(props ?? {}).map(([k, x]) => [k, safe(x) ? x : '<redacted>']));
 }
 
+// input の引数の中の種類（text / click …）。オプションが先でも見分ける。読めなければ null
+function inputKind(args) {
+  const prot = protectNegatives(args);
+  try {
+    const { positionals } = parseArgs({
+      args: prot.args, allowPositionals: true, strict: true,
+      options: { ...OPTION_DEFS, 'then-step': { type: 'string' }, timeout: { type: 'string' }, json: { type: 'boolean' }, session: { type: 'string', short: 's' } },
+    });
+    return positionals.length ? prot.restore(positionals[0]) : null;
+  } catch {
+    return null;
+  }
+}
+
 // 記録中のシナリオの step から、打った文字と式を伏せる
 export function redactSteps(jsonl) {
   return jsonl.split('\n').filter(Boolean).map((l) => {
     let e;
     try { e = JSON.parse(l); } catch { return ''; }
-    const [cmd, sub] = e.argv;
+    const [cmd] = e.argv;
     let argv = [cmd, '<redacted>'];
-    if (cmd === 'input' && !['text', 'key', 'seq'].includes(sub)) argv = e.argv;
-    else if (cmd === 'input') argv = [cmd, sub, '<redacted>'];
-    else if (['step', 'freeze', 'thaw'].includes(cmd)) argv = e.argv.map((a, i) => (/^--(until|report)/.test(e.argv[i - 1] ?? '') || /^--(until|report)=/.test(a) ? '<redacted>' : a));
+    if (cmd === 'input') {
+      // 座標やノードのパスだけの種類は残す。打った内容になりうるものと、種類が分からないものは伏せる
+      const kind = inputKind(e.argv.slice(1));
+      if (['text', 'key', 'seq'].includes(kind)) argv = [cmd, kind, '<redacted>'];
+      else if (KINDS.includes(kind)) argv = e.argv;
+    } else if (['step', 'freeze', 'thaw'].includes(cmd)) argv = e.argv.map((a, i) => (/^--(until|report)/.test(e.argv[i - 1] ?? '') || /^--(until|report)=/.test(a) ? '<redacted>' : a));
     return JSON.stringify({ argv, at: e.at });
   }).filter(Boolean).join('\n');
 }
@@ -123,7 +142,8 @@ export async function collect({ proj, session, includeUserdata = false, shot = t
       const shown = state && (includeUserdata ? state : redactState(state, 'root'));
       if (state) json('state.json', showSecrets ? shown : redactValues(shown));
       const input = await ask('input_log', { redact: !includeUserdata, timeoutMs: 5000 }, 'input');
-      if (input) json('input/input.json', input);
+      // 実行した式や呼び出しの引数は、そのまま記録に入っているので伏せる（入力の event のキー名は、秘密ではない）
+      if (input) json('input/input.json', showSecrets ? input : { ...input, entries: input.entries?.map((e) => (e.args ? { ...e, args: redactValues(e.args) } : e)) });
       if (shot && session.mode === 'gui') {
         const tmp = path.join(dir, `bundle-shot-${process.pid}.png`);
         try {

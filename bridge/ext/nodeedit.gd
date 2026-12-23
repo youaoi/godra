@@ -101,11 +101,20 @@ func _set_cmd(b, id, args: Dictionary) -> void:
 			return
 		plan.append(r)
 	var changed := {}
+	var done: Array = []   # [{base, before}]
 	for r in plan:
+		var was = n.get(r["base"])
+		if typeof(was) in [TYPE_ARRAY, TYPE_DICTIONARY]:
+			was = was.duplicate()
 		var res := _apply(n, r)
 		if res.has("error"):
+			# 型付きの配列のように、書いてみないと分からない失敗は、書き換えた分を戻す
+			done.reverse()
+			for d in done:
+				n.set(d["base"], d["before"])
 			b._err(id, res["error"], res["message"], res.get("hint", ""))
 			return
+		done.append({"base": r["base"], "before": was})
 		changed[r["key"]] = {"before": b._ser(res["before"], 0), "after": b._ser(res["after"], 0)}
 	b._send({"id": id, "ok": true, "result": {"path": str(n.get_path()), "changed": changed}})
 
@@ -148,6 +157,12 @@ func _prepare(n: Node, key: String, raw: String) -> Dictionary:
 		if not (type in MATH_SUBS):
 			return _fail("PROP_FORBIDDEN", "%s の中の値は書けません（ベクトルや色などの成分だけです）" % base)
 		var cur = n.get(base)
+		# 成分があることも、ここで確かめる（書き始めてから気付くと、半分だけ変わる）
+		var part = n.get_indexed(NodePath(":" + key))
+		if part == null:
+			return _fail("NO_PROPERTY", "%s はありません" % key, "ベクトルは x, y、色は r, g, b, a などです")
+		if typeof(part) != TYPE_INT and typeof(part) != TYPE_FLOAT:
+			return _fail("PROP_FORBIDDEN", "%s は数値の成分ではないので書けません" % key, "%s の値を丸ごと指定してください" % base)
 		var v = _number(raw)
 		if v == null:
 			return _fail("BAD_VALUE", "%s は数値で指定してください: %s" % [key, raw])
