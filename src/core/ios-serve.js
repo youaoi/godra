@@ -5,6 +5,7 @@ import net from 'node:net';
 import crypto from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { EXIT, GodraError } from './errors.js';
+import { encode, renderTerminal } from './qr.js';
 
 export const DEFAULT_PORT = 47600;
 export const PRE_AUTH_MAX_PAYLOAD = 4 * 1024; // hello は小さい。認証前の接続には、これ以上を読ませない
@@ -175,5 +176,44 @@ export function bannerLines({ url, token, tokenSource, sessionId, name, host, no
     `  セッション: ${sessionId} ${name}（godra ps / godra <コマンド> -s ${sessionId} / godra stop -s ${sessionId}）`,
     '  停止: Ctrl-C、または godra stop',
   );
+  return lines;
+}
+
+// ---- ペアリング（QR コード） ----
+
+// Egg が開くペアリング URI。host は `<アドレス>:<ポート>` 全体（IPv6 は [...] で囲む）。host と token は URL エンコードする。
+// トークンが入るので、端末への表示と --json の 1 行の出力だけに使う（ファイル・ログ・セッションには書かない）
+export function pairUri({ host, port, token }) {
+  const addr = net.isIPv6(host) ? `[${host}]` : host;
+  return `godra-egg://pair?host=${encodeURIComponent(`${addr}:${port}`)}&token=${encodeURIComponent(token)}`;
+}
+
+export const DEFAULT_COLUMNS = 80; // 端末の幅が分からないとき
+
+// 端末（人が見る画面）に出すペアリングの表示。QR（既定）、--no-qr、--show-uri、幅が足りないとき、長すぎるときの扱いを、ここで一箇所に決める。
+// TTY でなければ（パイプ・CI）、QR も URI も出さない（トークンがログに残るため）。--show-uri が明示されていたときだけ、省いたことを 1 行知らせる。
+// 戻り値は、出す行の配列（出さないときは空）
+export function pairingLines({ uri, isTTY, columns, noQr = false, showUri = false, color = true, wildcard = false }) {
+  if (!isTTY) return showUri ? ['  注意: 標準出力が端末ではないので、QR と接続用の URI は出しません（--json なら result.pairUri に入ります）'] : [];
+  const lines = [];
+  let drawn = false;
+  if (!noQr) {
+    let qr = null;
+    try { qr = renderTerminal(encode(uri), { color }); } catch (e) {
+      if (e?.code !== 'QR_TOO_LONG') throw e;
+      lines.push(`  注意: 接続情報が長すぎて QR にできませんでした（${e.message}）。トークンを短くするか、--show-uri で URI を出してください`);
+    }
+    if (qr) {
+      const cols = Number(columns) > 0 ? Number(columns) : DEFAULT_COLUMNS;
+      if (qr.width > cols) {
+        lines.push(`  端末の幅が足りないので QR を省きました（必要: ${qr.width} 桁、現在: ${cols} 桁）。--no-qr で止められます。端末を広げるか、--show-uri で URI を出してください`);
+      } else {
+        lines.push('  iPhone のカメラで読み取ると、Egg に接続先とトークンが入ります（QR にはトークンが入っています。画面を人に見せたり、録画したりしないでください）:', ...qr.lines);
+        drawn = true;
+      }
+    }
+  }
+  if (wildcard && (drawn || showUri)) lines.push('  注意: --host が全アドレス（0.0.0.0 / ::）のままです。iPhone から届くこのマシンのアドレスを --host に指定してください');
+  if (showUri) lines.push(`  ${uri}`);
   return lines;
 }

@@ -262,7 +262,9 @@ test('--host を省くと Tailscale か 127.0.0.1。0.0.0.0 は警告つき。�
   try {
     assert.equal(env.info.tokenSource, 'env');
     assert.equal(env.info.token, undefined, '指定されたトークンは出さない');
-    assert.doesNotMatch(env.out, new RegExp(given));
+    // 画面の文字としては出ない。QR の中身（result.pairUri）にだけ入る（M35）
+    assert.doesNotMatch(env.out.replace(env.info.pairUri, ''), new RegExp(given));
+    assert.equal(new URL(env.info.pairUri).searchParams.get('token'), given);
     const b = fakeBridge(env.url, given);
     await until(statusIs(env, 'ready'), { what: '環境変数のトークンでの接続' });
     b.close();
