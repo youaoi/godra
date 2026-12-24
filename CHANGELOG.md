@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- The game-side bridge works in an exported game: it loads `bridge/ext/*.gd` even when only `.gd.remap` / `.gdc` files remain.
+- `GODRA_KEEP_ALIVE=1`: when the supervisor is absent or goes away, the bridge no longer quits the game; it retries the connection every 2 seconds. Unset, the bridge still quits as before.
+
 ## 0.5.1 — 2026-12-23
 
 - New icon. The third-party attribution (CC BY 4.0) for the old icon was incorrect and has been removed from `README.md`, `README.ja.md` and `NOTICE`; `NOTICE` keeps the Godot trademark disclaimer.
