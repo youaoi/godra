@@ -16,7 +16,10 @@ import { isAlive, readSession, writeJsonAtomic, writeSession } from '../core/ses
 import { markReady, release } from '../core/gui.js';
 import { autoPrune, rotateLog } from '../core/ops2-prune.js';
 import { nativeStack, procStat, stallSampler } from '../core/ops2-hang.js';
-import { AUTH_MAX_PAYLOAD, AUTH_TIMEOUT_MS, MAX_PRE_AUTH, PRE_AUTH_MAX_PAYLOAD, createLimiter, makeTokenCheck, parseHello, peerOf, raisePayloadLimit } from '../core/ios-serve.js';
+import {
+  AUTH_MAX_PAYLOAD, AUTH_TIMEOUT_MS, CLOSE_HELLO_TIMEOUT, CLOSE_TOO_MANY, CLOSE_UNAUTHORIZED, MAX_PRE_AUTH, PRE_AUTH_MAX_PAYLOAD,
+  closeWith, createLimiter, createNotifier, makeTokenCheck, parseHello, peerLabel, peerOf, raisePayloadLimit,
+} from '../core/ios-serve.js';
 
 // p.remote があれば iPhone 待ち受け（godra ios serve）: Godot は起動せず、{ host, port, token } で待ち受けて、
 // 後から（何度でも）逆接続してくるブリッジをつなぎ直す。それ以外は、Godot を子プロセスとして起動する
@@ -158,6 +161,14 @@ export async function supervise(arg) {
     // --- Godot（remote のときは iPhone）からの逆接続を受ける WebSocket
     // remote はネットワークに公開するので、認証前は小さい maxPayload（4KB）と 5 秒の期限で読み、失敗が続く相手は一定時間拒否する
     const limiter = remote ? createLimiter() : null;
+    const notifier = remote ? createNotifier() : null;
+    // 認証に失敗した接続があったことを、前面の `godra ios serve`（IPC）とログに知らせる。同じ相手には 1 分に 1 回まで。
+    // 知らせるのは相手のアドレスだけ（トークンも、相手が送った値も入れない）
+    const noteAuthFailure = (addr, code) => {
+      if (!notifier.allow(addr)) return;
+      try { fs.appendFileSync(path.join(sdir, 'supervisor.log'), `${new Date().toISOString()} auth failed: peer=${peerLabel(addr)} code=${code}\n`); } catch { /* 無視 */ }
+      try { if (process.connected) process.send({ type: 'auth-failed', peer: addr, code }); } catch { /* 前面が居ない */ }
+    };
     let preAuth = 0; // 認証前の接続の数
     if (remote) {
       httpServer = http.createServer((req, res) => { res.writeHead(426, { 'content-type': 'text/plain' }); res.end('WebSocket only\n'); });
@@ -194,7 +205,8 @@ export async function supervise(arg) {
       const leavePreAuth = () => { if (counted) { counted = false; preAuth--; } };
       if (remote) {
         // 逆接続は、つなぎ直しで何度も来る。拒否中の相手と、認証前の接続が多すぎるときだけ断る
-        if (limiter.blocked(addr) || preAuth >= MAX_PRE_AUTH) { ws.terminate(); return; }
+        if (limiter.blocked(addr)) { ws.on('error', () => {}); ws.on('message', () => {}); closeWith(ws, CLOSE_TOO_MANY); return; } // 拒否中の相手には、理由（コード）だけ返す
+        if (preAuth >= MAX_PRE_AUTH) { ws.terminate(); return; }
         preAuth++;
         counted = true;
       } else if (bridge || wss.clients.size > 8) {
@@ -202,19 +214,30 @@ export async function supervise(arg) {
         ws.terminate();
         return;
       }
-      // 認証の失敗（理由は返さない）。remote では、数えて、続く相手を拒否する
+      // 認証の失敗。remote では、数えて、続く相手を拒否する。1 つの接続は 1 回だけ数える。
+      // remote では、close フレームにコード（4401 / 4408）を付けて閉じる（理由はコードごとに固定。トークンのヒントは返さない）。
+      // 通常のセッション（remote でない）と、サイズ超過・壊れたフレームは、今までどおり黙って切る
       let refused = false;
-      const refuse = () => { if (!refused && !authed && remote) limiter.fail(addr); refused = true; ws.terminate(); }; // 1 つの接続は 1 回だけ数える
+      const refuse = (code) => {
+        if (!refused && !authed && remote) {
+          limiter.fail(addr);
+          if (code) noteAuthFailure(addr, code);
+        }
+        refused = true;
+        if (remote && code && !authed) closeWith(ws, code);
+        else ws.terminate();
+      };
       // 5 秒以内に認証しないものは閉じる
-      const authTimer = setTimeout(() => { if (!authed) refuse(); }, AUTH_TIMEOUT_MS);
+      const authTimer = setTimeout(() => { if (!authed) refuse(CLOSE_HELLO_TIMEOUT); }, AUTH_TIMEOUT_MS);
       ws.on('close', () => { clearTimeout(authTimer); leavePreAuth(); });
       // maxPayload を超えた、壊れたフレームなど。'error' に listener が無いと supervisor ごと落ちる
       ws.on('error', () => refuse());
       ws.on('pong', () => { ws.alive = true; });
       ws.on('message', (data) => {
+        if (refused && !authed) return; // close フレームを送ったあとに来たものは読まない（数え直さない）
         let msg;
-        try { msg = JSON.parse(data.toString()); } catch { if (!authed) refuse(); return; }
-        if (typeof msg !== 'object' || msg === null || Array.isArray(msg)) { if (!authed) refuse(); return; }
+        try { msg = JSON.parse(data.toString()); } catch { if (!authed) refuse(CLOSE_UNAUTHORIZED); return; }
+        if (typeof msg !== 'object' || msg === null || Array.isArray(msg)) { if (!authed) refuse(CLOSE_UNAUTHORIZED); return; }
         if (!authed) {
           const hello = parseHello(msg);
           if (hello && tokenOk(hello.token) && (remote || !bridge)) {
@@ -237,7 +260,7 @@ export async function supervise(arg) {
             ready = false; // この接続の ready を待つ
             writeSession(p.id, { hello: { godot: hello.godot, headless: hello.headless, proto: hello.proto }, ...(remote ? { status: 'connecting' } : {}) });
           } else {
-            refuse();
+            refuse(CLOSE_UNAUTHORIZED);
           }
           return;
         }

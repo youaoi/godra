@@ -105,6 +105,19 @@ export function makeTokenCheck(token) {
 
 // ---- 接続 ----
 
+// 認証に失敗した接続を閉じるときの WebSocket close コード（4000 番台は、アプリが自由に決められる範囲）。
+// 理由の文字列は固定で、トークンのヒントも内部の情報も入れない。Egg（bridge.gd）が、コードを見て振る舞いを変える
+export const CLOSE_UNAUTHORIZED = 4401; // トークン違い・hello の形が不正（ペアリングが無効。つなぎ直しても通らない）
+export const CLOSE_HELLO_TIMEOUT = 4408; // hello が来なかった（一時的）
+export const CLOSE_TOO_MANY = 4429; // 失敗が続いて、その相手を拒否している間（一時的）
+export const CLOSE_REASONS = Object.freeze({
+  [CLOSE_UNAUTHORIZED]: 'unauthorized',
+  [CLOSE_HELLO_TIMEOUT]: 'hello timeout',
+  [CLOSE_TOO_MANY]: 'too many failures',
+});
+export const CLOSE_GRACE_MS = 1000; // close フレームを送ったあと、相手が閉じなければ、この時間で強制的に切る
+export const AUTH_NOTICE_INTERVAL_MS = 60_000; // 認証失敗の知らせは、同じ相手につき、この間に 1 回まで
+
 const clip = (v, n) => (typeof v === 'string' ? v.slice(0, n) : null);
 
 // ブリッジから来る hello は信頼しない。形と型を確かめて、使う値だけ取り出す（token 以外は表示用）
@@ -126,6 +139,43 @@ export function raisePayloadLimit(ws, bytes = AUTH_MAX_PAYLOAD) {
   if (!r || typeof r._maxPayload !== 'number') return false;
   r._maxPayload = bytes;
   return true;
+}
+
+// close フレームを、決まったコードと理由で送って閉じる。相手が閉じなければ、CLOSE_GRACE_MS 後に terminate する。
+// 送れない（もう閉じかけ・壊れた）ときは、すぐ terminate。呼ぶ側は、先に 'error' の listener を付けておくこと
+export function closeWith(ws, code, { graceMs = CLOSE_GRACE_MS } = {}) {
+  const reason = CLOSE_REASONS[code];
+  if (reason === undefined) throw new Error(`未定義の close コード: ${code}`);
+  if (ws.readyState !== 1) { ws.terminate(); return; } // 1 = OPEN
+  try { ws.close(code, reason); } catch { ws.terminate(); return; }
+  const t = setTimeout(() => ws.terminate(), graceMs);
+  t.unref?.();
+  ws.once('close', () => clearTimeout(t));
+}
+
+// 認証の失敗を、Mac の画面とログに知らせる回数を絞る（同じ相手につき AUTH_NOTICE_INTERVAL_MS に 1 回）。記録の数にも上限がある
+export function createNotifier({ intervalMs = AUTH_NOTICE_INTERVAL_MS, maxEntries = 1024, now = Date.now } = {}) {
+  const last = new Map(); // 相手 → 最後に知らせた時刻
+  return {
+    allow(addr) {
+      const t = now();
+      const at = last.get(addr);
+      if (at !== undefined && t - at < intervalMs) return false;
+      if (at === undefined && last.size >= maxEntries) {
+        for (const [k, v] of last) if (t - v >= intervalMs) last.delete(k);
+        if (last.size >= maxEntries) last.delete(last.keys().next().value);
+      }
+      last.set(addr, t);
+      return true;
+    },
+    get size() { return last.size; },
+  };
+}
+
+// Mac に出す 1 行。相手のアドレス以外（トークン・相手が送った値）は入れない
+export const peerLabel = (addr) => String(addr ?? 'unknown').replace(/[^\x21-\x7e]/g, '?').slice(0, 64);
+export function authFailureLine(addr) {
+  return `godra ios serve: 認証に失敗した接続がありました（相手: ${peerLabel(addr)}）。Egg のトークンが古いかもしれません。QR を読み直してください`;
 }
 
 // 接続元の表記を揃える（::ffff:1.2.3.4 → 1.2.3.4）
