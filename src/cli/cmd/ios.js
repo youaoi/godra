@@ -14,7 +14,7 @@ import { isAlive, readSession, reapStale } from '../../core/session.js';
 import { gitInfo } from '../../core/fleet.js';
 import { intOf, setting } from '../../core/config.js';
 import { loadOrCreateToken } from '../../core/ios-token.js';
-import { DEFAULT_PORT, bannerLines, checkHost, hostWarnings, pairUri, pairingLines, pickHost, resolveToken } from '../../core/ios-serve.js';
+import { DEFAULT_PORT, authFailureLine, bannerLines, checkHost, hostWarnings, pairUri, pairingLines, pickHost, resolveToken } from '../../core/ios-serve.js';
 
 export const help = [
   '  ios serve [--port 47600] [--host <addr>] [--token <T>] [--rotate-token] [--no-exec | --allow-exec] [--no-qr] [--show-uri]   iPhone の Godot（Egg）の接続を待ち受ける（Godot は起動しない。接続後は state / exec / input / step などが、普通のセッションとして使える）',
@@ -77,8 +77,14 @@ async function serve(values) {
   const env = { ...process.env };
   delete env.GODRA_TOKEN; // 子には渡さない（渡すのはファイル）
   // detached にしない: 前面で動かし、Ctrl-C が届くようにする
-  const child = spawn(process.execPath, [fileURLToPath(new URL('../../../bin/godra.js', import.meta.url)), '__supervise', paramFile], { stdio: ['ignore', log, log], env });
+  const child = spawn(process.execPath, [fileURLToPath(new URL('../../../bin/godra.js', import.meta.url)), '__supervise', paramFile], { stdio: ['ignore', log, log, 'ipc'], env });
   fs.closeSync(log);
+  // supervisor からの知らせ（認証に失敗した接続があった）を、この端末に 1 行出す。stdout は --json の 1 行などに使うので、stderr に出す。
+  // 知らせるのは相手のアドレスだけ（トークンは含まない）。同じ相手につき 1 分に 1 回までは、supervisor 側で絞っている
+  child.on('message', (m) => {
+    if (m && m.type === 'auth-failed' && typeof m.peer === 'string') process.stderr.write(`${authFailureLine(m.peer)}\n`);
+  });
+  child.channel?.unref?.(); // この接続だけでは、終了を待たせない
 
   const resultFile = path.join(sdir, `result-${nonce}.json`);
   const readResult = () => { try { return JSON.parse(fs.readFileSync(resultFile, 'utf8')); } catch { return null; } };

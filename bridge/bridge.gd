@@ -2,6 +2,16 @@ extends Node
 # godra のゲーム側ブリッジ。override.cfg の [autoload] から読み込まれる。
 # class_name は付けない（symlink を消した後も、グローバルクラスのキャッシュを汚さないため）。
 
+# supervisor（godra ios serve）が、認証に失敗した接続を閉じるときの WebSocket close コード
+const CLOSE_UNAUTHORIZED := 4401   # トークン違い・hello の形が不正 = ペアリングが無効。古いトークンで試し続けない
+const CLOSE_HELLO_TIMEOUT := 4408  # hello が間に合わなかった（一時的）
+const CLOSE_TOO_MANY := 4429       # 認証の失敗が続いて、拒否されている（一時的。サーバー側の拒否は 1 分続く）
+const RECONNECT_WAITS := [2.0, 5.0, 10.0, 30.0]  # つなぎ直すまでの待ち（秒）。4408 / 4429 のたびに、次の段へ（30 秒が上限）
+const ACCEPTED_AFTER_MS := 1500    # この間、閉じられずに開いたままなら、hello が通った（受け入れられた）とみなす
+
+# 4401 で閉じられたとき（GODRA_KEEP_ALIVE=1）。自動の再接続は止まる。retry_pairing(url, token) で、新しい接続情報で再開する
+signal pairing_rejected(code: int)
+
 const PROTO := 1
 const EXEC_HEADER_LINES := 6
 const BUILTIN_PROPS := ["position", "global_position", "rotation", "scale", "visible", "text", "modulate", "z_index", "size", "disabled", "value"]
@@ -9,7 +19,12 @@ const BUILTIN_PROPS := ["position", "global_position", "rotation", "scale", "vis
 var _ws := WebSocketPeer.new()
 var _said_hello := false
 var _said_ready := false
-var _reconnect_wait := 0.0     # GODRA_KEEP_ALIVE=1 のとき、つなぎ直すまでの待ち（秒）
+var _reconnect_at := 0         # GODRA_KEEP_ALIVE=1 のとき、つなぎ直す時刻（Time.get_ticks_msec()。実時間で数える。--fixed-fps でも秒は秒）
+var _wait_step := 0            # RECONNECT_WAITS の何段目か（4408 / 4429 で上がり、受け入れられるか、それ以外で閉じると 0 に戻る）
+var _rejected := false         # 4401 で止まっている（自動の再接続をしない）
+var _close_seen := true        # 今の接続の「閉じた」を、もう処理したか（接続を作るたびに false に戻す）
+var _first_try := true         # 最初の接続の失敗だけは、待たずにもう一度つなぐ（今までどおり）
+var _opened_at := -1           # 今の接続が開いた時刻（ms）。-1 は、まだ開いていない
 var _hb_thread: Thread
 var _hb_stop := false
 var _cap := _Cap.new()
@@ -72,6 +87,7 @@ func _enter_tree() -> void:
 	# 既定の 64 KiB を超える応答（大きな state など）が黙って落ちないように
 	_ws.outbound_buffer_size = 16 * 1024 * 1024
 	_ws.inbound_buffer_size = 16 * 1024 * 1024
+	_close_seen = false
 	_ws.connect_to_url(url)
 	_load_ext()
 	var hb_port := OS.get_environment("GODRA_HB_PORT")
@@ -167,13 +183,64 @@ func _say_hello() -> void:
 
 # GODRA_KEEP_ALIVE=1: supervisor が居ない・切れたときに、終わらずにつなぎ直す
 func _reconnect() -> void:
-	_reconnect_wait = 2.0
 	_ws = WebSocketPeer.new()
 	_ws.outbound_buffer_size = 16 * 1024 * 1024
 	_ws.inbound_buffer_size = 16 * 1024 * 1024
 	_said_hello = false
 	_said_ready = false
+	_opened_at = -1
+	_close_seen = false
 	_ws.connect_to_url(OS.get_environment("GODRA_URL"))
+
+
+func _schedule_reconnect(seconds: float) -> void:
+	_reconnect_at = Time.get_ticks_msec() + int(seconds * 1000.0)
+
+
+# 接続が閉じたとき（GODRA_KEEP_ALIVE=1 のときだけ）。close コードを見て、止めるか、待ちを伸ばすか、今までどおりにするかを決める。
+# get_close_code() は、close フレームを受けたときだけコードが入る（回線切れ・つながらなかったときは -1）
+func _on_closed() -> void:
+	var code := _ws.get_close_code()
+	if code == CLOSE_UNAUTHORIZED:
+		# ペアリングが無効（トークンが違う）。古いトークンで試し続けない。アプリが新しい接続情報を渡すまで待つ
+		_rejected = true
+		_wait_step = 0
+		Engine.set_meta("godra_pair_state", "rejected")
+		push_warning("godra: ペアリングが無効です（サーバーが %d で接続を閉じました）。自動の再接続を止めました。新しい QR・トークンで retry_pairing(url, token) を呼んでください" % code)
+		pairing_rejected.emit(code)
+		return
+	if code == CLOSE_HELLO_TIMEOUT or code == CLOSE_TOO_MANY:
+		# 一時的なもの。つなぎ直すが、間隔を伸ばす（2 → 5 → 10 → 30 秒）
+		_wait_step = mini(_wait_step + 1, RECONNECT_WAITS.size() - 1)
+		_schedule_reconnect(RECONNECT_WAITS[_wait_step])
+		return
+	# それ以外（回線切れ・サーバーの停止など）は、今までどおり 2 秒ごと
+	_wait_step = 0
+	if _first_try and code == -1 and _opened_at < 0:
+		_schedule_reconnect(0.0)  # 最初の接続が通らなかったときは、待たずにもう一度つなぐ
+	else:
+		_schedule_reconnect(RECONNECT_WAITS[0])
+	_first_try = false
+
+
+# 4401 で止まったあと、新しいペアリング情報（QR の URL とトークン）で再開する。GODRA_KEEP_ALIVE=1 のときだけ意味がある。
+# GODRA_URL / GODRA_TOKEN を更新して、すぐにつなぎ直す（hello もこのトークンで送る）。godra_pair_state のメタは消す。
+# 接続中（開いている）ときに呼んでも、いったん閉じて、新しい情報でつなぎ直す
+func retry_pairing(url: String, token: String) -> void:
+	if OS.get_environment("GODRA_KEEP_ALIVE") != "1":
+		push_warning("godra: retry_pairing は GODRA_KEEP_ALIVE=1 のときだけ使えます")
+		return
+	OS.set_environment("GODRA_URL", url)
+	OS.set_environment("GODRA_TOKEN", token)
+	_rejected = false
+	_wait_step = 0
+	_first_try = false
+	_schedule_reconnect(0.0)
+	if Engine.has_meta("godra_pair_state"):
+		Engine.remove_meta("godra_pair_state")
+	if _ws.get_ready_state() != WebSocketPeer.STATE_CLOSED:
+		_ws.close()
+		_close_seen = true  # 自分で閉じたものは、コードを見ない（閉じ終わったら、すぐつなぎ直す）
 
 
 func _process(_delta: float) -> void:
@@ -188,6 +255,10 @@ func _process(_delta: float) -> void:
 	_it += 1
 	match _ws.get_ready_state():
 		WebSocketPeer.STATE_OPEN:
+			if _opened_at < 0:
+				_opened_at = Time.get_ticks_msec()
+			elif _wait_step > 0 and Time.get_ticks_msec() - _opened_at >= ACCEPTED_AFTER_MS:
+				_wait_step = 0  # 閉じられずに開き続けた = hello が通った。待ちを 2 秒に戻す
 			_say_hello()
 			if not _said_ready and Engine.get_process_frames() >= 1 and get_tree().current_scene != null:
 				_said_ready = true
@@ -197,8 +268,10 @@ func _process(_delta: float) -> void:
 		WebSocketPeer.STATE_CLOSED:
 			if OS.get_environment("GODRA_KEEP_ALIVE") == "1":
 				# Egg（iPhone アプリ）: 終わるとアプリごと落ちる。終わらずに、待ってつなぎ直す
-				_reconnect_wait -= _delta
-				if _reconnect_wait <= 0.0:
+				if not _close_seen:
+					_close_seen = true
+					_on_closed()
+				if not _rejected and Time.get_ticks_msec() >= _reconnect_at:  # 4401 のあとは、retry_pairing が呼ばれるまで、つながない
 					_reconnect()
 			else:
 				# supervisor が居なくなったら、孤児にならないよう自分も終わる
