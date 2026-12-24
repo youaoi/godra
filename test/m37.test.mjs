@@ -57,6 +57,7 @@ const running = new Set(); // 後片付け用
 // ios serve を前面で起動する。json: true なら --json（起動時の JSON を読む）。false なら text 出力（生成したトークンを画面から読む）
 async function serve({ args = [], env = {}, cwd = root, json = true } = {}) {
   const port = await freePort();
+  if (!args.includes('--token') && !env.GODRA_TOKEN) fs.rmSync(path.join(state, 'ios-token'), { force: true }); // 保存済みのトークン（m36 が確かめる）を持ち越さない。この m37 は、起動ごとに生成される前提
   const child = spawn(process.execPath, [BIN, 'ios', 'serve', '--port', String(port), '--host', '127.0.0.1', ...(json ? ['--json'] : []), ...args], { cwd, env: { ...baseEnv, ...env } });
   const s = { child, port, out: '', err: '', exited: null };
   child.stdout.on('data', (d) => { s.out += d; });
@@ -299,6 +300,7 @@ test('Mac の画面（stderr）に、認証に失敗した接続があったこ�
     const walk = (d) => { for (const f of fs.readdirSync(d, { withFileTypes: true })) { const p = path.join(d, f.name); if (f.isDirectory()) walk(p); else if (f.isFile()) files.push(p); } };
     walk(state);
     for (const f of files) {
+      if (path.basename(f) === 'ios-token') continue; // 保存したトークンそのもの（置き場所の検証は m36）
       const body = fs.readFileSync(f);
       for (const secret of [s.token, ...sent]) assert.ok(!body.includes(secret), `${f} にトークン・送られた値が残っている`);
     }
