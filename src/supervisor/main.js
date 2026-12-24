@@ -1,6 +1,7 @@
 // ワークツリーごとに 1 つ。Godot を子プロセスとして持ち、CLI（UNIX ソケット）と Godot（WebSocket）を仲立ちする。
 import fs from 'node:fs';
 import net from 'node:net';
+import http from 'node:http';
 import dgram from 'node:dgram';
 import path from 'node:path';
 import crypto from 'node:crypto';
@@ -15,7 +16,10 @@ import { isAlive, readSession, writeJsonAtomic, writeSession } from '../core/ses
 import { markReady, release } from '../core/gui.js';
 import { autoPrune, rotateLog } from '../core/ops2-prune.js';
 import { nativeStack, procStat, stallSampler } from '../core/ops2-hang.js';
+import { AUTH_MAX_PAYLOAD, AUTH_TIMEOUT_MS, MAX_PRE_AUTH, PRE_AUTH_MAX_PAYLOAD, createLimiter, makeTokenCheck, parseHello, peerOf, raisePayloadLimit } from '../core/ios-serve.js';
 
+// p.remote があれば iPhone 待ち受け（godra ios serve）: Godot は起動せず、{ host, port, token } で待ち受けて、
+// 後から（何度でも）逆接続してくるブリッジをつなぎ直す。それ以外は、Godot を子プロセスとして起動する
 export async function supervise(arg) {
   // 引数は ps に見えるので、パラメータは 0600 のファイルで受け取って、読んだらすぐ消す
   const p = typeof arg === 'string' ? JSON.parse(fs.readFileSync(arg, 'utf8')) : arg;
@@ -42,11 +46,15 @@ export async function supervise(arg) {
   }
 
   fs.rmSync(path.join(sdir, 'last-exit.json'), { force: true });
+  const remote = p.remote ?? null;
   let godot = null;
   let bridge = null;
   let ready = false;
   let shuttingDown = false;
   let wss = null;
+  let httpServer = null; // remote のとき、ws の下の HTTP サーバ（認証前の接続を絞るため、自前で持つ）
+  let pingTimer = null;
+  let startTimer = null;
   let ctl = null;
   let sock = null;
   let nextId = 1;
@@ -64,7 +72,7 @@ export async function supervise(arg) {
   let recordOnExit = false; // 正常に stop されたときだけ、シナリオの実行時間を記録する
   let rotateTimer = null;
   const stackFile = path.join(sdir, 'native-stack.txt');
-  const stacks = stallSampler(stackFile, () => nativeStack(godot.pid)); // 「止まり」は hb.changedAt で見分ける
+  const stacks = stallSampler(stackFile, () => nativeStack(godot?.pid)); // 「止まり」は hb.changedAt で見分ける
 
   // exec.log は 0600。大きくなりすぎたら 1 世代だけ残して入れ替える
   const execLog = (line) => {
@@ -79,10 +87,13 @@ export async function supervise(arg) {
     clearInterval(hangTimer);
     clearInterval(ttlTimer);
     clearInterval(rotateTimer);
+    clearInterval(pingTimer);
     if (p.gui) { try { release(p.id, { record: recordOnExit && !hung }); } catch { /* 無視 */ } }
     try { udp?.close(); } catch { /* 無視 */ }
     try { ctl?.close(); } catch { /* 無視 */ }
+    try { for (const c of wss?.clients ?? []) c.terminate(); } catch { /* 無視 */ }
     try { wss?.close(); } catch { /* 無視 */ }
+    try { httpServer?.close(); } catch { /* 無視 */ }
     if (sock) fs.rmSync(sock, { force: true });
     retract(journalFile);
     fs.rmSync(path.join(sdir, 'session.json'), { force: true });
@@ -103,63 +114,130 @@ export async function supervise(arg) {
   };
 
   try {
-    const godotPath = findGodot(p.godot);
-    if ((p.fresh || p.seed) && p.data === 'isolated') fs.rmSync(dataHome(p.id), { recursive: true, force: true });
-    if (p.seed && p.data === 'isolated') {
-      // seed は読み取りだけ。毎回きれいなコピーから始める（シンボリックリンクは持ち込まない）
-      fs.mkdirSync(path.dirname(dataHome(p.id)), { recursive: true, mode: 0o700 });
-      fs.cpSync(p.seed, dataHome(p.id), { recursive: true, filter: (src) => !fs.lstatSync(src).isSymbolicLink() });
-      fs.chmodSync(dataHome(p.id), 0o700);
-    }
-    const env = p.data === 'shared' ? { ...process.env } : isolatedEnv(p.data === 'isolated' ? dataHome(p.id) : path.resolve(p.data));
+    let godotPath = null;
+    let env = null;
+    if (!remote) {
+      godotPath = findGodot(p.godot);
+      if ((p.fresh || p.seed) && p.data === 'isolated') fs.rmSync(dataHome(p.id), { recursive: true, force: true });
+      if (p.seed && p.data === 'isolated') {
+        // seed は読み取りだけ。毎回きれいなコピーから始める（シンボリックリンクは持ち込まない）
+        fs.mkdirSync(path.dirname(dataHome(p.id)), { recursive: true, mode: 0o700 });
+        fs.cpSync(p.seed, dataHome(p.id), { recursive: true, filter: (src) => !fs.lstatSync(src).isSymbolicLink() });
+        fs.chmodSync(dataHome(p.id), 0o700);
+      }
+      env = p.data === 'shared' ? { ...process.env } : isolatedEnv(p.data === 'isolated' ? dataHome(p.id) : path.resolve(p.data));
 
-    // --- import（注入より前に）
-    const needImport = p.importMode === 'always' || (p.importMode === 'auto' && !fs.existsSync(path.join(p.projectDir, '.godot')));
-    if (needImport) {
-      if (p.data === 'isolated') fs.mkdirSync(dataHome(p.id), { recursive: true });
-      await runImport(godotPath, p.projectDir, p.data === 'shared' ? process.env : isolatedEnv(p.data === 'isolated' ? dataHome(p.id) : path.resolve(p.data)), path.join(sdir, 'import.log'));
+      // --- import（注入より前に）
+      const needImport = p.importMode === 'always' || (p.importMode === 'auto' && !fs.existsSync(path.join(p.projectDir, '.godot')));
+      if (needImport) {
+        if (p.data === 'isolated') fs.mkdirSync(dataHome(p.id), { recursive: true });
+        await runImport(godotPath, p.projectDir, p.data === 'shared' ? process.env : isolatedEnv(p.data === 'isolated' ? dataHome(p.id) : path.resolve(p.data)), path.join(sdir, 'import.log'));
+      }
     }
 
     // --- 生存・フレーム数の知らせ（別スレッドから UDP で届く）
-    const token = crypto.randomBytes(32).toString('hex');
-    const tokenOk = (t) => t.length === token.length && crypto.timingSafeEqual(Buffer.from(t), Buffer.from(token));
-    udp = dgram.createSocket('udp4');
-    udp.on('message', (buf) => {
-      let m;
-      try { m = JSON.parse(buf.toString()); } catch { return; }
-      if (typeof m !== 'object' || m === null || m.t !== token || !Number.isFinite(m.f)) return; // 認証前に届くので、形を確かめる
-      if (Date.now() - hb.beatAt > 3000) hb.changedAt = Date.now(); // 心拍が途切れていた（スリープ復帰など）。止まっていた時間は数えない
-      const now = Date.now();
-      if (m.f !== hb.frames || m.p !== hb.beats) hb = { frames: m.f, beats: m.p, changedAt: now, beatAt: now };
-      else hb.beatAt = now;
-    });
-    udp.on('error', () => { /* 心拍が届かないだけ。止めない */ });
-    await new Promise((r) => udp.bind(0, '127.0.0.1', r));
-    const hbPort = udp.address().port;
+    const token = remote ? remote.token : crypto.randomBytes(32).toString('hex');
+    const tokenOk = makeTokenCheck(token); // バイト長で比べてから timingSafeEqual（多バイト文字の token で例外にならない）
+    let hbPort = null;
+    if (!remote) { // iPhone には、別スレッドの心拍（UDP）は無い。固まりの判定もしない
+      udp = dgram.createSocket('udp4');
+      udp.on('message', (buf) => {
+        let m;
+        try { m = JSON.parse(buf.toString()); } catch { return; }
+        if (typeof m !== 'object' || m === null || m.t !== token || !Number.isFinite(m.f)) return; // 認証前に届くので、形を確かめる
+        if (Date.now() - hb.beatAt > 3000) hb.changedAt = Date.now(); // 心拍が途切れていた（スリープ復帰など）。止まっていた時間は数えない
+        const now = Date.now();
+        if (m.f !== hb.frames || m.p !== hb.beats) hb = { frames: m.f, beats: m.p, changedAt: now, beatAt: now };
+        else hb.beatAt = now;
+      });
+      udp.on('error', () => { /* 心拍が届かないだけ。止めない */ });
+      await new Promise((r) => udp.bind(0, '127.0.0.1', r));
+      hbPort = udp.address().port;
+    }
 
-    // --- Godot からの逆接続を受ける WebSocket
-    wss = new WebSocketServer({ host: '127.0.0.1', port: 0, maxPayload: 16 * 1024 * 1024 });
-    await new Promise((r) => wss.once('listening', r));
-    const port = wss.address().port;
+    // --- Godot（remote のときは iPhone）からの逆接続を受ける WebSocket
+    // remote はネットワークに公開するので、認証前は小さい maxPayload（4KB）と 5 秒の期限で読み、失敗が続く相手は一定時間拒否する
+    const limiter = remote ? createLimiter() : null;
+    let preAuth = 0; // 認証前の接続の数
+    if (remote) {
+      httpServer = http.createServer((req, res) => { res.writeHead(426, { 'content-type': 'text/plain' }); res.end('WebSocket only\n'); });
+      httpServer.headersTimeout = AUTH_TIMEOUT_MS; // HTTP の upgrade が済まない接続も、数秒で切る
+      httpServer.requestTimeout = AUTH_TIMEOUT_MS;
+      httpServer.maxConnections = 64;
+      wss = new WebSocketServer({ server: httpServer, maxPayload: PRE_AUTH_MAX_PAYLOAD });
+      wss.on('error', () => { /* ws は http サーバのエラーを転送する。待ち受けの失敗は、下の listen で受ける */ });
+      await new Promise((res, rej) => {
+        httpServer.once('error', rej);
+        httpServer.listen({ host: remote.host, port: remote.port }, () => { httpServer.off('error', rej); res(); });
+      }).catch((e) => {
+        if (e.code === 'EADDRINUSE') throw Object.assign(new Error(`ポート ${remote.port} は使用中です（${remote.host}:${remote.port} で、別のプロセスが待ち受けています）`), { code: 'PORT_IN_USE', exit: EXIT.CONFLICT, hint: '--port で別のポートを指定してください。別の godra ios serve が動いていないかは godra ps で確認できます' });
+        if (e.code === 'EADDRNOTAVAIL' || e.code === 'EACCES') throw Object.assign(new Error(`${remote.host}:${remote.port} で待ち受けられません（${e.code}）`), { code: 'LISTEN_FAILED', exit: EXIT.USAGE, hint: '--host に、このマシンのアドレス（Tailscale の 100.x.y.z、127.0.0.1 など）を指定してください' });
+        throw e;
+      });
+      httpServer.on('error', () => { /* 待ち受け後のエラーで止めない */ });
+    } else {
+      wss = new WebSocketServer({ host: '127.0.0.1', port: 0, maxPayload: AUTH_MAX_PAYLOAD });
+      await new Promise((r) => wss.once('listening', r));
+    }
+    const port = remote ? httpServer.address().port : wss.address().port;
 
-    wss.on('connection', (ws) => {
+    // 返事を待っているコマンドを、タイムアウトを待たずに失敗させる
+    const rejectPending = (message) => {
+      for (const [, w] of pending) { clearTimeout(w.timer); w.reject(Object.assign(new Error(message), { code: 'DEAD', exit: EXIT.DEAD })); }
+      pending.clear();
+    };
+
+    wss.on('connection', (ws, req) => {
       let authed = false;
-      // 逆接続は 1 本だけ。認証済みのあとに来たものと、5 秒以内に認証しないものは閉じる
-      if (bridge || wss.clients.size > 8) { ws.terminate(); return; }
-      const authTimer = setTimeout(() => { if (!authed) ws.terminate(); }, 5000);
-      ws.on('close', () => clearTimeout(authTimer));
+      const addr = remote ? peerOf(req) : '';
+      let counted = false;
+      const leavePreAuth = () => { if (counted) { counted = false; preAuth--; } };
+      if (remote) {
+        // 逆接続は、つなぎ直しで何度も来る。拒否中の相手と、認証前の接続が多すぎるときだけ断る
+        if (limiter.blocked(addr) || preAuth >= MAX_PRE_AUTH) { ws.terminate(); return; }
+        preAuth++;
+        counted = true;
+      } else if (bridge || wss.clients.size > 8) {
+        // 逆接続は 1 本だけ。認証済みのあとに来たものは閉じる
+        ws.terminate();
+        return;
+      }
+      // 認証の失敗（理由は返さない）。remote では、数えて、続く相手を拒否する
+      let refused = false;
+      const refuse = () => { if (!refused && !authed && remote) limiter.fail(addr); refused = true; ws.terminate(); }; // 1 つの接続は 1 回だけ数える
+      // 5 秒以内に認証しないものは閉じる
+      const authTimer = setTimeout(() => { if (!authed) refuse(); }, AUTH_TIMEOUT_MS);
+      ws.on('close', () => { clearTimeout(authTimer); leavePreAuth(); });
+      // maxPayload を超えた、壊れたフレームなど。'error' に listener が無いと supervisor ごと落ちる
+      ws.on('error', () => refuse());
+      ws.on('pong', () => { ws.alive = true; });
       ws.on('message', (data) => {
         let msg;
-        try { msg = JSON.parse(data.toString()); } catch { if (!authed) ws.terminate(); return; }
-        if (typeof msg !== 'object' || msg === null || Array.isArray(msg)) { if (!authed) ws.terminate(); return; }
+        try { msg = JSON.parse(data.toString()); } catch { if (!authed) refuse(); return; }
+        if (typeof msg !== 'object' || msg === null || Array.isArray(msg)) { if (!authed) refuse(); return; }
         if (!authed) {
-          if (msg.ev === 'hello' && typeof msg.token === 'string' && tokenOk(msg.token) && !bridge) {
+          const hello = parseHello(msg);
+          if (hello && tokenOk(hello.token) && (remote || !bridge)) {
             authed = true;
+            clearTimeout(authTimer);
+            leavePreAuth();
+            if (remote && !raisePayloadLimit(ws)) {
+              // 大きな応答（state など）を受けられない。黙って壊さず、残しておく
+              try { fs.appendFileSync(path.join(sdir, 'supervisor.log'), 'warning: ws の maxPayload を広げられませんでした（4KB を超える応答は受けられません）\n'); } catch { /* 無視 */ }
+            }
+            ws.alive = true;
+            const old = bridge;
             bridge = ws;
             retract(journalFile); // もう読み込み済み。置いたものはすぐ消す
-            writeSession(p.id, { hello: { godot: msg.godot, headless: msg.headless, proto: msg.proto } });
+            if (old) {
+              // つなぎ直し: 古い接続が切れたことに、まだ気づいていなくても、正しい新しい接続を優先する
+              old.terminate();
+              rejectPending('iPhone の接続が新しい接続に切り替わりました。もう一度実行してください');
+            }
+            ready = false; // この接続の ready を待つ
+            writeSession(p.id, { hello: { godot: hello.godot, headless: hello.headless, proto: hello.proto }, ...(remote ? { status: 'connecting' } : {}) });
           } else {
-            ws.terminate();
+            refuse();
           }
           return;
         }
@@ -169,18 +247,34 @@ export async function supervise(arg) {
           const { resolve, reject, timer } = pending.get(msg.id);
           clearTimeout(timer);
           pending.delete(msg.id);
-          msg.ok ? resolve(msg.result) : reject(Object.assign(new Error(msg.error?.message), { code: msg.error?.code, hint: msg.error?.hint, exit: EXIT.GAME }));
+          // 返事の中身は信頼しない。コードは短い文字列だけにする
+          const code = typeof msg.error?.code === 'string' ? msg.error.code.slice(0, 64) : undefined;
+          const text = typeof msg.error?.message === 'string' ? msg.error.message : 'ゲームがエラーを返しました';
+          const hint = typeof msg.error?.hint === 'string' ? msg.error.hint : undefined;
+          msg.ok ? resolve(msg.result) : reject(Object.assign(new Error(text), { code, hint, exit: EXIT.GAME }));
         }
       });
       ws.on('close', () => {
         if (ws !== bridge) return;
         bridge = null;
         if (hangPromise || shuttingDown) return; // 固まりの確定・停止の途中は、それぞれが後始末する
-        // 返事を待っているコマンドは、タイムアウトを待たずに失敗させる
-        for (const [, w] of pending) { clearTimeout(w.timer); w.reject(Object.assign(new Error('ゲームとの接続が切れました'), { code: 'DEAD', exit: EXIT.DEAD })); }
-        pending.clear();
+        rejectPending('ゲームとの接続が切れました');
+        if (remote) {
+          ready = false;
+          writeSession(p.id, { status: 'waiting' }); // 終わらずに、つなぎ直しを待つ
+        }
       });
     });
+
+    // 切れたことに気づけない接続（携帯回線の切り替えなど）を、ping で見つけて閉じる。remote の認証済みの 1 本だけ
+    if (remote) {
+      pingTimer = setInterval(() => {
+        if (!bridge) return;
+        if (bridge.alive === false) { bridge.terminate(); return; } // 前の ping に pong が返らなかった
+        bridge.alive = false;
+        try { bridge.ping(); } catch { /* 閉じかけ */ }
+      }, remote.pingMs ?? 15_000);
+    }
 
     const godotExited = () => new Promise((r) => {
       if (godot.exitCode !== null || godot.signalCode !== null) return r();
@@ -192,6 +286,13 @@ export async function supervise(arg) {
     function bridgeRequest(cmd, args = {}, timeoutMs = 10_000) {
       return new Promise((resolve, reject) => {
         if (hangPromise) { hangPromise.then(() => reject(hungError())); return; }
+        if (remote && (!bridge || bridge.readyState !== 1 || !ready)) { // 1 = OPEN（閉じかけの接続には送らない）
+          const waiting = !bridge || bridge.readyState !== 1;
+          return reject(Object.assign(new Error(waiting ? 'iPhone が接続していません（待ち受け中）' : 'iPhone は接続しましたが、まだ準備中です（ready を待っています）'), {
+            code: 'NOT_CONNECTED', exit: EXIT.DEAD,
+            hint: waiting ? `Egg を開いて、接続先 ws://${remote.host}:${port} とトークンを設定してください。GODRA_KEEP_ALIVE=1 なら、つなぎ直します` : 'しばらく待ってからやり直してください',
+          }));
+        }
         if (!bridge) return reject(Object.assign(new Error('ゲームに接続していません'), { code: 'DEAD', exit: EXIT.DEAD }));
         const id = nextId++;
         const timer = setTimeout(async () => {
@@ -201,7 +302,7 @@ export async function supervise(arg) {
             return reject(hungError());
           }
           // SIGSTOP やデバッガで止められていると、心拍も届かないので HUNG にはならない。理由を添える
-          const hint = procStat(godot.pid)?.stopped ? `Godot（pid ${godot.pid}）は停止しています（SIGSTOP やデバッガ）。kill -CONT ${godot.pid} で再開できます` : undefined;
+          const hint = godot && procStat(godot.pid)?.stopped ? `Godot（pid ${godot.pid}）は停止しています（SIGSTOP やデバッガ）。kill -CONT ${godot.pid} で再開できます` : undefined;
           reject(Object.assign(new Error(`${cmd} が ${timeoutMs}ms 以内に返りませんでした`), { code: 'TIMEOUT', exit: EXIT.TIMEOUT, hint }));
         }, timeoutMs);
         pending.set(id, { resolve, reject, timer });
@@ -251,57 +352,64 @@ export async function supervise(arg) {
       return hung;
     }
 
-    // Godot 4.5 以上が必要（Logger を使うため）。古いと、60 秒待って TIMEOUT になるので先に断る
-    try {
-      const ver = execFileSync(godotPath, ['--version'], { stdio: ['ignore', 'pipe', 'ignore'], timeout: 15_000 }).toString().trim();
-      const m = /^(\d+)\.(\d+)/.exec(ver);
-      if (m && (Number(m[1]) < 4 || (Number(m[1]) === 4 && Number(m[2]) < 5))) {
-        throw Object.assign(new Error(`Godot ${ver} は古すぎます（4.5 以上が必要です）`), { code: 'GODOT_TOO_OLD', exit: EXIT.USAGE, hint: '--godot / GODRA_GODOT で新しい Godot を指定してください' });
-      }
-    } catch (e) {
-      if (e.code === 'GODOT_TOO_OLD') throw e;
-    }
-
-    // --- 注入して Godot を起動
-    inject({ projectDir: p.projectDir, bridgeDir: path.join(packageRoot(), 'bridge'), sessionId: p.id, journalFile, mergeOverride: !!p.mergeOverride });
-    // 追記モードで開く（ローテーションで空にしたあと、先頭から続けて書けるように）
-    for (const f of [logFile, `${logFile}.1`, path.join(sdir, 'log.jsonl'), path.join(sdir, 'log.jsonl.1'), stackFile]) fs.rmSync(f, { force: true });
-    const out = fs.openSync(logFile, 'a');
-    const display = p.gui
-      ? ['--audio-driver', 'Dummy', ...(process.platform === 'darwin' ? ['--display-driver', 'macos'] : []), '--resolution', p.resolution || '960x540', '--position', p.position || '40,40']
-      : ['--headless'];
-    const args = [...display, ...(p.realtime ? [] : ['--fixed-fps', '60']), '--path', p.projectDir, ...(p.scene ? [p.scene] : []), ...(p.userArgs?.length ? ['--', ...p.userArgs] : [])];
-    godot = spawn(godotPath, args, {
-      env: { ...env, GODRA_URL: `ws://127.0.0.1:${port}`, GODRA_TOKEN: token, GODRA_SESSION: p.id, GODRA_HB_PORT: String(hbPort), GODRA_LOG_JSON: path.join(sdir, 'log.jsonl'), GODRA_FIXED_FPS: p.realtime ? '0' : '60', GODRA_FROZEN: p.frozen ? '1' : '0', GODRA_HEADLESS_SIZE: p.gui ? '' : p.resolution || '' },
-      stdio: ['ignore', out, out],
-    });
-    fs.closeSync(out);
-    godot.on('error', (e) => crashed(e)); // 起動できなかった（実行権限・ENOENT など）
-
     sock = socketPath(p.id);
-    writeSession(p.id, {
-      id: p.id, name: p.name, project: p.projectDir, pid: process.pid, godotPid: godot.pid,
-      mode: p.gui ? 'gui' : 'headless', realtime: !!p.realtime, git: p.git, godotStart: startTimeOf(godot.pid), ports: { ws: port, hb: hbPort }, status: 'starting', startedAt: new Date().toISOString(), sock, godot: godotPath,
-    });
-
-    godot.on('exit', (code, signal) => {
-      if (!ready && !finished) {
-        fail('DEAD', `Godot が起動中に終了しました（${signal ?? `code=${code}`}）`, EXIT.DEAD, `ログ: ${logFile}\n${tail(logFile, 8)}`);
+    if (remote) {
+      writeSession(p.id, {
+        id: p.id, name: p.name, project: p.projectDir, pid: process.pid, mode: 'ios', realtime: true, git: p.git,
+        listen: { host: remote.host, port }, ports: { ws: port }, status: 'waiting', startedAt: new Date().toISOString(), sock,
+      });
+    } else {
+      // Godot 4.5 以上が必要（Logger を使うため）。古いと、60 秒待って TIMEOUT になるので先に断る
+      try {
+        const ver = execFileSync(godotPath, ['--version'], { stdio: ['ignore', 'pipe', 'ignore'], timeout: 15_000 }).toString().trim();
+        const m = /^(\d+)\.(\d+)/.exec(ver);
+        if (m && (Number(m[1]) < 4 || (Number(m[1]) === 4 && Number(m[2]) < 5))) {
+          throw Object.assign(new Error(`Godot ${ver} は古すぎます（4.5 以上が必要です）`), { code: 'GODOT_TOO_OLD', exit: EXIT.USAGE, hint: '--godot / GODRA_GODOT で新しい Godot を指定してください' });
+        }
+      } catch (e) {
+        if (e.code === 'GODOT_TOO_OLD') throw e;
       }
-      if (!shuttingDown) {
-        writeTombstone({ reason: 'CRASHED', message: `Godot が予期せず終了しました（${signal ?? `code=${code}`}）`, hint: `ログ: ${logFile}` });
+
+      // --- 注入して Godot を起動
+      inject({ projectDir: p.projectDir, bridgeDir: path.join(packageRoot(), 'bridge'), sessionId: p.id, journalFile, mergeOverride: !!p.mergeOverride });
+      // 追記モードで開く（ローテーションで空にしたあと、先頭から続けて書けるように）
+      for (const f of [logFile, `${logFile}.1`, path.join(sdir, 'log.jsonl'), path.join(sdir, 'log.jsonl.1'), stackFile]) fs.rmSync(f, { force: true });
+      const out = fs.openSync(logFile, 'a');
+      const display = p.gui
+        ? ['--audio-driver', 'Dummy', ...(process.platform === 'darwin' ? ['--display-driver', 'macos'] : []), '--resolution', p.resolution || '960x540', '--position', p.position || '40,40']
+        : ['--headless'];
+      const args = [...display, ...(p.realtime ? [] : ['--fixed-fps', '60']), '--path', p.projectDir, ...(p.scene ? [p.scene] : []), ...(p.userArgs?.length ? ['--', ...p.userArgs] : [])];
+      godot = spawn(godotPath, args, {
+        env: { ...env, GODRA_URL: `ws://127.0.0.1:${port}`, GODRA_TOKEN: token, GODRA_SESSION: p.id, GODRA_HB_PORT: String(hbPort), GODRA_LOG_JSON: path.join(sdir, 'log.jsonl'), GODRA_FIXED_FPS: p.realtime ? '0' : '60', GODRA_FROZEN: p.frozen ? '1' : '0', GODRA_HEADLESS_SIZE: p.gui ? '' : p.resolution || '' },
+        stdio: ['ignore', out, out],
+      });
+      fs.closeSync(out);
+      godot.on('error', (e) => crashed(e)); // 起動できなかった（実行権限・ENOENT など）
+
+      writeSession(p.id, {
+        id: p.id, name: p.name, project: p.projectDir, pid: process.pid, godotPid: godot.pid,
+        mode: p.gui ? 'gui' : 'headless', realtime: !!p.realtime, git: p.git, godotStart: startTimeOf(godot.pid), ports: { ws: port, hb: hbPort }, status: 'starting', startedAt: new Date().toISOString(), sock, godot: godotPath,
+      });
+
+      godot.on('exit', (code, signal) => {
+        if (!ready && !finished) {
+          fail('DEAD', `Godot が起動中に終了しました（${signal ?? `code=${code}`}）`, EXIT.DEAD, `ログ: ${logFile}\n${tail(logFile, 8)}`);
+        }
+        if (!shuttingDown) {
+          writeTombstone({ reason: 'CRASHED', message: `Godot が予期せず終了しました（${signal ?? `code=${code}`}）`, hint: `ログ: ${logFile}` });
+          die(0);
+        }
+        if (hung) return; // declareHung が後片付けまで行う
+      });
+
+      startTimer = setTimeout(() => {
+        if (ready) return;
+        fail('TIMEOUT', `${Math.round(p.timeoutMs / 1000)} 秒以内に ready になりませんでした`, EXIT.TIMEOUT, `ログ: ${logFile}\n${tail(logFile, 8)}`);
+        shuttingDown = true;
+        godot.kill('SIGKILL');
         die(0);
-      }
-      if (hung) return; // declareHung が後片付けまで行う
-    });
-
-    const startTimer = setTimeout(() => {
-      if (ready) return;
-      fail('TIMEOUT', `${Math.round(p.timeoutMs / 1000)} 秒以内に ready になりませんでした`, EXIT.TIMEOUT, `ログ: ${logFile}\n${tail(logFile, 8)}`);
-      shuttingDown = true;
-      godot.kill('SIGKILL');
-      die(0);
-    }, p.timeoutMs);
+      }, p.timeoutMs);
+    }
 
     function shutdown() {
       if (hangPromise) return hangPromise; // 固まりの確定が、停止まで行う
@@ -310,6 +418,7 @@ export async function supervise(arg) {
     }
     async function doShutdown() {
       shuttingDown = true;
+      if (remote) return; // iPhone のゲームは終わらせない（quit を送ると Egg が落ちる）。接続は cleanup が閉じる
       const exited = godotExited();
       try { await bridgeRequest('quit', {}, 2000); } catch { /* 無視 */ }
       const t1 = setTimeout(() => godot.kill('SIGTERM'), 3000);
@@ -373,6 +482,8 @@ export async function supervise(arg) {
         return forward('exec', { code: a.code }, a.timeoutMs);
       },
       shot: async (a) => {
+        // 画像は、指定したパスに「ゲームの側で」保存される。iPhone のファイルシステムに保存されても、Mac からは読めない
+        if (remote) throw Object.assign(new Error('iPhone への接続では、shot はまだ使えません（画像が iPhone の側に保存されてしまいます）'), { code: 'WRONG_MODE', exit: EXIT.WRONG_MODE });
         if (!p.gui) throw Object.assign(new Error('headless のセッションではスクリーンショットを撮れません'), { code: 'WRONG_MODE', exit: EXIT.WRONG_MODE, hint: 'godra start --gui --restart' });
         return forward('shot', a);
       },
@@ -428,10 +539,21 @@ export async function supervise(arg) {
       process.umask(oldMask);
     }
     fs.chmodSync(sock, 0o600);
+    if (remote) {
+      // iPhone を待たずに、待ち受けの開始を知らせる（つながるのは、あと）
+      finish({ ok: true, session: readSession(p.id) });
+      setImmediate(() => { try { autoPrune(); } catch (e) { process.stderr.write(`auto clean: ${e.message}\n`); } });
+    }
 
     function onReady(msg) {
       if (ready) return;
       ready = true;
+      const scene = typeof msg.scene === 'string' ? msg.scene.slice(0, 512) : ''; // ブリッジの値は信頼しない
+      if (remote) {
+        // つなぎ直すたびに来る。最初の 1 回だけの後始末（タイマー）は要らない
+        writeSession(p.id, { status: 'ready', scene, connectedAt: new Date().toISOString() });
+        return;
+      }
       clearTimeout(startTimer);
       if (p.hangAfterMs > 0) {
         hangTimer = setInterval(() => {
@@ -450,7 +572,7 @@ export async function supervise(arg) {
         }, Math.min(1000, Math.max(100, p.ttlMs / 4)));
       }
       if (p.gui) markReady(p.id);
-      const s = writeSession(p.id, { status: 'ready', scene: msg.scene });
+      const s = writeSession(p.id, { status: 'ready', scene });
       finish({ ok: true, session: s });
       rotateTimer = setInterval(() => rotateLog(logFile), 2000);
       setImmediate(() => { try { autoPrune(); } catch (e) { process.stderr.write(`auto clean: ${e.message}\n`); } });

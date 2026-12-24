@@ -1,0 +1,179 @@
+// godra ios serve の部品。Godot を起動せず、iPhone（Egg）側のブリッジが逆接続してくるのを待つ。
+// ネットワークに公開するので、待ち受けアドレス・トークン・認証前の接続の扱いは、ここで一箇所にまとめて確かめられるようにする。
+import os from 'node:os';
+import net from 'node:net';
+import crypto from 'node:crypto';
+import { execFileSync } from 'node:child_process';
+import { EXIT, GodraError } from './errors.js';
+
+export const DEFAULT_PORT = 47600;
+export const PRE_AUTH_MAX_PAYLOAD = 4 * 1024; // hello は小さい。認証前の接続には、これ以上を読ませない
+export const AUTH_MAX_PAYLOAD = 16 * 1024 * 1024; // 認証後（今までと同じ）
+export const AUTH_TIMEOUT_MS = 5000; // この間に hello が来なければ切る
+export const MAX_PRE_AUTH = 16; // 認証前の接続の同時数の上限
+export const TOKEN_MIN = 16;
+
+// ---- 待ち受けアドレス ----
+
+// Tailscale のアドレスは 100.64.0.0/10（CGNAT の範囲）
+export function isTailscaleAddress(ip) {
+  const m = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(String(ip));
+  if (!m) return false;
+  const o = m.slice(1).map(Number);
+  return o.every((n) => n <= 255) && o[0] === 100 && o[1] >= 64 && o[1] <= 127;
+}
+
+export function isLoopback(host) {
+  return host === 'localhost' || host === '::1' || /^127\./.test(host);
+}
+
+// os.networkInterfaces() の形（{ 名前: [{ address, family, internal }] }）から、Tailscale のアドレスを探す
+export function tailscaleFromInterfaces(interfaces) {
+  for (const [name, list] of Object.entries(interfaces ?? {})) {
+    for (const a of list ?? []) {
+      if (a && !a.internal && (a.family === 'IPv4' || a.family === 4) && isTailscaleAddress(a.address)) return { host: a.address, via: `interface ${name}` };
+    }
+  }
+  return null;
+}
+
+// `tailscale ip -4`。PATH のものか、macOS のアプリ同梱のもの。無い・動かない・Tailscale のアドレスでない出力は null
+export function tailscaleFromCli(run = defaultTailscaleRun) {
+  for (const bin of ['tailscale', '/Applications/Tailscale.app/Contents/MacOS/Tailscale']) {
+    let out;
+    try { out = run(bin); } catch { continue; }
+    const first = String(out ?? '').split('\n')[0].trim();
+    if (isTailscaleAddress(first)) return { host: first, via: 'tailscale ip -4' };
+  }
+  return null;
+}
+
+function defaultTailscaleRun(bin) {
+  return execFileSync(bin, ['ip', '-4'], { stdio: ['ignore', 'pipe', 'ignore'], timeout: 3000 }).toString();
+}
+
+// --host の決め方。明示があればそれ。無ければ Tailscale、無ければ 127.0.0.1
+export function pickHost({ host, interfaces = os.networkInterfaces(), tailscaleRun } = {}) {
+  if (host !== undefined) return { host, source: 'flag' };
+  const ts = tailscaleFromInterfaces(interfaces) ?? tailscaleFromCli(tailscaleRun);
+  if (ts) return { host: ts.host, source: 'tailscale', via: ts.via };
+  return {
+    host: '127.0.0.1', source: 'fallback',
+    notice: 'Tailscale が見つからないので 127.0.0.1 で待ち受けます。LAN から使うときは --host を指定してください',
+  };
+}
+
+export function checkHost(host) {
+  if (typeof host !== 'string' || host.trim() === '' || !(net.isIP(host) || /^[A-Za-z0-9]([A-Za-z0-9.-]{0,251}[A-Za-z0-9])?$/.test(host))) {
+    throw new GodraError('USAGE', `--host が読めません: ${JSON.stringify(host)}`, { exit: EXIT.USAGE, hint: 'IP アドレス（例 100.101.102.103、127.0.0.1）かホスト名を指定してください' });
+  }
+}
+
+// 起動時に出す警告。127.0.0.1 と Tailscale のアドレス以外は、暗号化されていない ws:// が、そのネットワークに見える
+export function hostWarnings(host) {
+  if (isLoopback(host) || isTailscaleAddress(host)) return [];
+  if (host === '0.0.0.0' || host === '::') {
+    return [`--host ${host} は、このマシンのすべてのネットワークで待ち受けます。ws:// は暗号化されず、同じネットワークの全員から接続を試せます（トークンで守られます）。信頼できるネットワークだけで使ってください`];
+  }
+  return [`${host} は Tailscale のアドレスではありません。ws:// は暗号化されないので、同じネットワークの全員から接続を試せます（トークンで守られます）。信頼できるネットワークだけで使ってください`];
+}
+
+// ---- トークン ----
+
+// --token > 環境変数 GODRA_TOKEN > 生成（32 バイトの hex）。どの host でも必須
+export function resolveToken({ flag, env }) {
+  const given = flag ?? (env !== undefined && env !== '' ? env : undefined);
+  if (given === undefined) return { token: crypto.randomBytes(32).toString('hex'), source: 'generated' };
+  if (given.length < TOKEN_MIN || given.length > 256 || !/^[\x21-\x7e]+$/.test(given)) {
+    throw new GodraError('USAGE', `トークンは ${TOKEN_MIN} 文字以上 256 文字以下の、空白を含まない ASCII 文字で指定してください`, {
+      exit: EXIT.USAGE, hint: '指定しなければ、強い乱数（32 バイトの hex）を生成します',
+    });
+  }
+  return { token: given, source: flag !== undefined ? 'flag' : 'env' };
+}
+
+// 既存の hello の検証と同じ timingSafeEqual。長さの違いは先に落とす（バイト長で比べる。多バイト文字で例外にならない）
+export function makeTokenCheck(token) {
+  const want = Buffer.from(token);
+  return (t) => {
+    if (typeof t !== 'string') return false;
+    const got = Buffer.from(t);
+    return got.length === want.length && crypto.timingSafeEqual(got, want);
+  };
+}
+
+// ---- 接続 ----
+
+const clip = (v, n) => (typeof v === 'string' ? v.slice(0, n) : null);
+
+// ブリッジから来る hello は信頼しない。形と型を確かめて、使う値だけ取り出す（token 以外は表示用）
+export function parseHello(msg) {
+  if (typeof msg !== 'object' || msg === null || Array.isArray(msg) || msg.ev !== 'hello') return null;
+  if (typeof msg.token !== 'string' || msg.token.length === 0 || msg.token.length > 512) return null;
+  return {
+    token: msg.token,
+    godot: clip(msg.godot, 64),
+    headless: typeof msg.headless === 'boolean' ? msg.headless : null,
+    proto: Number.isSafeInteger(msg.proto) ? msg.proto : null,
+  };
+}
+
+// 認証前に小さくしておいた maxPayload を、認証後に大きくする。ws に公開の API が無いので、内部の値を書き換える。
+// 効かなかった（ws の作りが変わった）ときは false
+export function raisePayloadLimit(ws, bytes = AUTH_MAX_PAYLOAD) {
+  const r = ws?._receiver;
+  if (!r || typeof r._maxPayload !== 'number') return false;
+  r._maxPayload = bytes;
+  return true;
+}
+
+// 接続元の表記を揃える（::ffff:1.2.3.4 → 1.2.3.4）
+export const peerOf = (req) => String(req?.socket?.remoteAddress ?? 'unknown').replace(/^::ffff:/i, '');
+
+// 同じ相手からの認証の失敗が続いたら、しばらく受け付けない（既定: 1 分に 10 回で、1 分間拒否）
+export function createLimiter({ max = 10, windowMs = 60_000, banMs = 60_000, maxEntries = 1024, now = Date.now } = {}) {
+  const entries = new Map(); // 相手 → { fails: [時刻], until }
+  const prune = (t) => {
+    for (const [k, e] of entries) {
+      if (e.until <= t && e.fails.every((x) => t - x >= windowMs)) entries.delete(k);
+    }
+  };
+  return {
+    blocked(addr) {
+      const e = entries.get(addr);
+      return !!e && e.until > now();
+    },
+    fail(addr) {
+      const t = now();
+      let e = entries.get(addr);
+      if (!e) {
+        if (entries.size >= maxEntries) {
+          prune(t);
+          if (entries.size >= maxEntries) entries.delete(entries.keys().next().value); // 一番古い相手を忘れる
+        }
+        e = { fails: [], until: 0 };
+        entries.set(addr, e);
+      }
+      if (e.until > t) return; // 拒否中は数え足さない（延々と伸びないように）
+      e.fails = e.fails.filter((x) => t - x < windowMs);
+      e.fails.push(t);
+      if (e.fails.length >= max) { e.until = t + banMs; e.fails = []; }
+    },
+    get size() { return entries.size; },
+  };
+}
+
+// ---- 表示 ----
+
+export function bannerLines({ url, token, tokenSource, sessionId, name, host, notices }) {
+  const lines = ['godra ios serve: 待ち受けを始めました（Godot は起動しません）'];
+  for (const n of notices) lines.push(`注意: ${n}`);
+  lines.push(
+    `  接続先:   ${url}`,
+    `  トークン: ${token ?? `（${tokenSource === 'flag' ? '--token' : '環境変数 GODRA_TOKEN'} で指定されたものを使います）`}`,
+    '  Egg に入れる内容: 接続先（GODRA_URL）とトークン（GODRA_TOKEN）。GODRA_KEEP_ALIVE=1 なら、切れても 2 秒ごとにつなぎ直します',
+    `  セッション: ${sessionId} ${name}（godra ps / godra <コマンド> -s ${sessionId} / godra stop -s ${sessionId}）`,
+    '  停止: Ctrl-C、または godra stop',
+  );
+  return lines;
+}
