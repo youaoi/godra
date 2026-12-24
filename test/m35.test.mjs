@@ -45,6 +45,7 @@ function godra(args, { env = {}, timeout = 30_000 } = {}) {
 const running = new Set();
 // ios serve を起動して、画面の出力がそろうまで待つ。tty のときは疑似端末（script）の中で動かす（macOS のみ）
 async function serve({ args = [], env = {}, tty = false, cols = 100 } = {}) {
+  fs.rmSync(path.join(state, 'ios-token'), { force: true }); // 保存済みのトークン（m36 が確かめる）を持ち越さない。この m35 は、起動ごとに生成される前提
   const argv = ['ios', 'serve', '--port', '0', '--host', '127.0.0.1', ...args];
   let child;
   if (tty) {

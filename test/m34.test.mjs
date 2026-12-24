@@ -57,6 +57,7 @@ const running = new Set(); // 後片付け用
 // ios serve を前面で起動して、起動時の JSON（--json）を読む
 async function serve({ args = [], env = {}, cwd = root, host = '127.0.0.1', port } = {}) {
   port ??= await freePort();
+  fs.rmSync(path.join(state, 'ios-token'), { force: true }); // 保存済みのトークン（m36 が確かめる）を持ち越さない。この m34 は、起動ごとに生成される前提
   const child = spawn(process.execPath, [BIN, 'ios', 'serve', '--port', String(port), ...(host ? ['--host', host] : []), '--json', ...args], { cwd, env: { ...baseEnv, ...env } });
   const s = { child, port, out: '', err: '', exited: null };
   child.stdout.on('data', (d) => { s.out += d; });
@@ -671,7 +672,7 @@ test('Godot の実クライアント: 接続後に state / exec / freeze + step 
       for (const f of fs.readdirSync(d, { withFileTypes: true })) {
         const p = path.join(d, f.name);
         if (f.isDirectory()) walk(p);
-        else if (f.isFile() && fs.readFileSync(p).includes(s.token)) hits.push(p);
+        else if (f.isFile() && f.name !== 'ios-token' && fs.readFileSync(p).includes(s.token)) hits.push(p); // ios-token は、保存したトークンそのもの（置き場所の検証は m36）
       }
     };
     walk(state);

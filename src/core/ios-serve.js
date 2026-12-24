@@ -81,13 +81,23 @@ export function hostWarnings(host) {
 
 // ---- トークン ----
 
-// --token > 環境変数 GODRA_TOKEN > 生成（32 バイトの hex）。どの host でも必須
-export function resolveToken({ flag, env }) {
+// --token > 環境変数 GODRA_TOKEN > 保存済みのトークン > 生成して保存。どの host でも必須
+// store は、保存済みを扱うもの（loadOrCreateToken の戻り値を返す load と、rotate の指定）。無ければ（単体のテスト）、保存せずに生成だけする。
+// 明示したトークン（--token / GODRA_TOKEN）は、保存しない（保存済みも書き換えない）
+export function resolveToken({ flag, env, store, rotate = false }) {
   const given = flag ?? (env !== undefined && env !== '' ? env : undefined);
-  if (given === undefined) return { token: crypto.randomBytes(32).toString('hex'), source: 'generated' };
+  if (given !== undefined && rotate) {
+    throw new GodraError('USAGE', `--rotate-token は、${flag !== undefined ? '--token' : '環境変数 GODRA_TOKEN'} で指定したトークンとは、いっしょに使えません`, {
+      exit: EXIT.USAGE, hint: '保存済みのトークンを作り直すときは、--token と GODRA_TOKEN を外してください（指定したトークンは、保存されません）',
+    });
+  }
+  if (given === undefined) {
+    if (!store) return { token: crypto.randomBytes(32).toString('hex'), source: 'generated', saved: false, file: null, warnings: [], commit() {} };
+    return store.load({ rotate });
+  }
   if (given.length < TOKEN_MIN || given.length > 256 || !/^[\x21-\x7e]+$/.test(given)) {
     throw new GodraError('USAGE', `トークンは ${TOKEN_MIN} 文字以上 256 文字以下の、空白を含まない ASCII 文字で指定してください`, {
-      exit: EXIT.USAGE, hint: '指定しなければ、強い乱数（32 バイトの hex）を生成します',
+      exit: EXIT.USAGE, hint: '指定しなければ、強い乱数（32 バイトの hex）を生成して、保存します',
     });
   }
   return { token: given, source: flag !== undefined ? 'flag' : 'env' };
@@ -166,12 +176,25 @@ export function createLimiter({ max = 10, windowMs = 60_000, banMs = 60_000, max
 
 // ---- 表示 ----
 
-export function bannerLines({ url, token, tokenSource, sessionId, name, host, notices }) {
+// トークンの行。生成したときだけ文字を出す。保存済み・指定されたものは、文字を出さない（QR には入る）
+function tokenLines({ token, tokenSource, tokenFile, tokenSaved, rotated }) {
+  if (tokenSource === 'generated') {
+    const lines = [`  トークン: ${token}（生成したトークンです）`];
+    lines.push(tokenSaved
+      ? `  保存: ${rotated ? '作り直して、' : ''}${tokenFile} に保存しました。次回の起動からは同じトークンを使います（ペアリングは 1 回で済みます）。作り直すときは --rotate-token`
+      : '  保存: このトークンは保存されていません（今回の起動だけで使えます）');
+    return lines;
+  }
+  if (tokenSource === 'saved') return ['  トークン: （保存済みのトークンを使います（前回と同じペアリングが使えます）。作り直すときは --rotate-token）'];
+  return [`  トークン: （${tokenSource === 'flag' ? '--token' : '環境変数 GODRA_TOKEN'} で指定されたものを使います。保存はしません）`];
+}
+
+export function bannerLines({ url, token, tokenSource, tokenFile, tokenSaved = false, rotated = false, sessionId, name, notices }) {
   const lines = ['godra ios serve: 待ち受けを始めました（Godot は起動しません）'];
   for (const n of notices) lines.push(`注意: ${n}`);
   lines.push(
     `  接続先:   ${url}`,
-    `  トークン: ${token ?? `（${tokenSource === 'flag' ? '--token' : '環境変数 GODRA_TOKEN'} で指定されたものを使います）`}`,
+    ...tokenLines({ token, tokenSource, tokenFile, tokenSaved, rotated }),
     '  Egg に入れる内容: 接続先（GODRA_URL）とトークン（GODRA_TOKEN）。GODRA_KEEP_ALIVE=1 なら、切れても 2 秒ごとにつなぎ直します',
     `  セッション: ${sessionId} ${name}（godra ps / godra <コマンド> -s ${sessionId} / godra stop -s ${sessionId}）`,
     '  停止: Ctrl-C、または godra stop',
