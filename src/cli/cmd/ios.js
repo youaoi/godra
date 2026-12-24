@@ -13,11 +13,14 @@ import { sessionDir } from '../../core/paths.js';
 import { isAlive, readSession, reapStale } from '../../core/session.js';
 import { gitInfo } from '../../core/fleet.js';
 import { intOf, setting } from '../../core/config.js';
+import { loadOrCreateToken } from '../../core/ios-token.js';
 import { DEFAULT_PORT, bannerLines, checkHost, hostWarnings, pairUri, pairingLines, pickHost, resolveToken } from '../../core/ios-serve.js';
 
 export const help = [
-  '  ios serve [--port 47600] [--host <addr>] [--token <T>] [--no-exec | --allow-exec] [--no-qr] [--show-uri]   iPhone の Godot（Egg）の接続を待ち受ける（Godot は起動しない。接続後は state / exec / input / step などが、普通のセッションとして使える）',
-  '        --host の既定は Tailscale のアドレス（100.64.0.0/10。無ければ 127.0.0.1）。トークンはどの host でも必須で、--token / 環境変数 GODRA_TOKEN / 無ければ生成して表示',
+  '  ios serve [--port 47600] [--host <addr>] [--token <T>] [--rotate-token] [--no-exec | --allow-exec] [--no-qr] [--show-uri]   iPhone の Godot（Egg）の接続を待ち受ける（Godot は起動しない。接続後は state / exec / input / step などが、普通のセッションとして使える）',
+  '        --host の既定は Tailscale のアドレス（100.64.0.0/10。無ければ 127.0.0.1）。トークンはどの host でも必須',
+  '        トークンの決め方: --token > 環境変数 GODRA_TOKEN > 保存済みのトークン > 新しく生成して保存。指定したトークン（--token / GODRA_TOKEN）は保存しません。保存先は <GODRA_HOME>/ios-token（0600。1 台の Mac に 1 つ）なので、再起動しても同じトークンが使え、iPhone のペアリングをやり直さずに済みます（保存済みのときは、トークンの文字を画面に出しません。QR には入ります）',
+  '        --rotate-token: 保存済みのトークンを捨てて、新しく生成して保存します（ペアリングが無効になります。端末をなくしたときなどに。--token / GODRA_TOKEN とは併用できません）',
   '        端末（TTY）には、接続先とトークンの QR コードを出します（iPhone のカメラで読むと Egg が開く）。--no-qr で止める。--show-uri で、QR の下に URI（トークンを含む）も出す。--json では、QR の代わりに result.pairUri（トークンを含む。ログに残さないこと）',
   '        --token はプロセス一覧（ps）に見えるので、環境変数 GODRA_TOKEN で渡すことを勧めます。Ctrl-C か godra stop で止まる。詳しくは docs/features/ios.md',
 ];
@@ -28,9 +31,9 @@ export const commands = {
   ios: async (args) => {
     const { values, positionals } = parse(args, {
       port: { type: 'string' }, host: { type: 'string' }, token: { type: 'string' },
-      'no-exec': { type: 'boolean' }, 'allow-exec': { type: 'boolean' }, 'no-qr': { type: 'boolean' }, 'show-uri': { type: 'boolean' },
+      'rotate-token': { type: 'boolean' }, 'no-exec': { type: 'boolean' }, 'allow-exec': { type: 'boolean' }, 'no-qr': { type: 'boolean' }, 'show-uri': { type: 'boolean' },
     }, true);
-    if (positionals[0] !== 'serve' || positionals.length > 1) throw usage('ios は serve だけです（godra ios serve [--port N] [--host H] [--token T] [--no-qr] [--show-uri]）', 'godra ios --help');
+    if (positionals[0] !== 'serve' || positionals.length > 1) throw usage('ios は serve だけです（godra ios serve [--port N] [--host H] [--token T] [--rotate-token] [--no-qr] [--show-uri]）', 'godra ios --help');
     return serve(values);
   },
 };
@@ -39,7 +42,6 @@ async function serve(values) {
   const port = values.port === undefined ? DEFAULT_PORT : intOf(values.port, '--port', { min: 0, max: 65_535 });
   if (values.host !== undefined) checkHost(values.host);
   const host = pickHost({ host: values.host });
-  const tok = resolveToken({ flag: values.token, env: process.env.GODRA_TOKEN });
   // godra.toml が安全側を緩められない決まりは、start と同じ（設定の読み方も同じ関数）
   const noExec = values['allow-exec'] ? false : !!(values['no-exec'] || setting('exec.disable'));
 
@@ -54,6 +56,10 @@ async function serve(values) {
   if (existing && isAlive(existing.pid)) {
     throw new GodraError('ALREADY_RUNNING', `${name} は既に起動しています（${id}）`, { exit: EXIT.CONFLICT, hint: 'godra stop で止めてから、やり直してください' });
   }
+
+  // トークン: --token > GODRA_TOKEN > 保存済み > 生成して保存。待ち受けが重複していないと分かってから決める（--rotate-token の書き込みは、始まってから）
+  const rotate = !!values['rotate-token'];
+  const tok = resolveToken({ flag: values.token, env: process.env.GODRA_TOKEN, rotate, store: { load: loadOrCreateToken } });
 
   const sdir = sessionDir(id);
   fs.mkdirSync(sdir, { recursive: true, mode: 0o700 });
@@ -94,11 +100,12 @@ async function serve(values) {
     await new Promise((r) => setTimeout(r, 50));
   }
   fs.rmSync(resultFile, { force: true });
+  if (result.ok) tok.commit?.(); // --rotate-token: 待ち受けが始まったので、新しいトークンを保存する
   if (!result.ok) throw new GodraError(result.error.code, result.error.message, { exit: result.error.exit ?? EXIT.GAME, hint: result.error.hint });
 
   const listenPort = result.session.listen.port;
   const url = `ws://${net.isIPv6(host.host) ? `[${host.host}]` : host.host}:${listenPort}`;
-  const notices = [...(host.notice ? [host.notice] : []), ...hostWarnings(host.host)];
+  const notices = [...(host.notice ? [host.notice] : []), ...hostWarnings(host.host), ...(tok.warnings ?? [])];
   const shown = tok.source === 'generated' ? tok.token : undefined; // 指定されたトークンは、もう知っているので、また出さない
   // ペアリング URI（QR の中身）はトークンを含む。端末への表示と、--json の stdout の 1 行だけに使い、どこにも書かない。
   // 指定されたトークン（--token / GODRA_TOKEN）も入る（画面の文字としては、従来どおり、生成したときだけトークンを出す）
@@ -114,7 +121,7 @@ async function serve(values) {
       uri, isTTY: !!process.stdout.isTTY, columns: process.stdout.columns, noQr: !!values['no-qr'], showUri: !!values['show-uri'], color,
       wildcard: host.host === '0.0.0.0' || host.host === '::',
     });
-    process.stdout.write(`${[...bannerLines({ url, token: shown, tokenSource: tok.source, sessionId: id, name, notices }), ...pairing].join('\n')}\n`);
+    process.stdout.write(`${[...bannerLines({ url, token: shown, tokenSource: tok.source, tokenFile: tok.file, tokenSaved: !!tok.saved, rotated: rotate, sessionId: id, name, notices }), ...pairing].join('\n')}\n`);
   }
 
   // 前面で待つ。止める合図は supervisor に転送する
