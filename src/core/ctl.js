@@ -15,6 +15,7 @@ export function ctlRequest(sock, cmd, args = {}, timeoutMs = 15_000) {
       conn.destroy();
       reject(new GodraError('TIMEOUT', `${cmd} が ${timeoutMs}ms 以内に返りませんでした`, { exit: EXIT.TIMEOUT }));
     }, timeoutMs);
+    conn.setEncoding('utf8'); // チャンクの切れ目をまたぐ多バイト文字を壊さない
     conn.on('connect', () => conn.write(`${JSON.stringify({ id: 1, cmd, args, ...(process.env.GODRA_REQUIRE_NO_EXEC ? { noExec: true } : {}) })}\n`));
     conn.on('data', (d) => {
       buf += d;

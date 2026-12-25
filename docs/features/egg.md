@@ -3,7 +3,7 @@
 iPhone の Godot が **Mac へ逆接続してくる**のを待ち受けるモードです。Godot は起動せず、WebSocket のサーバーだけを立てます。つながったあとは、ふつうのセッション（`godra ps` に出る、`-s` で指定できる、ctl ソケットがある）として、`state` / `exec` / `input` / `step` / `freeze` などが使えます。
 
 ```
-godra egg serve [--port 47600] [--host <addr>] [--token <T>] [--rotate-token] [--no-exec | --allow-exec] [--no-qr] [--show-uri] [--json]
+godra egg serve [--port 47600] [--host <addr>] [--token <T>] [--rotate-token] [--no-exec | --allow-exec] [--no-qr] [--show-uri] [--pair-file] [--json]
 ```
 
 前面で動きます。**Ctrl-C**、または別の端末から **`godra stop`**（プロジェクトの外で起動したときは `-s <id|名前>`）で止まります。
@@ -264,3 +264,126 @@ godra egg serve: 認証に失敗した接続がありました（相手: 100.101
 - `hang-check` / 固まりの自動判定: 別スレッドの心拍（UDP）が無いので、`no_heartbeat` と出ます。自動判定もしません。コマンドのタイムアウトは、通常どおり効きます。
 - Godot を作り直すもの（`start --restart`、`save` / `restore` / `rewind`、`profile launch`、`coverage`、`debug start`）。
 - ブリッジにファイルのパスを渡して、ゲームの側で書き出させるもの（時間の記録の保存など）: Mac のパスは、iPhone では書けません。
+
+## Egg を Mac から操作する（`push` / `play` / `stop` / `ls` / `scenario`）
+
+`egg serve` が動いていて、Egg がつながっていれば、Mac から Egg を操作できます。端末の `EggRunner`（`/root/EggRunner` のノード）のメソッドを、`godra call` と同じ経路（ctl の `call`）で呼ぶだけの薄いコマンドです。
+
+```
+godra egg push [<プロジェクトのパス>] [--name <名前>] [--play] [--scene res://x.tscn] [--timeout 5m] [--host <addr>] [--godot <path>] [--preset <名前>] [--include <glob,…>] [--show-url] [--session <id|名前>]
+godra egg play <名前> [--scene res://x.tscn]
+godra egg stop
+godra egg ls
+godra egg scenario ls | pull <名前> [--out <ファイル>] [--force] | push <ファイル> [--name <名前>] | rm <名前> | play <名前> [--speed 1.0] | record start <名前> --project <p> --scene <s> | record stop
+```
+
+- 動いている `egg serve`（`godra ps` の `mode` が `egg`）が 1 つなら、`--session`（`-s`）は省略できます。複数あるときは、いまのプロジェクトのものを使い、決められなければ `AMBIGUOUS`（終了コード 2）です。
+- `--json` に対応します。失敗は、終了コードで分かります（下の表）。
+- `--timeout`（`push` 以外）は、端末への 1 回の呼び出しの待ち時間です（既定 10 秒）。
+- これらは、端末のメソッドを呼ぶので、`call` と同じ **exec 扱い**です。`--no-exec` で起動した `egg serve` では、`EXEC_DISABLED`（終了コード 4）で断ります（メッセージに「`godra egg serve --allow-exec` で起動し直してください」と出ます）。呼び出しは `exec.log` に残ります（1 回きりの URL と、大きなシナリオの JSON は、`<url>` / `<json N bytes>` に置き換えて残します）。
+- 端末の返事が `{ "ok": false, "error": "…" }` のとき（名前が無い、など）は、`error` をそのまま表示して、終了コード 1（`EGG_FAILED`）です。
+- **端末が答えないとき**（`NOT_CONNECTED` / `DEAD` / `TIMEOUT`）は、「Egg を前面にして、待機の画面にしてください」というヒントを添えます。ゲームのウィンドウが外れている間、端末のエンジンは動かないので、Mac からは、つながっていないように見えます。
+- これらのコマンドは、MCP の tool には出していません（Mac から端末へ書き込む操作のため）。
+
+### `push`: プロジェクトを端末に入れる
+
+```
+godra egg push ~/games/mygame --play
+```
+
+1. **端末の確認**: `status()` を呼んで、つながっているかを先に確かめます（書き出しに時間をかけたあとで分かるより早い）。
+2. **pck の書き出し**: `godot --headless --export-pack` で、プロジェクトを pck にします。Godot は `GODRA_GODOT`（`--godot`）か、いつもの探し方（`PATH`、`/Applications/Godot.app`）で見つけます。取り込み（`.godot`）がまだ無いプロジェクトは、先に `--import` します。
+   - Godot の `--export-pack` は、プロジェクトの直下の `export_presets.cfg` を読みます（無いと、エラーを出したうえで、終了コード 0 で終わります）。**プロジェクトに書き込まない**ために、プロジェクトの直下を symlink で貼った一時フォルダを作り、そこに一時のプリセット（`godra-egg`。iOS 向け、`all_resources`）を置いて、書き出します。プロジェクトに増えるのは、Godot がいつも作る `.godot`（と `.uid`）だけです。
+   - 一時のプリセットは、`*.json` `*.csv` `*.txt` `*.cfg` `*.ini` `*.xml` `*.yaml` `*.yml` `*.dat` `*.bin` も含めます（resource ではないデータのファイル。`export_presets.cfg` は除く）。足りないときは `--include '*.foo,*.bar'`（既定の分に足されます）。
+   - プロジェクトのプリセットを使いたいとき（除外の設定など）は、`--preset <名前>`（プロジェクトの `export_presets.cfg` にある名前）。
+   - Godot の HOME は、一時フォルダの中です（利用者の Godot のエディタ設定を読まず、書き換えません）。
+   - ファイルができなかったときは、`EXPORT_FAILED`（終了コード 1）です。Godot のログの末尾をヒントに付けます。
+3. **一時的な HTTP サーバー**を立てて、`install_start(name, pck_url, project_url, sha256)` を呼びます。`sha256` は pck のものです（64 桁の hex）。端末が URL から取りに行きます。
+4. **`install_status(name)` を 0.5 秒おきに見て**、`ready` を待ちます（進捗は stderr に出します。`--json` のときは出しません）。端末がアプリの切り替えなどで一時的に黙っても（`NOT_CONNECTED` など）、期限まで待ちます。`error` なら `INSTALL_FAILED`（終了コード 1）、期限（`--timeout`、既定 5 分）を過ぎたら `TIMEOUT`（終了コード 5）です。
+5. `--play` があれば、`play(name, scene)` を呼びます（`--scene` は `--play` といっしょに）。
+
+名前（`--name`）の既定は、プロジェクトのフォルダ名です（使えない文字は `-` にします）。1〜64 文字で、`/ \ : * ? " < > |`・制御文字・先頭の `.` は使えません（日本語は使えます）。端末の保存先は `user://projects/<名前>/` です。
+
+出力（`--json`）は `{ name, session, bytes, sha256, preset, state: "ready", played, served, durationMs, scene?, warnings? }` です。**URL と乱数のパスは、画面にも `--json` にも出しません**。`--show-url` を付けたときだけ、stderr に出し、`--json` では `urls` に入れます。
+
+#### 使い捨ての HTTP サーバーの安全の条件
+
+外に開く窓なので、次を守ります（`src/core/egg-http.js`。`test/m45.test.mjs` が 1 つずつ確かめています）。
+
+| 条件 | 内容 |
+|---|---|
+| 待ち受けアドレス | `egg serve` の待ち受けアドレス（`godra ps` の `listen`。Tailscale か 127.0.0.1）と同じ。**`0.0.0.0` / `::` にはしません**。`egg serve` が全アドレスのときは、`--host <このマシンのアドレス>` が要ります（`USAGE`）。ポートは、空きを自動で選びます |
+| 1 回限りのパス | URL は `http://<host>:<port>/<乱数>/game.pck`（と `/project.godot`）。乱数は 32 バイト（base64url）で、起動のたびに作り直します。それ以外のパスは、理由も返さず、すべて **404** です（乱数違い、乱数なし、`..`、エンコード、クエリ、末尾の `/`、GET 以外） |
+| 配るのは 2 つだけ | 一時フォルダに作った `game.pck` と `project.godot`（プロジェクトのコピー）だけ。リクエストのパスから、ファイルの場所は作りません（トラバーサルの余地が無い） |
+| 1 回ずつ | 各ファイルは 1 回しか取れません（取得中の 2 本目、取得後の 2 回目は 404）。**途中で切れたときだけ**、期限の中でやり直せます。2 つとも配り終えたら、閉じます |
+| 期限 | `--timeout`（既定 5 分）で、取られなくても閉じます。`push` が終わる・失敗する・中断される（SIGINT / SIGTERM / SIGHUP）ときも、閉じます |
+| sha256 | pck の sha256 を計算して、`install_start` に渡します（端末が、取った pck と照合する約束です） |
+| 一時ファイル | `0700` の一時フォルダ（`mkdtemp`、`godra-egg-push-*`）に置き、終了時（SIGINT などを含む）に消します |
+| そのほか | 同時の接続は 8 本まで。ヘッダは 4KB まで。10 秒で完了しないリクエストは切ります |
+
+- URL は HTTP です（暗号化されません）。Tailscale（WireGuard で暗号化）か 127.0.0.1 なら問題ありませんが、ほかのアドレスを使うと、ゲームのデータがそのネットワークに見えます（`注意:` を出します）。
+- 乱数のパスは、**取得の権利**を守るものです。URL を知っている人は、1 回だけ取れます（取られたあとは使えません）。URL は、`exec.log` にも残しません。
+- `project.godot` は、pck とは別のファイルなので、sha256 では守られません（端末が内容を検査してください）。
+
+### `play` / `stop` / `ls`
+
+- `egg play <名前> [--scene res://x.tscn]`: 同梱の `alpha` / `beta`、または入れたプロジェクトを再生します（実行中なら入れ替える）。
+- `egg stop`: 再生中のゲームを止めます。
+- `egg ls`: `status()` を読みやすくします（実行中のもの、プロジェクト、シナリオ、取り込みの状態）。`--json` では、`status()` の返事そのままです。
+
+### `scenario`
+
+端末の中で再生するシナリオ（`{"egg":1,"name":…,"project":"alpha","scene":"res://main.tscn","seed":123,"events":[{"f":12,"type":"touch",…}]}`）の操作です。godra の `*.scenario.json`（`godra run`）とは別物で、**変換はしません**（`"godra": 1` のファイルを `push` しようとすると `USAGE` で断ります）。
+
+- `scenario ls`: 端末のシナリオの名前。
+- `scenario pull <名前> [--out <ファイル>] [--force]`: `scenario_get` の返す文字列を、**そのまま**書きます。`--out` が無ければ標準出力へ。既存のファイルは `--force` なしでは上書きしません（`EXISTS`、終了コード 7）。
+- `scenario push <ファイル> [--name <名前>]`: ファイルの JSON を、**ctl の引数として直接**渡します（`--arg` に載せないので、シェルの引数の長さの制限に当たりません。1MB 近くても通ります。上限 8MB）。端末が検証して整形して保存します。名前の既定は、JSON の `name`、無ければファイル名です。送る前に、JSON として読めること・`"godra"` のシナリオでないことを確かめます。
+- `scenario rm <名前>`、`scenario play <名前> [--speed 1.0]`（0 より大きく 100 以下）、`scenario record start <名前> --project <p> --scene <s>` / `record stop`。
+
+`call` の決まり（返す配列は先頭 50 件・入れ子 3 段まで、など）が、端末のメソッドの返事にも当てはまります。文字列は切れません。
+
+## AirDrop 用のファイル（`.godraegg`）
+
+QR の代わりに、ペアリング情報を**ファイルで iPhone に送る**方法です（AirDrop など）。Egg が `.godraegg` を開くと、接続先とトークンが入ります。
+
+- 中身は、QR と同じペアリング URI（`godra-egg://pair?host=…&token=…`）の **1 行**です（UTF-8、改行なし、4096 バイト以内）。拡張子は `.godraegg`、名前は `godra-egg.godraegg` です。**トークンを含む秘密**です。
+- **既定では書き出しません**。`egg serve --pair-file` か `egg pair --file` を付けたときだけです。
+
+```
+godra egg serve --pair-file     # 待ち受けと同時に作る。止める（Ctrl-C / godra stop / SIGTERM）と消える
+godra egg pair --file [--out <フォルダ>] [--force] [--host <addr>] [--port N]   # 保存済みのトークンで、ファイルだけ作る
+```
+
+- どちらも、`0700` の一時フォルダ（`mkdtemp`）の中に `0600` で作ります。**画面と `--json` には、パスだけを出します**（中身もトークンも出しません。ログにも残しません）。`egg serve --json` の結果には `pairFile`（パス）が入ります。
+- `egg serve --pair-file` のファイルは、`egg serve` が終わるとき（`godra stop`、Ctrl-C、SIGTERM、SIGHUP）に消えます。SIGKILL などで消せなかった残骸（`godra-egg-pair-<pid>-*`、持ち主のプロセスが居ないもの）は、次の `egg serve --pair-file` の起動で掃除します。
+- `egg pair --file` は、`--out` が無ければ新しい一時フォルダ（`godra-egg-pairfile-*`）に作り、**消し方（`rm -r …`）を表示します**（消すのは自分です）。`--out` のフォルダが無ければ `0700` で作ります。既存のファイルは `--force` なしでは上書きしません（`EXISTS`、終了コード 7）。
+- `egg pair --file` が使うのは、**保存済みのトークン**（`<GODRA_HOME>/egg-token`）です。作りません。無いときは、`NO_TOKEN`（終了コード 2）で「先に `godra egg serve` を」と案内します。接続先は、動いている `egg serve` のものです（無ければ、`--host` / `--port`、または既定の決め方。その旨を表示します）。`--token` / `GODRA_TOKEN` で指定したトークンで `egg serve` を動かしているときは、そのトークンはファイルに入りません。
+- 送り終えたら消してください。ファイルを受け取った端末（や、AirDrop の履歴）には、トークンが残ります。トークンが漏れた疑いがあるときは、`egg serve --rotate-token` で作り直します。
+
+## Egg 側（`EggRunner`）が満たすこと
+
+`/root/EggRunner` は、次のメソッドを、**同期で**、JSON にできる辞書・配列・文字列で返します（`call` の決まり: coroutine 不可、返す配列は先頭 50 件・入れ子 3 段まで、既定のタイムアウトは 10 秒）。失敗は `{ "ok": false, "error": "…" }`（または `call` の失敗）にします。
+
+| メソッド | 返事 |
+|---|---|
+| `status()` | `{ current, scene, playing, recording, projects: […], scenarios: […], installing: { name, state, error } }` |
+| `install_start(name, pck_url, project_url, sha256)` | すぐ返る。`sha256` は 64 桁の hex（必須）。接続先の Mac のホスト以外の URL は拒否する |
+| `install_status(name)` | `{ state: "queued" \| "downloading" \| "ready" \| "error", bytes, error }` |
+| `play(name, scene = "")` / `stop_game()` / `list_projects()` | 同梱の `alpha` / `beta`、または入れたもの |
+| `scenario_list()` / `scenario_get(name)`（JSON の文字列）/ `scenario_put(name, json)` / `scenario_delete(name)` / `scenario_play(name, speed = 1.0)` / `scenario_record_start(name, project, scene)` / `scenario_record_stop()` | |
+
+`projects` と `scenarios` の要素は、名前の文字列でも、`{ "name": … }` の辞書でも、読めます。`install_start` に渡す URL のホストは、`egg serve` の待ち受けアドレス（`--host` を付けたときは、その値）です。
+
+## 終了コード（Egg の操作）
+
+| コード | 意味 |
+|---|---|
+| 0 | 成功 |
+| 1 | 端末の失敗（`ok: false`。`EGG_FAILED`）、書き出しの失敗（`EXPORT_FAILED`）、取り込みの失敗（`INSTALL_FAILED`）、`call` の失敗（`METHOD_NOT_FOUND` など） |
+| 2 | 使い方の誤り（`USAGE`）、プロジェクト・Godot が見つからない、`NO_TOKEN`、`AMBIGUOUS` |
+| 3 | `egg serve` が動いていない（`NO_SESSION`） |
+| 4 | `--no-exec` のセッション（`EXEC_DISABLED`）、egg でないセッション（`WRONG_MODE`） |
+| 5 | 期限（`TIMEOUT`） |
+| 6 | 端末がつながっていない・切れた（`NOT_CONNECTED` / `DEAD`） |
+| 7 | 既存のファイルがある（`EXISTS`） |
+

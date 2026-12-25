@@ -6,7 +6,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { parse } from '../main.js';
+import { parse, parseDuration } from '../main.js';
 import { EXIT, GodraError } from '../../core/errors.js';
 import { findProject } from '../../core/project.js';
 import { sessionDir } from '../../core/paths.js';
@@ -15,18 +15,48 @@ import { gitInfo } from '../../core/fleet.js';
 import { intOf, setting } from '../../core/config.js';
 import { loadOrCreateToken } from '../../core/egg-token.js';
 import { DEFAULT_PORT, authFailureLine, bannerLines, checkHost, hostWarnings, pairUri, pairingLines, pickHost, preAuthPerIpFrom, resolveToken } from '../../core/egg-serve.js';
+import { CALL_TIMEOUT_MS, pickEggSession } from '../../core/egg-call.js';
+import { DEFAULT_TIMEOUT_MS, eggPush } from '../../core/egg-push.js';
+import { eggLs, eggPlay, eggStop, recordStart, recordStop, scenarioLs, scenarioPlay, scenarioPull, scenarioPush, scenarioRm } from '../../core/egg-ops.js';
+import { isWildcard } from '../../core/egg-http.js';
+import { sq } from '../../core/shellquote.js';
+import { createPairFile, createServePairFile, readSavedToken } from '../../core/egg-pairfile.js';
 
 export const help = [
-  '  egg serve [--port 47600] [--host <addr>] [--token <T>] [--rotate-token] [--no-exec | --allow-exec] [--no-qr] [--show-uri]   iPhone の Godot（Egg）の接続を待ち受ける（Godot は起動しない。接続後は state / exec / input / step などが、普通のセッションとして使える）',
+  '  egg serve [--port 47600] [--host <addr>] [--token <T>] [--rotate-token] [--no-exec | --allow-exec] [--no-qr] [--show-uri] [--pair-file]   iPhone の Godot（Egg）の接続を待ち受ける（Godot は起動しない。接続後は state / exec / input / step などが、普通のセッションとして使える）',
   '        --host の既定は Tailscale のアドレス（100.64.0.0/10。無ければ 127.0.0.1）。トークンはどの host でも必須',
   '        トークンの決め方: --token > 環境変数 GODRA_TOKEN > 保存済みのトークン > 新しく生成して保存。指定したトークン（--token / GODRA_TOKEN）は保存しません。保存先は <GODRA_HOME>/egg-token（0600。1 台の Mac に 1 つ）なので、再起動しても同じトークンが使え、iPhone のペアリングをやり直さずに済みます（保存済みのときは、トークンの文字を画面に出しません。QR には入ります）',
   '        --rotate-token: 保存済みのトークンを捨てて、新しく生成して保存します（ペアリングが無効になります。端末をなくしたときなどに。--token / GODRA_TOKEN とは併用できません）',
   '        端末（TTY）には、接続先とトークンの QR コードを出します（iPhone のカメラで読むと Egg が開く）。--no-qr で止める。--show-uri で、QR の下に URI（トークンを含む）も出す。--json では、QR の代わりに result.pairUri（トークンを含む。ログに残さないこと）',
   '        認証前の接続（hello を送る前）は、1 つの相手（IP）につき同時 4 本まで（全体で 16 本）。環境変数 GODRA_EGG_MAX_PRE_AUTH_PER_IP（1〜64）で変えられます',
   '        --token はプロセス一覧（ps）に見えるので、環境変数 GODRA_TOKEN で渡すことを勧めます。Ctrl-C か godra stop で止まる。詳しくは docs/features/egg.md',
+  '        --pair-file: AirDrop 用のファイル（.godraegg。中身は QR と同じ URI = トークンを含む）を、0700 の一時フォルダに 0600 で作る。止めると消える。パスだけを画面と --json に出す。既定では作りません',
+  '  egg push [<プロジェクトのパス>] [--name <名前>] [--play] [--scene res://x.tscn] [--session <名前>] [--timeout 5m] [--host <addr>] [--godot <path>] [--preset <名前>] [--include <glob,…>] [--show-url]',
+  '        プロジェクトを pck にして、使い捨ての HTTP サーバー（egg serve と同じアドレス。1 回限りの乱数のパス。pck と project.godot の 2 つだけ。取得されたら閉じる）で端末に取りに来てもらい、sha256 を確かめて入れる。--play で、そのまま再生',
+  '        --no-exec のセッションでは使えません（端末のメソッドを呼ぶため）。URL は画面にも --json にも出さない（--show-url のときだけ）。--preset: プロジェクトの export_presets.cfg のプリセットを使う（無指定は、iOS 向けの一時のプリセット）',
+  '  egg play <名前> [--scene res://x.tscn]   端末に入っているプロジェクト（同梱の alpha / beta を含む）を再生する（実行中なら入れ替える）',
+  '  egg stop   端末で再生中のゲームを止める',
+  '  egg ls   端末の状態（実行中のもの、プロジェクト、シナリオ、取り込み）',
+  '  egg scenario ls | pull <名前> [--out <ファイル>] [--force] | push <ファイル> [--name <名前>] | rm <名前> | play <名前> [--speed 1.0] | record start <名前> --project <p> --scene <s> | record stop',
+  '        端末の中で再生するシナリオ（{"egg":1,…}。godra の *.scenario.json とは別物）の操作。pull は --out なしなら標準出力へ、--out は既存のファイルを --force なしで上書きしない。push は長い JSON もそのまま渡す',
+  '  egg pair --file [--out <フォルダ>] [--force] [--host <addr>] [--port N]   AirDrop 用の .godraegg を作る（保存済みのトークンで。無ければ先に egg serve）。--out なしは新しい一時フォルダ（消すのは自分。消し方を表示）',
+  '        play / stop / ls / scenario / push には、共通で [--session <id|名前>]（egg serve のセッション。1 つだけ動いていれば省略可）と [--timeout 10s]（1 回の呼び出しの待ち時間）が使えます。端末がつながらないときは、Egg を前面にして待機の画面にしてください',
 ];
 
 const usage = (message, hint) => new GodraError('USAGE', message, { exit: EXIT.USAGE, hint });
+
+// サブコマンドごとの、使えるオプション（--json / --session はどれでも受ける）
+const OPTIONS = {
+  serve: ['port', 'host', 'token', 'rotate-token', 'no-exec', 'allow-exec', 'no-qr', 'show-uri', 'pair-file'],
+  push: ['name', 'play', 'scene', 'timeout', 'godot', 'preset', 'include', 'host', 'show-url'],
+  play: ['scene', 'timeout'],
+  stop: ['timeout'],
+  ls: ['timeout'],
+  pair: ['file', 'out', 'force', 'host', 'port'],
+  scenario: ['out', 'force', 'name', 'speed', 'project', 'scene', 'timeout'],
+};
+const SUBCOMMANDS = Object.keys(OPTIONS);
+const COMMON = new Set(['json', 'session']);
 
 export const commands = {
   // 改名の案内だけ（補完とヘルプには出さない。互換の別名ではない）
@@ -37,11 +67,115 @@ export const commands = {
     const { values, positionals } = parse(args, {
       port: { type: 'string' }, host: { type: 'string' }, token: { type: 'string' },
       'rotate-token': { type: 'boolean' }, 'no-exec': { type: 'boolean' }, 'allow-exec': { type: 'boolean' }, 'no-qr': { type: 'boolean' }, 'show-uri': { type: 'boolean' },
+      'pair-file': { type: 'boolean' }, name: { type: 'string' }, play: { type: 'boolean' }, scene: { type: 'string' }, timeout: { type: 'string' }, godot: { type: 'string' },
+      preset: { type: 'string' }, include: { type: 'string' }, 'show-url': { type: 'boolean' }, file: { type: 'boolean' }, out: { type: 'string' }, force: { type: 'boolean' },
+      speed: { type: 'string' }, project: { type: 'string' },
     }, true);
-    if (positionals[0] !== 'serve' || positionals.length > 1) throw usage('egg は serve だけです（godra egg serve [--port N] [--host H] [--token T] [--rotate-token] [--no-qr] [--show-uri]）', 'godra egg --help');
-    return serve(values);
+    const [sub, ...rest] = positionals;
+    if (!SUBCOMMANDS.includes(sub)) throw usage(`egg のコマンドは ${SUBCOMMANDS.join(' / ')} です（godra egg serve で、端末の接続を待ち受けます）`, 'godra egg --help');
+    for (const k of Object.keys(values)) {
+      if (!COMMON.has(k) && !OPTIONS[sub].includes(k)) throw usage(`--${k} は egg ${sub} では使えません`, 'godra egg --help');
+    }
+    if (sub === 'serve') {
+      if (rest.length) throw usage('egg serve に位置引数はありません（godra egg serve [--port N] [--host H] [--token T] [--rotate-token] [--no-qr] [--show-uri] [--pair-file]）', 'godra egg --help');
+      return serve(values);
+    }
+    return control(sub, rest, values);
   },
 };
+
+// ---- 端末（Egg）の操作 ----
+
+const eggSessionOf = (values) => {
+  let project = null;
+  try { project = findProject(); } catch { /* プロジェクトの外 */ }
+  return pickEggSession(values.session, { project });
+};
+const callTimeout = (values) => (values.timeout === undefined ? CALL_TIMEOUT_MS : parseDuration(values.timeout, '--timeout'));
+const need = (rest, n, text) => { if (rest.length !== n) throw usage(text, 'godra egg --help'); return rest; };
+
+async function control(sub, rest, values) {
+  if (sub === 'pair') return pair(rest, values);
+  if (sub === 'push') {
+    if (rest.length > 1) throw usage('egg push [<プロジェクトのパス>] [--name <名前>] [--play] [--scene res://x.tscn]', 'godra egg --help');
+    let projectArg = rest[0];
+    if (projectArg === undefined) projectArg = findProject().dir; // プロジェクトの外なら NO_PROJECT
+    const quiet = !!values.json || process.env.GODRA_FORMAT === 'json';
+    const line = (t) => { if (!quiet) process.stderr.write(`${t}\n`); };
+    const data = await eggPush({
+      projectArg, name: values.name, play: !!values.play, scene: values.scene, session: values.session,
+      timeoutMs: values.timeout === undefined ? DEFAULT_TIMEOUT_MS : parseDuration(values.timeout, '--timeout'),
+      godot: values.godot, preset: values.preset, include: values.include === undefined ? undefined : values.include.split(',').map((x) => x.trim()).filter(Boolean),
+      host: values.host, showUrl: !!values['show-url'], log: line,
+    }, { pickSession: () => eggSessionOf(values) });
+    const text = `pushed ${data.name}（pck ${data.bytes} バイト、sha256 ${data.sha256.slice(0, 12)}…）→ ${data.session.name}${data.played ? '（再生しました）' : ''}`;
+    return { data, text };
+  }
+  const timeoutMs = callTimeout(values);
+  const session = eggSessionOf(values);
+  if (sub === 'play') {
+    const [name] = need(rest, 1, 'egg play <名前> [--scene res://x.tscn]');
+    return eggPlay(session, name, { scene: values.scene, timeoutMs });
+  }
+  if (sub === 'stop') { need(rest, 0, 'egg stop に位置引数はありません'); return eggStop(session, { timeoutMs }); }
+  if (sub === 'ls') { need(rest, 0, 'egg ls に位置引数はありません'); return eggLs(session, { timeoutMs }); }
+  return scenario(session, rest, values, timeoutMs);
+}
+
+async function scenario(session, rest, values, timeoutMs) {
+  const [op, ...args] = rest;
+  const forbid = (...keys) => { for (const k of keys) if (values[k] !== undefined) throw usage(`--${k} は egg scenario ${op} では使えません`, 'godra egg --help'); };
+  switch (op) {
+    case 'ls': need(args, 0, 'egg scenario ls'); forbid('out', 'force', 'name', 'speed', 'project', 'scene'); return scenarioLs(session, { timeoutMs });
+    case 'pull': forbid('name', 'speed', 'project', 'scene'); return scenarioPull(session, need(args, 1, 'egg scenario pull <名前> [--out <ファイル>] [--force]')[0], { out: values.out, force: !!values.force, timeoutMs });
+    case 'push': forbid('out', 'force', 'speed', 'project', 'scene'); return scenarioPush(session, need(args, 1, 'egg scenario push <ファイル> [--name <名前>]')[0], { name: values.name, timeoutMs });
+    case 'rm': forbid('out', 'force', 'name', 'speed', 'project', 'scene'); return scenarioRm(session, need(args, 1, 'egg scenario rm <名前>')[0], { timeoutMs });
+    case 'play': {
+      forbid('out', 'force', 'name', 'project', 'scene');
+      const speed = values.speed === undefined ? 1 : Number(values.speed);
+      if (!Number.isFinite(speed) || speed <= 0 || speed > 100) throw usage(`--speed が読めません: ${values.speed}`, '0 より大きく 100 以下の数（例: 0.5、2）');
+      return scenarioPlay(session, need(args, 1, 'egg scenario play <名前> [--speed 1.0]')[0], { speed, timeoutMs });
+    }
+    case 'record': {
+      forbid('out', 'force', 'name', 'speed');
+      const [what, ...more] = args;
+      if (what === 'start') {
+        const [name] = need(more, 1, 'egg scenario record start <名前> --project <p> --scene <s>');
+        if (!values.project || !values.scene) throw usage('egg scenario record start には --project と --scene が要ります', '例: godra egg scenario record start run1 --project alpha --scene res://main.tscn');
+        return recordStart(session, name, { project: values.project, scene: values.scene, timeoutMs });
+      }
+      if (what === 'stop') { need(more, 0, 'egg scenario record stop'); forbid('project', 'scene'); return recordStop(session, { timeoutMs }); }
+      throw usage('egg scenario record start <名前> --project <p> --scene <s> | record stop', 'godra egg --help');
+    }
+    default: throw usage('egg scenario ls | pull <名前> | push <ファイル> | rm <名前> | play <名前> | record start|stop', 'godra egg --help');
+  }
+}
+
+// ---- AirDrop 用のファイル（.godraegg） ----
+
+async function pair(rest, values) {
+  if (rest.length) throw usage('egg pair に位置引数はありません', 'godra egg pair --file [--out <フォルダ>]');
+  if (!values.file) throw usage('egg pair には --file が要ります（QR は、egg serve が端末に出します）', 'godra egg pair --file [--out <フォルダ>] [--force]');
+  const token = readSavedToken(); // 作らない。無ければ「先に egg serve」
+  let host;
+  let port;
+  if (values.host !== undefined) checkHost(values.host);
+  const explicitPort = values.port === undefined ? undefined : intOf(values.port, '--port', { min: 1, max: 65_535 });
+  let running = null;
+  try { running = eggSessionOf(values); } catch (e) { if (e.code !== 'NO_SESSION' || values.session) throw e; } // 動いていなければ、既定の決め方
+  if (running?.listen) { host = values.host ?? running.listen.host; port = explicitPort ?? running.listen.port; }
+  else { host = pickHost({ host: values.host }).host; port = explicitPort ?? DEFAULT_PORT; }
+  if (isWildcard(host)) throw usage(`待ち受けが全アドレス（${host}）なので、端末に渡すアドレスを決められません`, '--host に、端末から届くこのマシンのアドレス（Tailscale など）を指定してください');
+  const f = createPairFile(pairUri({ host, port, token }), { out: values.out, force: !!values.force });
+  const data = { file: f.file, dir: f.dir, bytes: f.bytes, host, port, temporary: f.temporary }; // 中身（トークン）は出さない
+  const lines = [
+    `ペアリングのファイルを作りました: ${f.file}`,
+    '  AirDrop などで iPhone に送り、Egg で開いてください（接続先とトークンが入ります）',
+    `  中にトークンが入っています（0600）。送り終えたら消してください: ${f.temporary ? `rm -r ${sq(f.dir)}` : `rm ${sq(f.file)}`}`,
+    ...(running ? [] : [`  注意: egg serve が動いていないので、接続先は ${host}:${port}（既定の決め方）にしました。違うときは --host / --port で指定してください`]),
+  ];
+  return { data, text: lines.join('\n') };
+}
 
 async function serve(values) {
   const port = values.port === undefined ? DEFAULT_PORT : intOf(values.port, '--port', { min: 0, max: 65_535 });
@@ -145,10 +279,20 @@ async function serve(values) {
   // ペアリング URI（QR の中身）はトークンを含む。端末への表示と、--json の stdout の 1 行だけに使い、どこにも書かない。
   // 指定されたトークン（--token / GODRA_TOKEN）も入る（画面の文字としては、従来どおり、生成したときだけトークンを出す）
   const uri = pairUri({ host: host.host, port: listenPort, token: tok.token });
+  // AirDrop 用のファイル（--pair-file のときだけ）。0700 の一時フォルダの中に 0600 で作り、どの経路で終わっても（SIGINT / SIGTERM を含む。
+  // 上の合図の処理は、supervisor を止めて、最後の process.exit まで進む）消す。書けなかったときは、注意を 1 行出して続ける
+  let pairFile = null;
+  if (values['pair-file']) {
+    try {
+      pairFile = createServePairFile(uri);
+      process.on('exit', () => { try { pairFile.remove(); } catch { /* 無視 */ } });
+    } catch (e) { notices.push(`--pair-file: ${e.message}`); }
+  }
   if (values.json || process.env.GODRA_FORMAT === 'json') {
     process.stdout.write(`${JSON.stringify({ ok: true, result: {
       id, name, mode: 'egg', url, host: host.host, port: listenPort, hostSource: host.source, tokenSource: tok.source, ...(shown ? { token: shown } : {}), noExec, warnings: notices, pid: child.pid,
       ...(values['no-qr'] ? {} : { pairUri: uri }), // トークンを含む。ログに残さないこと
+      ...(pairFile ? { pairFile: pairFile.file } : {}), // パスだけ（中身はトークンを含む）
     } })}\n`);
   } else {
     const color = !process.env.NO_COLOR && process.env.TERM !== 'dumb';
@@ -156,7 +300,12 @@ async function serve(values) {
       uri, isTTY: !!process.stdout.isTTY, columns: process.stdout.columns, noQr: !!values['no-qr'], showUri: !!values['show-uri'], color,
       wildcard: host.host === '0.0.0.0' || host.host === '::',
     });
-    process.stdout.write(`${[...bannerLines({ url, token: shown, tokenSource: tok.source, tokenFile: tok.file, tokenSaved: !!tok.saved, rotated: rotate, sessionId: id, name, notices }), ...pairing].join('\n')}\n`);
+    const pairFileLines = pairFile ? [
+      `  AirDrop 用のファイル: ${pairFile.file}`,
+      '    iPhone に送り、Egg で開くと、接続先とトークンが入ります（中身はトークンを含みます。この待ち受けを止めると消えます）',
+      ...(host.host === '0.0.0.0' || host.host === '::' ? ['    注意: --host が全アドレス（0.0.0.0 / ::）のままなので、ファイルの接続先は iPhone から届きません。--host にこのマシンのアドレスを指定してください'] : []),
+    ] : [];
+    process.stdout.write(`${[...bannerLines({ url, token: shown, tokenSource: tok.source, tokenFile: tok.file, tokenSaved: !!tok.saved, rotated: rotate, sessionId: id, name, notices }), ...pairing, ...pairFileLines].join('\n')}\n`);
   }
 
   // 前面で待つ。止める合図は、上で登録した処理が supervisor に転送する
