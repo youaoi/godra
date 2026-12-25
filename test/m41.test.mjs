@@ -51,9 +51,9 @@ test('ワークフロー: release.yml は、公開の前にテストを通し、
   assert.match(y, /^ {2}publish:\n {4}needs: test\n/m);
   const top = y.split(/^jobs:/m)[0].replace(/#.*/g, '');
   assert.doesNotMatch(top, /id-token/);
-  assert.match(y, /npm install -g npm@\d+\.\d+\.\d+\b/, 'npm の版は固定する');
+  assert.match(y, /npm install -g --ignore-scripts npm@\d+\.\d+\.\d+\b/, 'npm の版は固定する。更新のスクリプトは走らせない');
   assert.doesNotMatch(y, /npm@latest/);
-  const v = /npm install -g npm@(\d+)\.(\d+)\.(\d+)/.exec(y).slice(1).map(Number);
+  const v = /npm install -g --ignore-scripts npm@(\d+)\.(\d+)\.(\d+)/.exec(y).slice(1).map(Number);
   assert.ok(v[0] > 11 || (v[0] === 11 && (v[1] > 5 || (v[1] === 5 && v[2] >= 1))), '信頼済みパブリッシングは npm 11.5.1 以上');
   assert.match(y, /--tag "\$\{DIST_TAG\}"/);
   const ci = fs.readFileSync(path.join(root, '.github/workflows/ci.yml'), 'utf8');

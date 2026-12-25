@@ -34,9 +34,20 @@ export function residue(proj) {
   return found;
 }
 
+// 状態フォルダの権限と所有者。問題が無ければ null、あれば、その説明
+export function stateDirLoose(dir) {
+  if (process.platform === 'win32') return null;
+  let st;
+  try { st = fs.statSync(dir); } catch { return null; }
+  const problems = [];
+  if (typeof process.getuid === 'function' && st.uid !== process.getuid()) problems.push(`他のユーザー（uid ${st.uid}）の所有です`);
+  if ((st.mode & 0o077) !== 0) problems.push(`権限が緩いです（${(st.mode & 0o777).toString(8).padStart(3, '0')}。グループや他のユーザーが読める可能性があります）`);
+  return problems.length ? `${dir}: ${problems.join('、')}` : null;
+}
+
 export function doctor() {
   const checks = [];
-  const add = (name, ok, detail, hint) => checks.push({ name, ok, detail, ...(hint && !ok ? { hint } : {}) });
+  const add = (name, ok, detail, hint, warn = false) => checks.push({ name, ok, detail, ...(warn ? { warn: true } : {}), ...(hint && (!ok || warn) ? { hint } : {}) });
   add('godra', true, JSON.parse(fs.readFileSync(path.join(packageRoot(), 'package.json'), 'utf8')).version);
   add('node', Number(process.versions.node.split('.')[0]) >= 20, process.version, 'Node 20 以上が必要です');
   try {
@@ -54,6 +65,9 @@ export function doctor() {
   let writable = true;
   try { fs.mkdirSync(sd, { recursive: true, mode: 0o700 }); fs.accessSync(sd, fs.constants.W_OK); } catch { writable = false; }
   add('state dir', writable, sd, '書き込めません（GODRA_HOME で変更できます）');
+  // 状態フォルダに、トークン・exec.log・ログがある。他人が読める権限や、他人の所有は、警告する（止めはしない。doctor の成否にも影響しない）
+  const loose = stateDirLoose(sd);
+  if (loose) add('state perms', true, loose, `chmod 700 ${sd}（他のユーザーが使うフォルダを GODRA_HOME にしていないか、確かめてください）`, true);
   const live = listSessions();
   add('sessions', true, `${live.length} 件起動中`);
   let proj = null;
@@ -67,7 +81,7 @@ export function doctor() {
     add('override.cfg', true, foreign ? 'あなたの override.cfg があります（start には --merge-override が必要）' : '競合なし');
   }
   const ok = checks.every((c) => c.ok);
-  const text = checks.map((c) => `${c.ok ? emerald('ok  ') : amber('NG  ')}${c.name.padEnd(16)}${c.detail}${c.hint ? `\n    hint: ${c.hint}` : ''}`).join('\n');
+  const text = checks.map((c) => `${c.warn ? amber('WARN ') : c.ok ? emerald('ok  ') : amber('NG  ')}${c.name.padEnd(16)}${c.detail}${c.hint ? `\n    hint: ${c.hint}` : ''}`).join('\n');
   return { data: { ok, checks }, text, ok };
 }
 

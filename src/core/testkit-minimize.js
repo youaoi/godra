@@ -1,6 +1,7 @@
 // godra minimize: 落ちるシナリオの steps を、同じ落ち方をする範囲で、できるだけ短くする（ddmin）。
 import fs from 'node:fs';
 import path from 'node:path';
+import crypto from 'node:crypto';
 import { EXIT, GodraError } from './errors.js';
 import { loadScenario, runScenario } from './scenario.js';
 import { findProject } from './project.js';
@@ -122,7 +123,7 @@ export async function minimize(file, { out, runs = 1, maxTests = 200, match, scr
   const logFile = path.join(sessionDir(project.id), 'godot.log');
   const raw = JSON.parse(fs.readFileSync(abs, 'utf8'));
   // 候補は、元と同じフォルダに置く（相対パスと、プロジェクトの場所を変えないため）
-  const tmp = path.join(sc.dir, `.godra-minimize-${process.pid}.json`);
+  const tmp = path.join(sc.dir, `.godra-minimize-${process.pid}-${crypto.randomBytes(6).toString('hex')}.json`);
   const cleanTmp = () => fs.rmSync(tmp, { force: true });
   process.once('exit', cleanTmp);
   const controller = new AbortController();
@@ -135,7 +136,9 @@ export async function minimize(file, { out, runs = 1, maxTests = 200, match, scr
     // スクリプトエラーを探すときは、途中の step が失敗しても最後まで流す
     const keepGoing = target && (target.kind === 'script_error' || target.kind === 'match');
     const steps = indexes.map((i) => (keepGoing ? { argv: sc.steps[i].argv, allowFail: true } : raw.steps[i]));
-    fs.writeFileSync(tmp, JSON.stringify({ godra: 1, name: sc.name, start: sc.start, steps: [...steps, SENTINEL] }), { mode: 0o600 });
+    // 毎回、消してから wx で作る（事前に置かれた symlink を追わない）
+    cleanTmp();
+    fs.writeFileSync(tmp, JSON.stringify({ godra: 1, name: sc.name, start: sc.start, steps: [...steps, SENTINEL] }), { mode: 0o600, flag: 'wx' });
     // ログは消さない（起動中のセッションがあれば、そのセッションのもの）。supervisor は、起動のたびに空から書く
     const r = await runScenario(tmp, { env, noExec, timeoutMs, signal: controller.signal });
     if (controller.signal.aborted) throw new GodraError('ABORTED', '中断しました', { exit: EXIT.GAME });
@@ -183,6 +186,7 @@ export async function minimize(file, { out, runs = 1, maxTests = 200, match, scr
   } finally {
     process.off('SIGINT', onSig);
     process.off('SIGTERM', onSig);
+    process.off('exit', cleanTmp);
     cleanTmp();
   }
 }

@@ -5,12 +5,19 @@
 // 期待する場所:
 //   --data isolated（既定）: そのセッションの隔離データ dataHome(id)（Godot の user:// は、この下の Application Support / .local/share にできる）
 //   --data <パス>:          そのパス（isolatedEnv(パス) と同じ）
-//   --data shared:          実際の Godot のユーザーデータの置き場（macOS: ~/Library/Application Support、Linux: $XDG_DATA_HOME か ~/.local/share、Windows: %APPDATA%）
+//   --data shared:          実際の Godot の user:// の置き場だけ（OS のアプリデータ全体ではない）
+//                             macOS:   ~/Library/Application Support/Godot/app_userdata
+//                             Linux:   $XDG_DATA_HOME（無ければ ~/.local/share）/godot/app_userdata
+//                             Windows: %APPDATA%/Godot/app_userdata
+//                           project.godot が application/config/use_custom_user_dir=true と custom_user_dir_name を持つときは、
+//                           その 1 フォルダ（上の OS のデータ置き場の下）だけを足す
 // 置き場を変えている人（GODRA_USERDIR_ALLOW に、`:` 区切りで絶対パス）は、追加で許せる。
+// どの場合でも、状態フォルダ（GODRA_HOME）の中と、その親は断る（自セッションの dataHome(id) だけは例外）。
+// egg-token・config.json・exec.log などが、ここにあるため。GODRA_USERDIR_ALLOW でも、これは外せない。
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { dataHome } from './paths.js';
+import { dataHome, stateDir } from './paths.js';
 
 export const USERDIR_ALLOW_ENV = 'GODRA_USERDIR_ALLOW';
 
@@ -29,12 +36,47 @@ function realish(p) {
 
 const inside = (dir, root) => dir === root || dir.startsWith(root.endsWith(path.sep) ? root : root + path.sep);
 
-export function allowedRoots({ data, id, env = process.env, home = os.homedir() }) {
+// project.godot の [application] から、user:// の置き場を変える設定（use_custom_user_dir / custom_user_dir_name）を読む。
+// 使わない・名前が不正（空・絶対パス・.. を含む）なら null。無い・読めないときも null
+export function customUserDirName(projectDir) {
+  if (typeof projectDir !== 'string' || projectDir === '') return null;
+  let text;
+  try { text = fs.readFileSync(path.join(projectDir, 'project.godot'), 'utf8'); } catch { return null; }
+  let section = '';
+  let use = false;
+  let name = null;
+  for (const raw of text.split(/\r?\n/)) {
+    const line = raw.trim();
+    const sec = /^\[([^\]]+)\]$/.exec(line);
+    if (sec) { section = sec[1]; continue; }
+    if (section !== 'application') continue;
+    const kv = /^([A-Za-z0-9_/]+)\s*=\s*(.*)$/.exec(line);
+    if (!kv) continue;
+    if (kv[1] === 'config/use_custom_user_dir') use = kv[2].trim() === 'true';
+    else if (kv[1] === 'config/custom_user_dir_name') { const m = /^"((?:[^"\\]|\\.)*)"$/.exec(kv[2].trim()); name = m ? m[1].replace(/\\(.)/g, '$1') : null; }
+  }
+  if (!use || !name) return null;
+  const parts = name.split(/[\\/]+/).filter((x) => x !== '');
+  if (parts.length === 0 || parts.some((x) => x === '.' || x === '..') || path.isAbsolute(name) || /^[A-Za-z]:/.test(name) || name.includes('\0')) return null;
+  return parts.join('/');
+}
+
+// OS ごとの、Godot のデータ置き場（get_data_path）と、既定の user:// の置き場（<データ置き場>/Godot/app_userdata）
+function godotDataBase({ env, home, platform }) {
+  if (platform === 'darwin') return { base: path.join(home, 'Library', 'Application Support'), godotDir: 'Godot' };
+  if (platform === 'win32') return env.APPDATA ? { base: env.APPDATA, godotDir: 'Godot' } : null;
+  return { base: env.XDG_DATA_HOME && path.isAbsolute(env.XDG_DATA_HOME) ? env.XDG_DATA_HOME : path.join(home, '.local', 'share'), godotDir: 'godot' };
+}
+
+export function allowedRoots({ data, id, env = process.env, home = os.homedir(), projectDir, platform = process.platform }) {
   const roots = [];
   if (data === 'shared') {
-    roots.push(path.join(home, 'Library', 'Application Support'), path.join(home, '.local', 'share'));
-    if (env.XDG_DATA_HOME) roots.push(env.XDG_DATA_HOME);
-    if (env.APPDATA) roots.push(env.APPDATA);
+    const b = godotDataBase({ env, home, platform });
+    if (b) {
+      roots.push(path.join(b.base, b.godotDir, 'app_userdata'));
+      const custom = customUserDirName(projectDir);
+      if (custom) roots.push(path.join(b.base, custom));
+    }
   } else if (data === 'isolated' || data === undefined || data === null) {
     roots.push(dataHome(id));
   } else {
@@ -48,5 +90,9 @@ export function allowedRoots({ data, id, env = process.env, home = os.homedir() 
 export function checkUserDir(dir, opts) {
   if (typeof dir !== 'string' || dir === '' || dir.includes('\0') || !path.isAbsolute(dir)) return null;
   const real = realish(dir);
+  // 状態フォルダ（の中と、その親）は、許可の設定にかかわらず断る。自セッションの隔離データだけは通す
+  const state = realish(stateDir());
+  if (inside(state, real)) return null;
+  if (inside(real, state) && !inside(real, realish(dataHome(opts.id)))) return null;
   return allowedRoots(opts).some((root) => inside(real, root)) ? real : null;
 }

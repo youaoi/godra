@@ -27,7 +27,7 @@ export async function prepareGodot(ctx) {
   // --- import（注入より前に）
   const needImport = p.importMode === 'always' || (p.importMode === 'auto' && !fs.existsSync(path.join(p.projectDir, '.godot')));
   if (needImport) {
-    if (p.data === 'isolated') fs.mkdirSync(dataHome(p.id), { recursive: true });
+    if (p.data === 'isolated') fs.mkdirSync(dataHome(p.id), { recursive: true, mode: 0o700 });
     await runImport(ctx.godotPath, p.projectDir, p.data === 'shared' ? process.env : isolatedEnv(p.data === 'isolated' ? dataHome(p.id) : path.resolve(p.data)), path.join(sdir, 'import.log'));
   }
 }
@@ -52,7 +52,7 @@ export function launchGodot(ctx) {
   inject({ projectDir: p.projectDir, bridgeDir: path.join(packageRoot(), 'bridge'), sessionId: p.id, journalFile, mergeOverride: !!p.mergeOverride });
   // 追記モードで開く（ローテーションで空にしたあと、先頭から続けて書けるように）
   for (const f of [logFile, `${logFile}.1`, path.join(sdir, 'log.jsonl'), path.join(sdir, 'log.jsonl.1'), stackFile]) fs.rmSync(f, { force: true });
-  const out = fs.openSync(logFile, 'a');
+  const out = fs.openSync(logFile, 'a', 0o600); // godot.log は、ゲームの出力（秘密を含みうる）なので、自分だけが読める権限で作る
   const display = p.gui
     ? ['--audio-driver', 'Dummy', ...(process.platform === 'darwin' ? ['--display-driver', 'macos'] : []), '--resolution', p.resolution || '960x540', '--position', p.position || '40,40']
     : ['--headless'];

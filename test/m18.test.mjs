@@ -153,7 +153,7 @@ test('godra test: 既定の入力では --jobs 1・JUnit・成果物つきで実
   assert.equal(r.code, 0, r.err);
   const out = outDirOf(r);
   assert.match(out, new RegExp(`^${OUT_BASE.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}/godra\\.[A-Za-z0-9]{6}$`));
-  assert.deepEqual(r.calls, [['godra', 'test', '--jobs', '1', '--junit', `${out}/junit.xml`, '--artifacts', `${out}/artifacts`, '.']]);
+  assert.deepEqual(r.calls, [['godra', 'test', '--jobs', '1', '--junit', `${out}/junit.xml`, '--artifacts', `${out}/artifacts`, '--', '.']]);
   assert.deepEqual(r.outputs, { 'junit-path': `${out}/junit.xml`, 'artifacts-path': `${out}/artifacts` });
   assert.ok(fs.statSync(out).isDirectory());
 });
@@ -168,7 +168,7 @@ test('godra test: 同じジョブで 2 回呼んでも、出力フォルダは�
 
 test('godra test: junit / artifacts を false にすると、引数も出力も付かない', () => {
   const r = runStep(testStep, { inputs: { junit: 'false', artifacts: 'false', jobs: '3', scenarios: 'tests' } });
-  assert.deepEqual(r.calls, [['godra', 'test', '--jobs', '3', 'tests']]);
+  assert.deepEqual(r.calls, [['godra', 'test', '--jobs', '3', '--', 'tests']]);
   assert.deepEqual(r.outputs, {});
 });
 
@@ -178,7 +178,7 @@ test('godra test: グロブはシェルで展開せず、args と scenarios は�
   fs.writeFileSync(path.join(work, 'game', 'tests', 'x', 'a.scenario.json'), '{}');
   const r = runStep(testStep, { cwd: work, inputs: { junit: 'false', artifacts: 'false', 'project-path': 'game', args: '--retries 2  --bail', scenarios: 'tests/**/*.scenario.json\nmore/*.json\n' } });
   assert.equal(r.code, 0, r.err);
-  assert.deepEqual(r.calls, [['godra', 'test', '--jobs', '1', '--retries', '2', '--bail', 'tests/**/*.scenario.json', 'more/*.json']]);
+  assert.deepEqual(r.calls, [['godra', 'test', '--jobs', '1', '--retries', '2', '--bail', '--', 'tests/**/*.scenario.json', 'more/*.json']]);
 });
 
 test('godra test: 引用符で空白を含む値を 1 つの引数にできる。エスケープも効く', () => {
@@ -186,19 +186,19 @@ test('godra test: 引用符で空白を含む値を 1 つの引数にできる�
   const run = (inputs) => runStep(testStep, { inputs: { ...base, ...inputs } });
   let r = run({ scenarios: '"my tests/a.scenario.json" \'other dir/b.json\' plain.json' });
   assert.equal(r.code, 0, r.err);
-  assert.deepEqual(r.calls[0].slice(4), ['my tests/a.scenario.json', 'other dir/b.json', 'plain.json']);
+  assert.deepEqual(r.calls[0].slice(4), ['--', 'my tests/a.scenario.json', 'other dir/b.json', 'plain.json']);
   r = run({ args: '--filter "a  b" --name=x\\ y --q \'it"s\' --e "say \\"hi\\""', scenarios: 'x' });
   assert.equal(r.code, 0, r.err);
-  assert.deepEqual(r.calls[0].slice(4), ['--filter', 'a  b', '--name=x y', '--q', 'it"s', '--e', 'say "hi"', 'x']);
+  assert.deepEqual(r.calls[0].slice(4), ['--filter', 'a  b', '--name=x y', '--q', 'it"s', '--e', 'say "hi"', '--', 'x']);
   // 空の引用符は、空の引数になる。引用符のない空入力は、何も足さない
   r = run({ args: '', scenarios: '"" tail' });
-  assert.deepEqual(r.calls[0].slice(4), ['', 'tail']);
+  assert.deepEqual(r.calls[0].slice(4), ['--', '', 'tail']);
   // 引用符の外のバックスラッシュは、空白・引用符・\\ の直前でだけ効く（それ以外は、そのまま）
   r = run({ scenarios: 'a\\b c\\\\d' });
-  assert.deepEqual(r.calls[0].slice(4), ['a\\b', 'c\\d']);
+  assert.deepEqual(r.calls[0].slice(4), ['--', 'a\\b', 'c\\d']);
   // グロブは展開されず、引用符の中でもそのまま
   r = run({ scenarios: '"tests/**/*.scenario.json"' });
-  assert.deepEqual(r.calls[0].slice(4), ['tests/**/*.scenario.json']);
+  assert.deepEqual(r.calls[0].slice(4), ['--', 'tests/**/*.scenario.json']);
   // 閉じていない引用符は exit 2 で、godra は動かさない
   r = run({ scenarios: '"oops' });
   assert.equal(r.code, 2);

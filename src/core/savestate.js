@@ -71,15 +71,27 @@ export async function saveState(s, name, { force = false, timeoutMs = 30_000 } =
   const dir = dirOf(s.id, name);
   if (fs.existsSync(dir) && !force) throw new GodraError('EXISTS', `セーブ ${name} は既にあります`, { exit: EXIT.CONFLICT, hint: '--force で上書きします' });
   fs.mkdirSync(savesDir(s.id), { recursive: true, mode: 0o700 });
-  const tmp = path.join(savesDir(s.id), `.tmp-${process.pid}`);
+  // 一時フォルダは、予測できない名前で、自分で作る（mkdtemp は 0700）。NAME_RE に合わない（先頭が .）ので、一覧には出ない
+  const tmp = fs.mkdtempSync(path.join(savesDir(s.id), '.tmp-'));
+  let aside = null;
   try {
     const meta = await dumpJournal(s, tmp, timeoutMs);
     fs.writeFileSync(path.join(tmp, 'meta.json'), JSON.stringify(meta), { mode: 0o600 });
-    fs.rmSync(dir, { recursive: true, force: true });
-    fs.renameSync(tmp, dir);
+    // 置き換えは、元のセーブを脇へ寄せてから、新しいものを置く。置けなかったら、元に戻す（途中で失敗しても、元のセーブは失われない）
+    if (fs.existsSync(dir)) {
+      aside = path.join(savesDir(s.id), `.old-${crypto.randomBytes(6).toString('hex')}`);
+      fs.renameSync(dir, aside);
+    }
+    try {
+      fs.renameSync(tmp, dir);
+    } catch (e) {
+      if (aside) { try { fs.renameSync(aside, dir); aside = null; } catch { /* 戻せなければ、脇のものを残す */ } }
+      throw e;
+    }
     return { name, path: dir, ...meta };
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
+    if (aside && fs.existsSync(dir)) fs.rmSync(aside, { recursive: true, force: true });
   }
 }
 

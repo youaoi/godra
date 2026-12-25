@@ -417,7 +417,8 @@ test('起動できない Godot（spawn の失敗）: 想定外の例外として
   const broken = path.join(root, 'broken-godot');
   fs.writeFileSync(broken, '#!/no/such/interpreter\n', { mode: 0o755 });
   const dir = mkProject();
-  const r = await godra(['start', '--godot', broken, '--json'], { cwd: dir });
+  // --import never: import の段階（下の別のテスト）ではなく、本体の起動で spawn が失敗する場合
+  const r = await godra(['start', '--godot', broken, '--import', 'never', '--json'], { cwd: dir });
   assert.equal(r.code, EXIT.DEAD);
   const e = errJson(r);
   assert.equal(e.code, 'DEAD');
@@ -430,6 +431,20 @@ test('起動できない Godot（spawn の失敗）: 想定外の例外として
   for (const f of ['session.json', 'lock', 'journal.json']) assert.equal(exists(path.join(sdirOf(id), f)), false);
   assert.equal(exists(path.join(dir, 'override.cfg')), false);
   assert.equal(exists(path.join(dir, '.godra_bridge')), false);
+});
+
+test('起動できない Godot で import が必要なとき（spawn の失敗）: IMPORT_FAILED で断る（結果が残らない DEAD にしない）', async () => {
+  const broken = path.join(root, 'broken-godot-import');
+  fs.writeFileSync(broken, '#!/no/such/interpreter\n', { mode: 0o755 });
+  const dir = mkProject();
+  const r = await godra(['start', '--godot', broken, '--import', 'always', '--json'], { cwd: dir });
+  assert.equal(r.code, EXIT.DEAD);
+  const e = errJson(r);
+  assert.equal(e.code, 'IMPORT_FAILED');
+  assert.match(e.message, /--import を起動できませんでした/);
+  const id = projectId(dir);
+  for (const f of ['session.json', 'lock', 'journal.json']) assert.equal(exists(path.join(sdirOf(id), f)), false);
+  assert.equal(exists(path.join(dir, 'override.cfg')), false);
 });
 
 test('停止中（drain）: 実行中のコマンドは終わるまで待ち、新しいコマンドは DEAD で断る（ping だけ通る）', async () => {

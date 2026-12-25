@@ -67,11 +67,11 @@ export function createCommands(ctx) {
     userdir_info: async (a) => {
       if (remote) throw Object.assign(new Error('Egg への接続では、userdir は使えません（user:// は端末の側にあり、Mac からは読めません）'), { code: 'WRONG_MODE', exit: EXIT.WRONG_MODE });
       const r = await forward('userdir_info', a);
-      const dir = checkUserDir(r?.dir, { data: p.data, id: p.id });
+      const dir = checkUserDir(r?.dir, { data: p.data, id: p.id, projectDir: p.projectDir });
       if (!dir) {
         throw Object.assign(new Error(`ゲームが返した user:// の場所が、このセッションのデータの場所の外です。走査しません（返された場所: ${peerLabel(typeof r?.dir === 'string' ? r.dir : typeof r?.dir)}）`), {
           code: 'USERDIR_OUTSIDE', exit: EXIT.GAME,
-          hint: `期待する場所: ${p.data === 'shared' ? 'Godot のユーザーデータの置き場（~/Library/Application Support、~/.local/share、$XDG_DATA_HOME）' : p.data && p.data !== 'isolated' ? '--data で指定したフォルダ' : 'このセッションの隔離データ'}の中。置き場を変えているときは、環境変数 GODRA_USERDIR_ALLOW に、許す場所の絶対パスを指定してください（: 区切り）`,
+          hint: `期待する場所: ${p.data === 'shared' ? 'Godot の user:// の置き場（macOS: ~/Library/Application Support/Godot/app_userdata、Linux: $XDG_DATA_HOME か ~/.local/share の godot/app_userdata、Windows: %APPDATA%/Godot/app_userdata。project.godot で user:// の場所を変えているときは、そのフォルダ）' : p.data && p.data !== 'isolated' ? '--data で指定したフォルダ' : 'このセッションの隔離データ'}の中。置き場を変えているときは、環境変数 GODRA_USERDIR_ALLOW に、許す場所の絶対パスを指定してください（: 区切り）`,
         });
       }
       return { ...r, dir };

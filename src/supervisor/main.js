@@ -41,10 +41,17 @@ export async function supervise(arg) {
   const p = typeof arg === 'string' ? JSON.parse(fs.readFileSync(arg, 'utf8')) : arg;
   if (typeof arg === 'string') fs.rmSync(arg, { force: true });
   const ctx = createCtx(p);
-  fs.mkdirSync(ctx.sdir, { recursive: true, mode: 0o700 });
 
-  // --- 二重起動の確認（lock）
-  if (!acquireLock(ctx.lockFile)) {
+  // --- 二重起動の確認（lock）。ここで失敗しても、結果ファイルに理由を残す（残さないと、親の CLI には原因不明の DEAD に見える）
+  let locked;
+  try {
+    fs.mkdirSync(ctx.sdir, { recursive: true, mode: 0o700 });
+    locked = acquireLock(ctx.lockFile);
+  } catch (e) {
+    ctx.fail(e.code ?? 'LOCK_FAILED', `セッションの lock を作れませんでした: ${e.message}`, EXIT.GAME, `状態フォルダ（${path.dirname(path.dirname(ctx.sdir))}）に書き込めるか、確かめてください`);
+    process.exit(0);
+  }
+  if (!locked) {
     ctx.fail('ALREADY_RUNNING', `${p.name} は既に起動しています`, EXIT.CONFLICT, '再起動するには godra start --restart');
     process.exit(0);
   }
