@@ -235,9 +235,20 @@ test('MCP: node の tool は exec の権限があるときだけ、ほかは使�
     child.stdout.on('data', (d) => { out += d; });
     child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-03-26', capabilities: {}, clientInfo: { name: 't', version: '0' } } })}\n`);
     child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'tools/list' })}\n`);
-    for (let i = 0; i < 200 && !out.includes('"id":2'); i++) await sleep(50);
+    // 応答は 1 行の JSON。tools/list の応答は大きく、パイプで何回かに分かれて届く。"id":2 の文字が見えた時点で読むと、行が途中までで、JSON.parse が落ちた。
+    // 改行まで届いた完全な行だけを読み（末尾の、改行で終わっていない部分は捨てる）、id 2 の応答が読めるまで待つ
+    const reply = () => {
+      for (const l of out.split('\n').slice(0, -1)) {
+        if (!l) continue;
+        try { const m = JSON.parse(l); if (m.id === 2) return m; } catch { /* 読めない行は飛ばす */ }
+      }
+      return null;
+    };
+    let m = null;
+    for (let i = 0; i < 400 && !(m = reply()); i++) await sleep(50);
     child.kill();
-    return out.split('\n').filter(Boolean).map((l) => JSON.parse(l)).find((m) => m.id === 2).result.tools.map((t) => t.name);
+    assert.ok(m, `tools/list の応答が来ませんでした（受け取った文字: ${out.length}）`);
+    return m.result.tools.map((t) => t.name);
   };
   const mine = ['godra_profile', 'godra_leaks', 'godra_hang_check', 'godra_log_query', 'godra_bundle'];
   const normal = await list({});

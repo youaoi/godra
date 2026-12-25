@@ -73,8 +73,11 @@ test('予期しない例外では、理由を残して片付ける（墓標 SUPE
 
 test('ゲームが自分で pause しても、step が居座らない（STEP_INTERRUPTED / STEP_TIMEOUT）。時間は凍結に戻る', () => {
   assert.equal(godra(['start', '--frozen']).code, 0);
-  // 50 フレーム後にゲーム自身が pause する
-  const script = 'var t = tree.create_timer(0.05)\nt.timeout.connect(func(): tree.paused = true)\nreturn 1';
+  // step が動き出してから 5 フレーム後に、ゲーム自身が pause する。
+  // 以前は create_timer(0.05) だった。凍結中は 10 fps で、タイマー（process_always）は凍結中も進むので、exec から step までに 0.3 秒ほどかかる（負荷で起きる）と、
+  // 凍結中のうちに発火してしまい（すでに paused なので何も起きず）、step が最後まで走って、このテストが落ちた。
+  // process_frame を「凍結していないフレームだけ」数える形にして、step を始めるまでの待ち時間に依存しないようにする。
+  const script = 'var n = [0]\ntree.process_frame.connect(func(): n[0] += int(not tree.paused); tree.paused = tree.paused or n[0] >= 5)\nreturn 1';
   assert.equal(godra(['exec', script]).code, 0);
   const r = godra(['step', '100', '--timeout', '6s']);
   assert.equal(r.code, 1, r.out + r.err);
