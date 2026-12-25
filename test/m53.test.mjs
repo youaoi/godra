@@ -28,6 +28,9 @@ import { loadOrCreateId } from '../src/core/egg-id.js';
 import { exportPack, presetText } from '../src/core/egg-pack.js';
 import { readScenarioFile } from '../src/core/egg-ops.js';
 import { runImport } from '../src/core/godot.js';
+import { acquireGate, scaled } from './helpers/gate.mjs';
+
+await acquireGate();
 
 const BIN = path.resolve('bin/godra.js');
 const posix = process.platform !== 'win32';
@@ -40,7 +43,7 @@ const baseEnv = { ...process.env, GODRA_HOME: state, TMPDIR: tmp, NO_COLOR: '1' 
 for (const k of Object.keys(baseEnv)) if (k.startsWith('GODRA_') && k !== 'GODRA_HOME') delete baseEnv[k]; // 親の GODRA_* を持ち込まない
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 async function until(fn, { ms = 20_000, step = 50, what = '条件' } = {}) {
-  const end = Date.now() + ms;
+  const end = Date.now() + scaled(ms); // 負荷が高いときは、期限を延ばす（test/helpers/gate.mjs）
   let last;
   for (;;) {
     try { last = await fn(); if (last) return last; } catch (e) { last = e; }

@@ -12,6 +12,9 @@ import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { findGodot } from '../src/core/godot.js';
 import { ctlRequest } from '../src/core/ctl.js';
+import { acquireGate } from './helpers/gate.mjs';
+
+await acquireGate();
 
 const BIN = path.resolve('bin/godra.js');
 let godotPath = null;

@@ -5,6 +5,9 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawnSync, execFileSync } from 'node:child_process';
+import { acquireGate } from './helpers/gate.mjs';
+
+await acquireGate();
 
 const BIN = path.resolve('bin/godra.js');
 const FIXTURE = path.resolve('test/fixtures/watch');

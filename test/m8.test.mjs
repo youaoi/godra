@@ -7,6 +7,9 @@ import path from 'node:path';
 import dgram from 'node:dgram';
 import net from 'node:net';
 import { spawnSync, execFileSync } from 'node:child_process';
+import { acquireGate, scaled } from './helpers/gate.mjs';
+
+await acquireGate();
 
 const BIN = path.resolve('bin/godra.js');
 const FIXTURE = path.resolve('test/fixtures/counter');
@@ -20,6 +23,7 @@ const godra = (args, cwd = A, extra = {}) => {
   return { code: r.status, out: r.stdout.trim(), err: r.stderr.trim() };
 };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const secs = (ms) => `${Math.ceil(scaled(ms) / 1000)}s`; // --timeout に渡す秒。負荷が高いときは延びる
 const info = () => JSON.parse(godra(['ps', '--json']).out).result.find((s) => s.project === fs.realpathSync(A));
 
 before(() => {
@@ -41,7 +45,7 @@ test('制御ソケットに JSON の null / 配列 / 数値を送っても super
       c.on('error', resolve);
     });
   }
-  await sleep(300);
+  await sleep(scaled(300));
   assert.equal(godra(['exec', '1 + 1']).out, '2', 'supervisor が生きている');
 });
 
@@ -60,7 +64,7 @@ test('UDP の心拍と、認証前の WebSocket に null などを送っても s
     ws.on('open', () => { ws.send('null'); ws.send('[1]'); setTimeout(() => { ws.terminate(); resolve(); }, 300); });
     ws.on('error', resolve);
   });
-  await sleep(500);
+  await sleep(scaled(500));
   assert.equal(godra(['exec', '1 + 1']).out, '2', 'supervisor が生きている');
 });
 
@@ -79,7 +83,7 @@ test('ゲームが自分で pause しても、step が居座らない（STEP_INT
   // process_frame を「凍結していないフレームだけ」数える形にして、step を始めるまでの待ち時間に依存しないようにする。
   const script = 'var n = [0]\ntree.process_frame.connect(func(): n[0] += int(not tree.paused); tree.paused = tree.paused or n[0] >= 5)\nreturn 1';
   assert.equal(godra(['exec', script]).code, 0);
-  const r = godra(['step', '100', '--timeout', '6s']);
+  const r = godra(['step', '100', '--timeout', secs(6000)]);
   assert.equal(r.code, 1, r.out + r.err);
   assert.match(r.err, /STEP_INTERRUPTED|STEP_TIMEOUT/);
   // その後も step / freeze が STEP_BUSY にならない

@@ -7,6 +7,9 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { spawn, spawnSync, execFileSync } from 'node:child_process';
 import { inject, escapeGlob } from '../src/core/inject.js';
+import { acquireGate } from './helpers/gate.mjs';
+
+await acquireGate();
 
 const skipGui = process.env.GODRA_SKIP_GUI === '1' ? 'GODRA_SKIP_GUI=1' : false;
 const BIN = path.resolve('bin/godra.js');

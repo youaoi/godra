@@ -13,6 +13,9 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
+import { acquireGate } from './helpers/gate.mjs';
+
+await acquireGate();
 
 const root = path.resolve('.');
 const home = fs.mkdtempSync(path.join(os.tmpdir(), 'godra-m44-'));

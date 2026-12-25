@@ -8,6 +8,9 @@ import { spawn, spawnSync, execFileSync } from 'node:child_process';
 import { encodeGif } from '../src/core/shotkit-gif.js';
 import { decodePng } from '../src/core/png.js';
 import { splitStep, shotOutput } from '../src/core/shotkit-run.js';
+import { acquireGate } from './helpers/gate.mjs';
+
+await acquireGate();
 
 const skipGui = process.env.GODRA_SKIP_GUI === '1' ? 'GODRA_SKIP_GUI=1' : false;
 const BIN = path.resolve('bin/godra.js');

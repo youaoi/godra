@@ -5,6 +5,10 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawnSync, execFileSync } from 'node:child_process';
+import { sleepSync } from '../src/core/time.js';
+import { acquireGate, scaled } from './helpers/gate.mjs';
+
+await acquireGate();
 
 const BIN = path.resolve('bin/godra.js');
 const FIXTURE = path.resolve('test/fixtures/determinism');
@@ -383,6 +387,17 @@ test('restore: 直接送る SubViewport への入力も、パスで引き直し�
 // ---- ネットワーク ------------------------------------------------------------
 
 const N = 'var n = get_tree().current_scene;';
+// ENet のつなぎ合わせは実時間で進む（step のフレーム数だけでは決まらない）。固定のフレーム数で待たず、つながるまで step を足す（期限は負荷で延びる）
+const stepUntilConnected = (frames, args = []) => {
+  ok(['step', String(frames)]);
+  const end = Date.now() + scaled(20_000);
+  for (;;) {
+    const r = json(['net', ...args]);
+    if (r.status === 'connected' || Date.now() > end) return r;
+    sleepSync(100);
+    ok(['step', '10']);
+  }
+};
 const C = ['--path', '/root/Net/C'];
 const got = () => exec(`${N} return n.get_node("S").got`);
 const send = (kind, n) => exec(`${N} n.get_node("S").got.clear(); return n.send("${kind}", ${n})`);
@@ -391,8 +406,7 @@ test('net: 接続の前に入れた遅延・欠落・遮断・切断が、ENet �
   start(['--frozen', '--scene', 'res://net.tscn']);
   assert.equal(json(['net', 'set', '--latency', '200ms', ...C]).state, 'waiting');
   exec(`${N} return n.open()`);
-  ok(['step', '30']);
-  let r = json(['net', ...C]);
+  let r = stepUntilConnected(30, C);
   assert.deepEqual([r.state, r.status, r.peer, r.peers], ['wrapped', 'connected', 'ENetMultiplayerPeer', [1]]);
   let f = send('rel', 3);
   ok(['step', '40']);
@@ -444,8 +458,7 @@ n.get_node("S").multiplayer.multiplayer_peer = s
 var c := ENetMultiplayerPeer.new()
 c.create_client("127.0.0.1", port)
 get_tree().get_multiplayer().multiplayer_peer = c`);
-  ok(['step', '30']);
-  assert.equal(json(['net']).status, 'connected');
+  assert.equal(stepUntilConnected(30).status, 'connected');
   const r = json(['net', 'set', '--latency', '100ms']);
   assert.deepEqual([r.state, r.latencyMs], ['wrapped', 100]);
 });

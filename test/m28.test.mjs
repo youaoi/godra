@@ -7,6 +7,9 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { decodeAny, decodePacket, displayValue, objectIds } from '../src/core/debug-variant.js';
 import { encodeVariant } from '../src/core/testkit-debugger.js';
+import { acquireGate, scaled } from './helpers/gate.mjs';
+
+await acquireGate();
 
 const BIN = path.resolve('bin/godra.js');
 const FIXTURE = path.resolve('test/fixtures/debug');
@@ -34,7 +37,7 @@ const M = 'var m = get_tree().current_scene\n';
 const lineOf = (text, file = 'main.gd') => fs.readFileSync(path.join(FIXTURE, file), 'utf8').split('\n').findIndex((l) => l.includes(text)) + 1;
 const at = (text, file = 'main.gd') => `res://${file}:${lineOf(text, file)}`;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-const until = async (fn, ms = 10_000) => { for (const t = Date.now(); Date.now() - t < ms; await sleep(100)) { if (fn()) return true; } return false; };
+const until = async (fn, ms = 10_000) => { for (const t = Date.now(); Date.now() - t < scaled(ms); await sleep(100)) { if (fn()) return true; } return false; };
 const statusOf = () => json(['ps'])[0]?.status;
 const vars = (r, scope) => Object.fromEntries(r.vars.filter((v) => v.scope === scope).map((v) => [v.name, v.value]));
 const mine = () => spawnSync('ps', ['-axww', '-o', 'pid=,command='], { encoding: 'utf8' }).stdout.split('\n').filter((l) => l.includes(root) || (l.includes('debug __serve') && l.includes(id())));

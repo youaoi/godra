@@ -24,6 +24,9 @@ import {
 import { USERDIR_ALLOW_ENV, allowedRoots, checkUserDir } from '../src/core/userdir-guard.js';
 import { dataHome } from '../src/core/paths.js';
 import { capture } from '../src/core/shotkit.js';
+import { acquireGate, scaled } from './helpers/gate.mjs';
+
+await acquireGate();
 
 const BIN = path.resolve('bin/godra.js');
 let godotPath = null;
@@ -41,7 +44,7 @@ const freePort = () => new Promise((resolve) => {
   s.listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => resolve(port)); });
 });
 async function until(fn, { ms = 20_000, step = 100, what = '条件' } = {}) {
-  const end = Date.now() + ms;
+  const end = Date.now() + scaled(ms); // 負荷が高いときは、期限を延ばす（test/helpers/gate.mjs）
   let last;
   for (;;) {
     try { last = await fn(); if (last) return last; } catch (e) { last = e; }

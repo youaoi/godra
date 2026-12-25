@@ -5,6 +5,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync, execFileSync } from 'node:child_process';
 import { releaseMeta } from '../scripts/release-meta.mjs';
+import { acquireGate } from './helpers/gate.mjs';
+
+await acquireGate();
 
 const root = path.resolve('.');
 const pkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));

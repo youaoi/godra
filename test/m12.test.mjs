@@ -10,6 +10,9 @@ import { spawn, spawnSync, execFileSync } from 'node:child_process';
 import { decodePng, encodePng, PngError } from '../src/core/png.js';
 import { compareImages, parseMask } from '../src/core/imgdiff.js';
 import { finishCompare, readCompareOptions } from '../src/core/shotcompare.js';
+import { acquireGate } from './helpers/gate.mjs';
+
+await acquireGate();
 
 const BIN = path.resolve('bin/godra.js');
 const FIXTURE = path.resolve('test/fixtures/expect');

@@ -42,8 +42,8 @@
     "NOTICE"
   ],
   "scripts": {
-    "test": "node --test --test-concurrency=3 test/*.test.mjs",
-    "test:fast": "GODRA_SKIP_GUI=1 node --test --test-concurrency=3 test/*.test.mjs"
+    "test": "node scripts/test.mjs --test-concurrency=3 test/*.test.mjs",
+    "test:fast": "GODRA_SKIP_GUI=1 node scripts/test.mjs --test-concurrency=3 test/*.test.mjs"
   },
   "dependencies": {
     "ws": "8.23.4"

@@ -16,6 +16,9 @@ import { spawn, spawnSync } from 'node:child_process';
 import { WebSocketServer } from 'ws';
 import { findGodot, isolatedEnv } from '../src/core/godot.js';
 import { inject, retract } from '../src/core/inject.js';
+import { acquireGate } from './helpers/gate.mjs';
+
+await acquireGate();
 
 let godotPath = null;
 try { godotPath = findGodot(); } catch { /* 見つからなければ Godot を使うテストは skip */ }

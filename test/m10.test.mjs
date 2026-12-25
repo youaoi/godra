@@ -5,6 +5,9 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawnSync, execFileSync } from 'node:child_process';
+import { acquireGate } from './helpers/gate.mjs';
+
+await acquireGate();
 
 const BIN = path.resolve('bin/godra.js');
 // 画面座標 → ウィンドウ座標の換算を試すので、小さいウィンドウ（拡大縮小が効く）で起動する。headless の既定は、プロジェクトの基準サイズ

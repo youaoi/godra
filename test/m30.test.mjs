@@ -7,6 +7,9 @@ import path from 'node:path';
 import { spawnSync, execFileSync } from 'node:child_process';
 import { parseToml } from '../src/core/dx-toml.js';
 import { findGodot } from '../src/core/godot.js';
+import { acquireGate } from './helpers/gate.mjs';
+
+await acquireGate();
 
 const BIN = path.resolve('bin/godra.js');
 const FIXTURE = path.resolve('test/fixtures/dx');

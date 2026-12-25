@@ -6,6 +6,9 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { execFileSync, spawn } from 'node:child_process';
+import { acquireGate } from './helpers/gate.mjs';
+
+await acquireGate();
 
 const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'godra-m48-')));
 const home = path.join(root, 'home');

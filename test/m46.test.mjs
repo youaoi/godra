@@ -21,6 +21,9 @@ import {
 } from '../src/core/egg-serve.js';
 import { pushHostOf } from '../src/core/egg-push.js';
 import { listSessions } from '../src/core/session.js';
+import { acquireGate, scaled } from './helpers/gate.mjs';
+
+await acquireGate();
 
 const BIN = path.resolve('bin/godra.js');
 const posix = process.platform !== 'win32';
@@ -36,7 +39,7 @@ const baseEnv = { ...process.env, GODRA_HOME: state, TMPDIR: tmp, NO_COLOR: '1' 
 for (const k of Object.keys(baseEnv)) if (k.startsWith('GODRA_') && k !== 'GODRA_HOME') delete baseEnv[k];
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 async function until(fn, { ms = 20_000, step = 50, what = '条件' } = {}) {
-  const end = Date.now() + ms;
+  const end = Date.now() + scaled(ms); // 負荷が高いときは、期限を延ばす（test/helpers/gate.mjs）
   let last;
   for (;;) {
     try { last = await fn(); if (last) return last; } catch (e) { last = e; }
@@ -488,13 +491,13 @@ function eggClient(url, token, { localAddress } = {}) {
 }
 async function connectEgg(url, token, opts) {
   const c = eggClient(url, token, opts);
-  await Promise.race([new Promise((res) => c.ws.once('open', res)), c.closed, sleep(5000)]);
+  await Promise.race([new Promise((res) => c.ws.once('open', res)), c.closed, sleep(scaled(5000))]);
   return c;
 }
 // 間違ったトークンで 1 回つないで、閉じられたコードを返す
 async function wrongOnce(url, opts) {
   const c = eggClient(url, 'wrong-token-'.repeat(4), opts);
-  return Promise.race([c.closed, sleep(5000).then(() => 'timeout')]);
+  return Promise.race([c.closed, sleep(scaled(5000)).then(() => 'timeout')]);
 }
 // 生の TCP を開けておく（hello を送らない = 認証前の枠を 1 つ使う）
 async function rawHold(port, host, { localAddress } = {}) {
@@ -511,7 +514,7 @@ async function rawHold(port, host, { localAddress } = {}) {
 // 断られた数が expected に達するまで待ち（条件を待つ形。上限 5 秒より前に戻る）、そのあと少し待って、それ以上は断られないことも確かめる（認証前の 5 秒の期限より短い）
 async function closedCount(conns, expected) {
   await until(() => conns.filter((c) => c.closed).length >= expected, { ms: 4000, step: 20, what: `${expected} 本が断られること` }).catch(() => {});
-  await sleep(300);
+  await sleep(scaled(300));
   return conns.filter((c) => c.closed).length;
 }
 // 枠が戻るのを待つ: 持っていた接続を destroy しても、サーバーが close を処理して枠を戻すまでは、新しい接続は断られる（hello の前に閉じられる）。
@@ -648,7 +651,7 @@ test('認証前の接続の枠（全体 16）は、アドレスをまたいで�
     // 枠が戻れば、また通る（認証に進める。固定の sleep ではなく、戻るまで待つ）
     await waitSlotBack(urlFor('::1', s.port));
     const z = await rawHold(s.port, '::1');
-    await sleep(300);
+    await sleep(scaled(300));
     assert.equal(z.closed, false);
     z.sock.destroy();
   } finally { for (const h of held) h.sock.destroy(); await s.stop(); }
@@ -680,7 +683,7 @@ test('LAN のアドレスと 127.0.0.1 の両方: 同じ相手（IP）の枠と�
     assert.equal(await wrongOnce(urlA, from), 4429, '一方（127.0.0.1 側）でも拒否中');
     assert.equal(await wrongOnce(urlB, from), 4429, '他方（LAN 側）でも拒否中');
     const good = await connectEgg(urlB, s.token, from);
-    assert.equal(await Promise.race([good.closed, sleep(3000).then(() => 'open')]), 4429, '正しいトークンでも、拒否中は通らない');
+    assert.equal(await Promise.race([good.closed, sleep(scaled(3000)).then(() => 'open')]), 4429, '正しいトークンでも、拒否中は通らない');
   } finally { for (const h of held) h.sock.destroy(); await s.stop(); }
 });
 
