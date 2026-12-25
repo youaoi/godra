@@ -21,7 +21,8 @@ import { isWildcard, serveOnce } from '../src/core/egg-http.js';
 import { buildFarm, checkName, exportPack, nameFrom, presetText, sha256File } from '../src/core/egg-pack.js';
 import { execLogArgs, pickEggSession } from '../src/core/egg-call.js';
 import { MAX_BYTES, createServePairFile, sweepStale, writePairFile } from '../src/core/egg-pairfile.js';
-import { pairUri } from '../src/core/egg-serve.js';
+import { pairName, pairUri } from '../src/core/egg-serve.js';
+import { displayName } from '../src/core/egg-bonjour.js';
 import { ctlRequest } from '../src/core/ctl.js';
 
 const BIN = path.resolve('bin/godra.js');
@@ -910,7 +911,9 @@ async function primeToken() {
   assert.ok(fs.existsSync(path.join(state, 'egg-token')));
 }
 
-const PAIR_RE = /^godra-egg:\/\/pair\?host=[^&\s]+&token=[0-9a-f]{64}$/;
+const PAIR_RE = /^godra-egg:\/\/pair\?host=[^&\s]+&token=[0-9a-f]{64}(&name=[^&\s]+)?(&id=[0-9a-f]{32})?$/;
+// egg serve / egg pair が URI に載せる name と id（M50 が詳しく確かめる）
+const extras = () => ({ name: pairName(displayName()), id: fs.readFileSync(path.join(state, 'egg-id'), 'utf8').trim() });
 
 test('.godraegg（単体）: 1 行・改行なし・4096 バイト以内・0600 / 0700。既存は --force なしで上書きしない。長すぎ・改行つきは断る。残骸の掃除', { skip: !posix && 'POSIX の権限' }, () => {
   const uri = pairUri({ host: '127.0.0.1', port: 47600, token: 'a'.repeat(64) });
@@ -964,7 +967,7 @@ test('egg serve --pair-file: 一時フォルダに 0600 で作る。中身は QR
     assert.ok(file.startsWith(`${tmp}${path.sep}godra-egg-pair-`));
     const body = fs.readFileSync(file, 'utf8');
     assert.match(body, PAIR_RE);
-    assert.equal(body, pairUri({ host: '127.0.0.1', port: s.port, token: s.token }), 'QR と同じ組み立て（pairUri）');
+    assert.equal(body, pairUri({ host: '127.0.0.1', port: s.port, token: s.token, ...extras() }), 'QR と同じ組み立て（pairUri）');
     assert.ok(!body.includes('\n'));
     assert.ok(Buffer.byteLength(body) <= 4096);
     assert.equal(mode(file), 0o600);
@@ -1034,7 +1037,7 @@ test('egg pair --file: 保存済みのトークンで、新しい一時フォル
     assert.ok(m, r.out);
     const file = m[1];
     assert.ok(path.basename(path.dirname(file)).startsWith('godra-egg-pairfile-'));
-    assert.equal(fs.readFileSync(file, 'utf8'), pairUri({ host: '127.0.0.1', port: s.port, token: s.token }));
+    assert.equal(fs.readFileSync(file, 'utf8'), pairUri({ host: '127.0.0.1', port: s.port, token: s.token, ...extras() }));
     assert.equal(mode(file), 0o600);
     assert.equal(mode(path.dirname(file)), 0o700);
     assert.ok(!(r.out + r.err).includes(s.token) && !(r.out + r.err).includes('godra-egg://'), '画面に中身は出ない');
@@ -1063,7 +1066,7 @@ test('egg pair --file: 保存済みのトークンで、新しい一時フォル
     const after = await godra(['egg', 'pair', '--file', '--host', '127.0.0.1', '--port', '47601', '--out', path.join(root, 'airdrop2')]);
     assert.equal(after.code, 0, after.err);
     assert.match(after.out, /egg serve が動いていない/);
-    assert.equal(fs.readFileSync(path.join(root, 'airdrop2', 'godra-egg.godraegg'), 'utf8'), pairUri({ host: '127.0.0.1', port: 47601, token: s.token }));
+    assert.equal(fs.readFileSync(path.join(root, 'airdrop2', 'godra-egg.godraegg'), 'utf8'), pairUri({ host: '127.0.0.1', port: 47601, token: s.token, ...extras() }));
     assert.equal((await godra(['egg', 'pair', '--file', '--host', '0.0.0.0', '--out', path.join(root, 'airdrop3')])).code, 2, '全アドレスは接続先にならない');
   } finally { await s.stop(); }
   for (const d of listTmp(/^godra-egg-pairfile-/)) fs.rmSync(path.join(tmp, d), { recursive: true, force: true });

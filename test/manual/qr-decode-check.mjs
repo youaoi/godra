@@ -28,6 +28,9 @@ const cases = {
   tailscale64: pairUri({ host: '100.101.102.103', port: 47600, token: hex(64) }),
   ipv6: pairUri({ host: 'fe80::1', port: 47600, token: hex(64) }),
   hostname: pairUri({ host: 'mac-mini.tail1234.ts.net', port: 47600, token: hex(64) }),
+  nameId: pairUri({ host: '100.101.102.103', port: 47600, token: hex(64), name: 'Yuki-MacBook-Pro', id: '0123456789abcdef0123456789abcdef' }),
+  nameJa: pairUri({ host: '100.101.102.103', port: 47600, token: hex(64), name: 'あおいのMac', id: '0123456789abcdef0123456789abcdef' }),
+  nameMax: pairUri({ host: '100.101.102.103', port: 47600, token: hex(64), name: 'x'.repeat(40), id: '0123456789abcdef0123456789abcdef' }), // 実際には、QR に入りきらないときは name を外す（pairQrFallbacks）
   token128: pairUri({ host: '100.101.102.103', port: 47600, token: 'Zz9-_.~!'.repeat(16) }),
   japanese: `godra-egg://pair?host=${encodeURIComponent('マック:47600')}&token=${encodeURIComponent('日本語のトークン-0123456789abcdef')}`,
 };

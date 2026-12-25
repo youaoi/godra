@@ -3,7 +3,7 @@
 iPhone の Godot が **Mac へ逆接続してくる**のを待ち受けるモードです。Godot は起動せず、WebSocket のサーバーだけを立てます。つながったあとは、ふつうのセッション（`godra ps` に出る、`-s` で指定できる、ctl ソケットがある）として、`state` / `exec` / `input` / `step` / `freeze` などが使えます。
 
 ```
-godra egg serve [--port 47600] [--host <addr>] [--token <T>] [--rotate-token] [--no-exec | --allow-exec] [--no-qr] [--show-uri] [--pair-file] [--bonjour | --no-bonjour] [--lan] [--qr-host tailscale|lan|<addr>] [--json]
+godra egg serve [--port 47600] [--host <addr>] [--token <T>] [--rotate-token] [--no-exec | --allow-exec] [--no-qr] [--show-uri] [--pair-file] [--no-pair-name] [--bonjour | --no-bonjour] [--lan] [--qr-host tailscale|lan|<addr>] [--json]
 ```
 
 前面で動きます。**Ctrl-C**、または別の端末から **`godra stop`**（プロジェクトの外で起動したときは `-s <id|名前>`）で止まります。
@@ -51,6 +51,23 @@ QR の中身は、次のペアリング URI です。`host`（`<アドレス>:<�
 godra-egg://pair?host=100.101.102.103%3A47600&token=<トークン>
 godra-egg://pair?host=%5Bfe80%3A%3A1%5D%3A47600&token=<トークン>      （IPv6: [fe80::1]:47600）
 ```
+
+`name`（Mac の名前）と `id`（この Mac の ID）も、**省略可**の項目として続きます（古い Egg は無視します）。
+
+```
+godra-egg://pair?host=100.101.102.103%3A47600&token=<トークン>&name=<Mac の名前>&id=<32 文字の hex>
+```
+
+| 項目 | 内容 |
+|---|---|
+| `name` | Mac の名前。**Bonjour の TXT の `name` と同じ値**（`os.hostname()` から `.local` と制御文字を除いたもの）です。URI には **60 文字（コードポイント）まで**。制御文字は除き、切るときはサロゲートペア（絵文字）や日本語を途中で壊しません。空になったら `name` を付けません。`encodeURIComponent` で URL エンコードします（`&` `=` `#` `%` 空白を含んでも壊れません） |
+| `id` | この Mac の ID。**Bonjour の TXT の `id` と同じ値**（`<GODRA_HOME>/egg-id` の、32 文字の小文字の hex。無ければ作ります）。Egg が同じ Mac を見分けて、アドレスの一覧に足すためだけに使います。作れない・読めないときは、`id` を付けずに URI を作ります（`warnings` に 1 行。QR などは止めません） |
+
+- **どちらも表示用・識別用で、認証には使いません**。トークンと違い、秘密ではありません。
+- `--no-pair-name`（または環境変数 `GODRA_EGG_PAIR_NAME=0`）で、**`name` だけ**を外します（既定は載せる）。`id` はランダムな値で、ホスト名のような個人の情報を含まないので、外しません。環境変数は `0` / `1`（`false` / `true`、`off` / `on` も可）。**フラグが優先**です。読めない値は、起動前に `USAGE`。`godra.toml` からは変えられません。`egg pair --file` にも同じフラグと環境変数が効きます。
+- **`--no-bonjour` とは独立**です。Bonjour の広告をしなくても、URI を作る（QR / `--show-uri` / `--json` / `.godraegg` を使う）ときは `name` を載せます。URI は、利用者がそれらを使ったときだけ作られ、画面・`--json`・ファイルのほかには出ません。名前（ホスト名）を URI に載せたくないときは、`--no-pair-name` を付けてください。
+- `name` / `id` を載せる場所は、すべて同じです（`src/core/egg-serve.js` の `pairUri` の 1 か所）: QR、`--show-uri`、`--json` の `result.pairUri`、`.godraegg`。
+- **QR だけ、入りきらないときに外します**: QR の容量は 213 バイトまでなので、長い名前（日本語は 1 文字が約 9 文字に膨らみます）やトークンで入りきらないときは、`name`、それでも入らなければ `id` の順に外した URI で QR を描き、「Mac の名前（name）を QR に載せませんでした」と 1 行出します。`--show-uri` の URI と `.godraegg` は、容量の上限がないので、完全な形のままです。
 
 アドレスは、起動時に表示する待ち受けアドレスと同じです（`--host` が `0.0.0.0` / `::` のままだと、iPhone から届くアドレスではないので、注意を出します）。
 
@@ -121,7 +138,7 @@ godra-egg://pair?host=%5Bfe80%3A%3A1%5D%3A47600&token=<トークン>      （IPv
 
 - **トークンは入れません**（TXT は LAN の誰にでも読めます）。つなぐには、これまでどおり、QR / `.godraegg` / 手入力でトークンを渡します。
 - **`id`** は、初回に乱数 16 バイトを hex にして `<GODRA_HOME>/egg-id` に **0600** で原子的に保存し、以降は同じ値を使います（秘密ではありません。Egg が「前に見た Mac」を見分けるためのものです）。壊れている・形が違う・他のユーザーが書き換えられる権限・シンボリックリンクのときは、警告を 1 行出して作り直します（Egg からは別の Mac に見えます）。
-- 広告を始めるまでは、`egg-id` を作りません（広告しないときは、作りません）。
+- 同じ ID を、ペアリング URI の `id=` にも載せます（上の「QR コード（ペアリング）」）。そのため、`egg serve` / `egg pair --file` は、広告しなくても、URI を作るときに `egg-id` を作ります（作れなければ `id` なしで続けます）。
 
 ### 広告するかどうか
 
@@ -544,7 +561,7 @@ godra egg push ~/games/mygame --play
 
 QR の代わりに、ペアリング情報を**ファイルで iPhone に送る**方法です（AirDrop など）。Egg が `.godraegg` を開くと、接続先とトークンが入ります。
 
-- 中身は、QR と同じペアリング URI（`godra-egg://pair?host=…&token=…`）の **1 行**です（UTF-8、改行なし、4096 バイト以内）。拡張子は `.godraegg`、名前は `godra-egg.godraegg` です。**トークンを含む秘密**です。
+- 中身は、QR と同じペアリング URI（`godra-egg://pair?host=…&token=…&name=…&id=…`。`name` と `id` は省略可）の **1 行**です（UTF-8、改行なし、4096 バイト以内。`name`（60 文字）と `id`（32 文字）を載せても、最悪でも 1500 バイトほどで、余裕があります）。拡張子は `.godraegg`、名前は `godra-egg.godraegg` です。**トークンを含む秘密**です。
 - **既定では書き出しません**。`egg serve --pair-file` か `egg pair --file` を付けたときだけです。
 
 ```

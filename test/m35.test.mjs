@@ -15,7 +15,8 @@ import { spawnInPty, shQuote, skipTty } from './helpers/pty.mjs';
 import {
   MAX_BYTES, blockLayout, capacityBytes, dataCodewords, encode, formatBits, gfMul, penalty, renderTerminal, rsGenerator, rsRemainder, sizeOf, versionBits,
 } from '../src/core/qr.js';
-import { pairUri, pairingLines } from '../src/core/egg-serve.js';
+import { pairName, pairUri, pairingLines } from '../src/core/egg-serve.js';
+import { displayName } from '../src/core/egg-bonjour.js';
 
 const BIN = path.resolve('bin/godra.js');
 const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'godra-m35-')));
@@ -43,6 +44,9 @@ function godra(args, { env = {}, timeout = 30_000 } = {}) {
     c.on('close', (code) => { clearTimeout(t); resolve({ code, out: out.trim(), err: err.trim() }); });
   });
 }
+
+// egg serve が URI に載せる name と id（Bonjour の TXT と同じ値。id は <GODRA_HOME>/egg-id）。名前は、この Mac のホスト名（M50 が詳しく確かめる）
+const extras = () => ({ name: pairName(displayName()), id: fs.readFileSync(path.join(state, 'egg-id'), 'utf8').trim() });
 
 const running = new Set();
 // egg serve を起動して、画面の出力がそろうまで待つ。tty のときは疑似端末（script）の中で動かす（macOS と Linux。test/helpers/pty.mjs）
@@ -396,8 +400,8 @@ test('--json: result.pairUri にペアリング URI が入る（QR は描かな�
   const a = await serve({ args: ['--json'] });
   try {
     const info = JSON.parse(a.out.split('\n')[0]).result;
-    assert.equal(info.pairUri, pairUri({ host: '127.0.0.1', port: info.port, token: info.token }));
-    assert.match(info.pairUri, /^godra-egg:\/\/pair\?host=127\.0\.0\.1%3A\d+&token=[0-9a-f]{64}$/);
+    assert.equal(info.pairUri, pairUri({ host: '127.0.0.1', port: info.port, token: info.token, ...extras() }));
+    assert.match(info.pairUri, /^godra-egg:\/\/pair\?host=127\.0\.0\.1%3A\d+&token=[0-9a-f]{64}(&name=[^&]+)?&id=[0-9a-f]{32}$/);
     assert.ok(!a.out.includes('█') && !a.out.includes('▀') && !a.out.includes('\u001b'), 'QR は描かない');
     assert.equal(a.out.trim().split('\n').length, 1, 'stdout は JSON の 1 行');
   } finally { await a.stop(); }
@@ -409,7 +413,7 @@ test('--json: result.pairUri にペアリング URI が入る（QR は描かな�
     const info = JSON.parse(b.out.split('\n')[0]).result;
     assert.equal(info.token, undefined);
     assert.equal(info.tokenSource, 'env');
-    assert.equal(info.pairUri, pairUri({ host: '127.0.0.1', port: info.port, token: given }));
+    assert.equal(info.pairUri, pairUri({ host: '127.0.0.1', port: info.port, token: given, ...extras() }));
     assert.equal(new URL(info.pairUri).searchParams.get('token'), given);
     assert.equal(new URL(info.pairUri).searchParams.get('host'), `127.0.0.1:${info.port}`);
   } finally { await b.stop(); }
@@ -459,7 +463,7 @@ test('TTY: 既定は QR（URI の文字は出さない）。端末に出た QR �
     assert.ok(qr.length >= 20, `QR の行 ${qr.length}`);
     const port = /ws:\/\/127\.0\.0\.1:(\d+)/.exec(text)[1];
     const read = readMatrix(matrixFromTerminal(qr));
-    assert.equal(read.text, pairUri({ host: '127.0.0.1', port: Number(port), token: given }));
+    assert.equal(read.text, pairUri({ host: '127.0.0.1', port: Number(port), token: given, ...extras() }));
     assert.equal(new URL(read.text).searchParams.get('token'), given);
     assert.equal(new URL(read.text).searchParams.get('host'), `127.0.0.1:${port}`);
   } finally { await s.stop(); }
@@ -471,7 +475,7 @@ test('TTY: --show-uri で QR の下に URI。--no-qr で QR なし。幅が足�
   try {
     const lines = a.text().split('\n').filter((l) => l !== '');
     const last = lines.at(-1);
-    assert.ok(last.startsWith('  godra-egg://pair?host=127.0.0.1%3A') && last.endsWith(`&token=${encodeURIComponent(given)}`), last);
+    assert.ok(last.startsWith('  godra-egg://pair?host=127.0.0.1%3A') && last.includes(`&token=${encodeURIComponent(given)}`) && /&id=[0-9a-f]{32}$/.test(last), last);
     assert.ok(a.text().includes('█'));
   } finally { await a.stop(); }
 
@@ -490,7 +494,7 @@ test('TTY: --show-uri で QR の下に URI。--no-qr で QR なし。幅が足�
   try {
     assert.ok(d.text().includes('\u001b[97;40m') && d.text().includes('█'));
     const qr = d.text().split('\n').filter((l) => l.includes('\u001b[97;40m'));
-    assert.equal(readMatrix(matrixFromTerminal(qr)).text, pairUri({ host: '127.0.0.1', port: Number(/ws:\/\/127\.0\.0\.1:(\d+)/.exec(d.text())[1]), token: given }));
+    assert.equal(readMatrix(matrixFromTerminal(qr)).text, pairUri({ host: '127.0.0.1', port: Number(/ws:\/\/127\.0\.0\.1:(\d+)/.exec(d.text())[1]), token: given, ...extras() }));
   } finally { await d.stop(); }
 });
 
