@@ -402,7 +402,7 @@ export async function serveHub(id) {
     });
   });
 
-  const sock = path.join(path.dirname(socketPath(id)), `d${process.pid}.sock`);
+  const sock = socketPath(id, `d${process.pid}.sock`);
   function quit() {
     fs.rmSync(sock, { force: true });
     if (readJson(hubFile(id))?.pid === process.pid) fs.rmSync(hubFile(id), { force: true });

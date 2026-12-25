@@ -73,6 +73,13 @@ export function fileConfig() {
   }
 }
 
+// 利用者の config.json（exec.disable などの安全側の設定）を、使い捨ての状態ディレクトリ（GODRA_HOME を差し替えて動かす検査や並列ジョブ）へ引き継ぐ。
+// 呼ぶのは、GODRA_HOME を差し替える「前」。無ければ何もしない
+export function inheritConfigFile(destDir) {
+  const conf = path.join(stateDir(), 'config.json');
+  if (fs.existsSync(conf)) fs.copyFileSync(conf, path.join(destDir, 'config.json'));
+}
+
 const dig = (obj, key) => key.split('.').reduce((o, k) => (o && typeof o === 'object' && Object.hasOwn(o, k) ? o[k] : undefined), obj);
 
 const present = (v) => v !== undefined && v !== '';
@@ -93,7 +100,7 @@ const warned = new Set();
 
 // 値と、どこから来たか。ignored は、godra.toml にあったが使わなかった指定
 export function resolveSetting(key) {
-  const def = SETTINGS[key];
+  const def = Object.hasOwn(SETTINGS, key) ? SETTINGS[key] : null;
   if (!def) throw new Error(`未知の設定: ${key}`);
   const cast = (v) => (def.type === 'bool' ? (typeof v === 'boolean' ? v : truthy(v)) : v);
   const env = process.env[def.env];
@@ -102,10 +109,10 @@ export function resolveSetting(key) {
   const layers = [];
   const project = def.project ? projectConfig() : null;
   const profile = def.project ? activeProfile(project) : '';
-  const own = profile ? project?.profiles[profile]?.[key] : undefined;
+  const own = profile && Object.hasOwn(project?.profiles ?? {}, profile) && Object.hasOwn(project.profiles[profile], key) ? project.profiles[profile][key] : undefined;
   if (own) layers.push({ raw: own.value, source: 'godra.toml', detail: `[profile.${profile}] ${own.line} 行目`, fromRepo: true });
   if (profile && PROFILES[profile] && Object.hasOwn(PROFILES[profile], key)) layers.push({ raw: PROFILES[profile][key], source: 'profile', detail: profile });
-  const base = project?.settings[key];
+  const base = project && Object.hasOwn(project.settings, key) ? project.settings[key] : undefined;
   if (base) layers.push({ raw: base.value, source: 'godra.toml', detail: `${base.line} 行目`, fromRepo: true });
   const trusted = key !== 'project.trust' && def.loosens ? setting('project.trust') : true;
   let hit = null;

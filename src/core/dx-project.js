@@ -53,11 +53,14 @@ function typed(file, key, def, { value, line }, dir) {
   return s;
 }
 
+// 名前をそのままオブジェクトのキーにするので、Object.prototype を書き換えうる名前は受け付けない
+const UNSAFE_NAMES = new Set(['__proto__', 'constructor', 'prototype']);
+
 const resPath = (p) => typeof p === 'string' && /^res:\/\/[^\0\n\r]+\.gd$/.test(p) && !p.slice(6).split('/').includes('..');
 
 // settings: config.js の SETTINGS。dir が null（プロジェクトの外）や、ファイルが無いときは、空
 export function loadProjectConfig(dir, settings) {
-  const empty = { file: null, settings: {}, profiles: {}, plugins: { dir: true, paths: [] } };
+  const empty = { file: null, settings: Object.create(null), profiles: Object.create(null), plugins: { dir: true, paths: [] } };
   if (!dir) return empty;
   const file = path.join(dir, PROJECT_FILE);
   let text;
@@ -69,7 +72,7 @@ export function loadProjectConfig(dir, settings) {
     if (e instanceof GodraError) throw e;
     throw err(file, 0, `読めません（${e.code ?? e.message}）`);
   }
-  const out = { ...empty, file, settings: {}, profiles: {}, plugins: { dir: true, paths: [] } };
+  const out = { ...empty, file, settings: Object.create(null), profiles: Object.create(null), plugins: { dir: true, paths: [] } };
   const put = (target, key, entry) => {
     const def = Object.hasOwn(settings, key) ? settings[key] : null;
     if (!def) throw err(file, entry.line, `未知のキー: ${key}`);
@@ -86,7 +89,9 @@ export function loadProjectConfig(dir, settings) {
     } else if (key.startsWith('profile.')) {
       const [, name, ...rest] = key.split('.');
       if (!rest.length) throw err(file, entry.line, '[profile.<名前>] の中にキーを書いてください');
-      put((out.profiles[name] ??= {}), rest.join('.'), entry);
+      if (UNSAFE_NAMES.has(name)) throw err(file, entry.line, `プロファイル名に ${name} は使えません`, '英数字・_・- の、ふつうの名前にしてください');
+      if (!Object.hasOwn(out.profiles, name)) out.profiles[name] = Object.create(null);
+      put(out.profiles[name], rest.join('.'), entry);
     } else put(out.settings, key, entry);
   }
   return out;

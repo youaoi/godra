@@ -10,6 +10,7 @@ import { runScenario, loadScenario } from './scenario.js';
 import { diffTrees, flatten } from './treediff.js';
 import { cliError, dumpJournal, replay, runCli } from './savestate.js';
 import { readSession } from './session.js';
+import { inheritConfigFile } from './config.js';
 
 const usage = (m, hint) => new GodraError('USAGE', m, { exit: EXIT.USAGE, hint });
 
@@ -77,6 +78,8 @@ export async function checkDeterminism(proj, file, { runs = 2, frames, every, se
     if (seed !== undefined) env.GODRA_RNG_SEED = String(seed);
     if (clock !== undefined) env.GODRA_CLOCK = clock;
     active = env;
+    // 利用者の config.json（exec.disable などの安全側の設定）は、使い捨ての置き場にも引き継ぐ（testrunner と同じ扱い）
+    inheritConfigFile(root);
     process.env.GODRA_HOME = root; // このあとのセッションの読み取りも、使い捨ての置き場を見る
     const o = { proj, env, root, file, events: steps.events, frames: n, every: k, scene, seedDir, noExec, timeoutMs, godot };
     const results = steps.kind === 'seq' ? [] : await runScen(o, runs);

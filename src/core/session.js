@@ -38,10 +38,51 @@ export function writeJsonAtomic(file, data) {
   fs.renameSync(tmp, file);
 }
 
+const sleepSync = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+
+// 読む → 合わせる → 書く、を、複数のプロセスが同時に行っても更新が消えないようにする、排他ロック（<file>.lock を wx で作る）。
+// 持ち主が死んでいる・古すぎるロックは、掃除して奪う。待ちは短く区切り、上限（waitMs）を超えたら奪う（壊れたロックで永久に待たない）
+export function withFileLock(file, fn, { waitMs = 5000, staleMs = 10_000 } = {}) {
+  const lock = `${file}.lock`;
+  const mine = `${process.pid}:${Date.now()}:${Math.random().toString(36).slice(2)}`;
+  const deadline = Date.now() + waitMs;
+  let held = false;
+  for (;;) {
+    try {
+      fs.writeFileSync(lock, mine, { flag: 'wx', mode: 0o600 });
+      held = true;
+      break;
+    } catch (e) {
+      if (e.code !== 'EEXIST') break; // フォルダが無いなど。ロックなしで進み、書く側のエラーに任せる
+    }
+    let text = null;
+    let age = Infinity;
+    try { text = fs.readFileSync(lock, 'utf8'); age = Date.now() - fs.statSync(lock).mtimeMs; } catch { continue; } // 消えた。作り直す
+    const holder = Number.parseInt(text, 10);
+    const stale = (Number.isInteger(holder) && !isAlive(holder)) || age > staleMs || Date.now() > deadline;
+    if (stale) {
+      // 掃除の直前に、同じロックのままか確かめる（別のプロセスが奪って作り直したものを消さないため）
+      try { if (fs.readFileSync(lock, 'utf8') === text) fs.rmSync(lock, { force: true }); } catch { /* 消えた */ }
+      continue;
+    }
+    sleepSync(5 + Math.floor(Math.random() * 10));
+  }
+  try {
+    return fn();
+  } finally {
+    if (held) {
+      try { if (fs.readFileSync(lock, 'utf8') === mine) fs.rmSync(lock, { force: true }); } catch { /* 奪われた・消えた */ }
+    }
+  }
+}
+
 export function writeSession(id, patch) {
-  const next = { ...(readSession(id) ?? {}), ...patch };
-  writeJsonAtomic(path.join(sessionDir(id), 'session.json'), next);
-  return next;
+  const file = path.join(sessionDir(id), 'session.json');
+  return withFileLock(file, () => {
+    const next = { ...(readSession(id) ?? {}), ...patch };
+    writeJsonAtomic(file, next);
+    return next;
+  });
 }
 
 // supervisor が死んでいるセッションの後片付け。journal が一致するときだけ置いたものを消す。

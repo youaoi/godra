@@ -3,10 +3,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { EXIT, GodraError } from './errors.js';
+import { sq } from './shellquote.js';
 import { packageRoot, stateDir } from './paths.js';
 import { configFile, debugDir, hubFile, readJson, writeJson, DEFAULT_CONFIG } from './debug-hub.js';
 
-const sq = (s) => `'${String(s).replace(/'/g, `'\\''`)}'`;
 export const BIN = () => path.join(packageRoot(), 'bin', 'godra.js');
 
 // 設定をまっさらにして、代わりの実行ファイルを書く。--version と --import は、そのまま本物に通す
@@ -25,7 +25,9 @@ export function prepareLaunch(id, godot, config) {
     // HOME は隔離したものに変わっているので、状態の置き場所は明示する
     `extra=$(GODRA_FORMAT= GODRA_HOME=${sq(path.resolve(stateDir()))} ${sq(process.execPath)} ${sq(BIN())} debug __launch ${sq(id)}) || exit 1`,
     'export GODRA_DEBUG=1',
-    `eval "exec ${sq(godot)} $extra \\"\\$@\\""`,
+    // $extra は、引用済みの引数の並び。eval には Godot のパスを渡さず、引数だけを組み直して、パスは引用したまま exec する
+    'eval "set -- $extra \\"\\$@\\""',
+    `exec ${sq(godot)} "$@"`,
     '',
   ].join('\n'), { mode: 0o700 });
   fs.chmodSync(file, 0o700);

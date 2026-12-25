@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import net from 'node:net';
 import path from 'node:path';
 import { EXIT, GodraError } from './errors.js';
+import { sq } from './shellquote.js';
 import { sessionDir } from './paths.js';
 import { decodeMessage, encodeVariant } from './testkit-debugger.js';
 
@@ -156,7 +157,6 @@ export async function collectorMain(dir) {
   server.close();
 }
 
-const sq = (s) => `'${String(s).replace(/'/g, `'\\''`)}'`;
 
 export function writeWrapper(dir, { godot, port }) {
   if (process.platform === 'win32') throw new GodraError('PROFILE_UNSUPPORTED', '関数の計測は、まだ Windows では動きません', { exit: EXIT.USAGE });

@@ -1,6 +1,11 @@
 import net from 'node:net';
 import { GodraError, EXIT } from './errors.js';
 
+// obj 自身が持つキーだけを見る。req.cmd のような外から来る名前で、handlers[name] や ALLOWED[kind] を引くときに使う
+// （toString・constructor・__proto__ などの継承されたものを「ある」と見なさない）。
+//   if (!isOwn(handlers, req.cmd)) → 未知のコマンドとして拒否する
+export const isOwn = (obj, key) => obj != null && typeof key === 'string' && Object.hasOwn(obj, key);
+
 // supervisor の UNIX ソケットへ 1 件送って、1 件の応答を待つ（NDJSON）。
 export function ctlRequest(sock, cmd, args = {}, timeoutMs = 15_000) {
   return new Promise((resolve, reject) => {
@@ -17,9 +22,16 @@ export function ctlRequest(sock, cmd, args = {}, timeoutMs = 15_000) {
       if (i < 0) return;
       clearTimeout(timer);
       conn.end();
-      const msg = JSON.parse(buf.slice(0, i));
-      if (msg.ok) resolve(msg.result);
-      else reject(new GodraError(msg.error.code, msg.error.message, { exit: msg.error.exit ?? EXIT.GAME, hint: msg.error.hint }));
+      // 壊れた行（途中で切れた・JSON でない）で、プロセスごと落ちない
+      let msg;
+      try { msg = JSON.parse(buf.slice(0, i)); } catch { msg = null; }
+      if (!msg || typeof msg !== 'object') {
+        reject(new GodraError('DEAD', `${cmd} の応答を読めませんでした（壊れた行）`, { exit: EXIT.DEAD, hint: 'godra ps / godra start' }));
+      } else if (msg.ok) resolve(msg.result);
+      else {
+        const e = msg.error && typeof msg.error === 'object' ? msg.error : {};
+        reject(new GodraError(e.code ?? 'ERROR', e.message ?? `${cmd} が失敗しました`, { exit: e.exit ?? EXIT.GAME, hint: e.hint }));
+      }
     });
     conn.on('close', () => {
       // 返事を受け取る前に相手が閉じた = supervisor が死んだ

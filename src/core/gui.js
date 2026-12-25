@@ -163,7 +163,7 @@ export async function acquire({ proj, scenario, expectMs, grace, waitMs, noSteal
           const own = all.find((l) => l.holder === proj.id && l.slot < max && !used.has(l.slot));
           slot = own ? own.slot : 0;
           while (used.has(slot)) slot += 1;
-        } else if (live.length === max) {
+        } else if (live.length >= max) {
           const old = soonest(live.filter((l) => Date.now() >= l.stealableAt));
           if (old) { stolen = old; slot = old.slot; }
         }
