@@ -21,6 +21,7 @@ import {
   addrOfSocket, closeWith, createLimiter, createNotifier, createPreAuthTracker, makeTokenCheck, parseHello, peerLabel, peerOf, raisePayloadLimit,
 } from '../core/egg-serve.js';
 import { checkUserDir } from '../core/userdir-guard.js';
+import { execLogArgs } from '../core/egg-call.js';
 
 // p.remote があれば iPhone 待ち受け（godra egg serve）: Godot は起動せず、{ host, port, token } で待ち受けて、
 // 後から（何度でも）逆接続してくるブリッジをつなぎ直す。それ以外は、Godot を子プロセスとして起動する
@@ -478,7 +479,7 @@ export async function supervise(arg) {
     const extHandler = (cmd) => async (a, { noExec }) => {
       if (extMeta[cmd].exec) {
         if (noExec) throw Object.assign(new Error(`このセッションは --no-exec で起動されています（${cmd} は任意の処理を実行します）`), { code: 'EXEC_DISABLED', exit: EXIT.WRONG_MODE });
-        execLog(`${cmd} ${JSON.stringify(a)}`);
+        execLog(`${cmd} ${execLogArgs(cmd, a)}`); // EggRunner の呼び出しは、1 回きりの URL と大きなシナリオを、そのまま残さない（ほかは JSON のまま）
       }
       return forward(cmd, a);
     };
@@ -543,6 +544,7 @@ export async function supervise(arg) {
     ctl = net.createServer((conn) => {
       let buf = '';
       let chain = Promise.resolve(); // 1 本の接続の中では、届いた順に 1 件ずつ処理する
+      conn.setEncoding('utf8'); // チャンクの切れ目をまたぐ多バイト文字（日本語の大きなシナリオなど）を壊さない
       conn.on('data', (d) => {
         buf += d;
         let i;

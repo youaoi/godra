@@ -247,7 +247,7 @@ test('使い方の誤り: egg だけ・egg start は、egg の名前で案内す
   for (const argv of [['egg'], ['egg', 'start']]) {
     const r = await godra(argv);
     assert.equal(r.code, 2, argv.join(' '));
-    assert.match(r.err, /egg は serve だけです/);
+    assert.match(r.err, /egg のコマンドは serve \/ push/);
     assert.match(r.err, /godra egg serve/);
     assert.doesNotMatch(r.err, /ios/);
   }
@@ -295,7 +295,7 @@ test('ヘルプと補完: egg はあり、ios は出ない（改名の案内は�
   assert.ok(!top.includes('ios'));
   assert.deepEqual(await cands(['i']), top.filter((c) => c.startsWith('i')), '"i" の候補にも ios は出ない');
   assert.ok(!(await cands(['i'])).includes('ios'));
-  assert.deepEqual(await cands(['egg', '']), ['serve']);
+  assert.deepEqual((await cands(['egg', ''])).sort(), ['ls', 'pair', 'play', 'push', 'scenario', 'serve', 'stop']);
 });
 
 // ---- 環境変数 ----
