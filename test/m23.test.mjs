@@ -313,7 +313,8 @@ test('MCP: シナリオを流す tool は、許可したときだけ公開する
     return JSON.parse(r.stdout.trim()).result.tools.map((t) => t.name);
   };
   const off = list({});
-  for (const n of ['godra_unit', 'godra_crashes', 'godra_coverage_start', 'godra_coverage_report']) assert.ok(off.includes(n), n);
-  for (const n of ['godra_flaky', 'godra_minimize', 'godra_coverage_run']) assert.ok(!off.includes(n), n);
-  assert.ok(list({ GODRA_MCP_ALLOW_EXEC: '1' }).includes('godra_minimize'));
+  for (const n of ['godra_crashes', 'godra_coverage_start', 'godra_coverage_report']) assert.ok(off.includes(n), n);
+  for (const n of ['godra_unit', 'godra_flaky', 'godra_minimize', 'godra_coverage_run']) assert.ok(!off.includes(n), n); // godra_unit は、プロジェクトの GDScript を動かすので exec（m51 S9）
+  const on = list({ GODRA_MCP_ALLOW_EXEC: '1' });
+  for (const n of ['godra_unit', 'godra_minimize']) assert.ok(on.includes(n), n);
 });

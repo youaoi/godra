@@ -8,7 +8,7 @@ export const tools = {
   godra_init: {
     perm: 'input',
     description: 'Godot プロジェクトに godra の雛形（godra.toml、.gitignore への追記、CI の workflow、tests/smoke.scenario.json）を作る。既にあるファイルは上書きしない。先に dryRun で確かめられる',
-    props: { sdk: bool('ゲーム側の SDK（addons/godra/godra.gd）も置く'), dryRun: bool('何をするかだけを返し、書かない'), force: bool('既にあるファイルを .bak を残して置き換える') },
+    props: { sdk: bool('ゲーム側の SDK（addons/godra/godra.gd）も置く'), dryRun: bool('何をするかだけを返し、書かない'), force: bool('既にあるファイルを .bak を残して置き換える（godra.toml や CI の workflow も。exec の権限のときだけ）') },
     argv: (a) => ['init', ...(a.sdk ? ['--sdk'] : []), ...(a.dryRun ? ['--dry-run'] : []), ...(a.force ? ['--force'] : [])],
   },
   godra_config: {

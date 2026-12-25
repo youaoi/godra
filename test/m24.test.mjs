@@ -116,11 +116,11 @@ test('read: 見る tool だけが一覧に出て、呼んでも起動・入力�
   for (const n of ['godra_start', 'godra_stop', 'godra_input', 'godra_act', 'godra_step', 'godra_run', 'godra_save_scenario', 'godra_ab', 'godra_exec', 'godra_call']) assert.ok(!t[n], n);
   // 引数と値の単位でも効く
   assert.ok(!('update' in t.godra_shot.inputSchema.properties) && 'compare' in t.godra_shot.inputSchema.properties);
-  assert.deepEqual(t.godra_snapshot.inputSchema.properties.action.enum, ['save', 'ls', 'show']);
+  assert.deepEqual(t.godra_snapshot.inputSchema.properties.action.enum, ['ls', 'show']); // save は状態フォルダに書くので input から（m51 S9）
   assert.ok(!('timeout' in t.godra_expect.inputSchema.properties));
   assert.equal((await c.ok('godra_ui')).controls.length, 7);
   for (const [name, args] of [
-    ['godra_input', { kind: 'key', value: 'Space' }], ['godra_stop', {}], ['godra_step', { n: 1 }], ['godra_snapshot', { action: 'rm', name: 'x' }],
+    ['godra_input', { kind: 'key', value: 'Space' }], ['godra_stop', {}], ['godra_step', { n: 1 }], ['godra_snapshot', { action: 'rm', name: 'x' }], ['godra_snapshot', { action: 'save', name: 'x' }],
     ['godra_shot', { compare: 'a.png', update: true }], ['godra_expect', { node: '/root/Main', exists: true, timeout: '1s' }],
   ]) assert.match(await c.err(name, args), /input の権限が必要/, name);
   assert.match(await c.err('godra_exec', { code: '1' }), /GODRA_MCP_PERMISSION=exec/);

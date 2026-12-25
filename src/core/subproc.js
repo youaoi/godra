@@ -2,7 +2,7 @@
 // 失敗しても投げない。結果は { code, out, err, durationMs, timedOut, signal, error } で、out / err は前後の空白を除いた文字列。
 //   code      終了コード。シグナルで終わったときは null。起動できなかったときは 1（そのとき error に原因）
 //   timedOut  timeoutMs を過ぎて SIGKILL したか。signal が abort されたときも SIGKILL する
-//   signal    終わらせたシグナルの名前（なければ null）
+//   signal    終わらせたシグナルの名前（なければ null）。引数の signal が、呼ぶ前から abort 済みなら、起動せず code 1 と error を返す
 import { spawn } from 'node:child_process';
 import path from 'node:path';
 import { packageRoot } from './paths.js';
@@ -14,6 +14,11 @@ export const godraBin = () => path.join(packageRoot(), 'bin', 'godra.js');
 export function runGodra(argv, { cwd, env, bin = godraBin(), timeoutMs, signal, stdin, captureLimit = Infinity } = {}) {
   const t0 = Date.now();
   return new Promise((resolve) => {
+    // すでに中断されている signal では、'abort' はもう発火しない。起動せずに、起動できなかったときの形で返す
+    if (signal?.aborted) {
+      resolve({ code: 1, out: '', err: '', durationMs: 0, timedOut: false, signal: null, error: new Error('中断済みなので、起動しませんでした') });
+      return;
+    }
     const out = [];
     const err = [];
     let outBytes = 0;

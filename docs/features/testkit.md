@@ -8,9 +8,9 @@ godra crashes [ログやフォルダ…] [--limit 10] [--fail] [--show-secrets]
 godra minimize <シナリオ> [-o out.scenario.json] [--runs N] [--max-tests 200] [--match <正規表現>] [--script-error]
 ```
 
-どれも `--json` で構造化した結果を返します。MCP の tool は `godra_unit` `godra_crashes` `godra_coverage_start` `godra_coverage_report` と、
-シナリオ（任意コードを含みうる）を流す `godra_flaky` `godra_minimize` `godra_coverage_run` です。
-後の 3 つは、`GODRA_MCP_ALLOW_EXEC=1`（または `mcp.allowExec`）のときだけ公開します。
+どれも `--json` で構造化した結果を返します。MCP の tool は `godra_crashes` `godra_coverage_start` `godra_coverage_report` と、
+プロジェクトの GDScript（テスト）やシナリオ（任意コードを含みうる）を動かす `godra_unit` `godra_flaky` `godra_minimize` `godra_coverage_run` です。
+後の 4 つは、`GODRA_MCP_ALLOW_EXEC=1`（または `mcp.allowExec`）のときだけ公開します（`godra_unit` は、以前は `input` で使えましたが、GDScript を直接動かすので `exec` にしました）。
 
 ## unit — GUT / gdUnit4
 
