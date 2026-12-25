@@ -17,7 +17,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: youaoi/godra@v0.5.1     # この Action（@ のあとは、リリースのタグ）
+      - uses: youaoi/godra@v0.6.0     # この Action（@ のあとは、リリースのタグ）
         with:
           scenarios: tests/**/*.scenario.json
 ```
@@ -75,7 +75,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - id: godra
-        uses: youaoi/godra@v0.5.1
+        uses: youaoi/godra@v0.6.0
         with:
           scenarios: tests
           args: --retries 1
@@ -105,7 +105,7 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
-      - uses: youaoi/godra@v0.5.1
+      - uses: youaoi/godra@v0.6.0
         with:
           scenarios: tests
           godot-version: ${{ matrix.godot }}
@@ -145,7 +145,7 @@ godra-artifacts/
           path: .godot
           key: godot-${{ runner.os }}-4.5.1-${{ hashFiles('project.godot', '**/*.import', '**/*.gd') }}
           restore-keys: godot-${{ runner.os }}-4.5.1-
-      - uses: youaoi/godra@v0.5.1
+      - uses: youaoi/godra@v0.6.0
 ```
 
 キーに Godot の版を含めてください（版が違うと、import のキャッシュは使えません）。`project-path` を指定しているときは、`path` も合わせます。
