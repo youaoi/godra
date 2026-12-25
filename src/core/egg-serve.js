@@ -2,6 +2,7 @@
 // ネットワークに公開するので、待ち受けアドレス・トークン・認証前の接続の扱いは、ここで一箇所にまとめて確かめられるようにする。
 import os from 'node:os';
 import net from 'node:net';
+import dgram from 'node:dgram';
 import crypto from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { EXIT, GodraError } from './errors.js';
@@ -16,6 +17,7 @@ export const MAX_PRE_AUTH_PER_IP = 4; // 同じ相手（IP）が持てる、認�
 export const MAX_BLOCKED_PER_IP = 2; // 拒否中（4429）の相手が、同時に持てる接続の数。理由（4429）を返す分だけ許し、あとは TCP のまま切る
 export const MAX_PRE_AUTH_PER_IP_LIMIT = 64; // 上限を変えるときの最大
 export const TOKEN_MIN = 16;
+export const MAX_LISTENERS = 4; // 同時に待ち受けるアドレスの数の上限（--host a,b,c と --lan の合計）
 
 // ---- 待ち受けアドレス ----
 
@@ -30,6 +32,32 @@ export function isTailscaleAddress(ip) {
 export function isLoopback(host) {
   return host === 'localhost' || host === '::1' || /^127\./.test(host);
 }
+
+export const isAnyAddress = (host) => host === '0.0.0.0' || host === '::';
+
+// LAN のアドレスか: プライベート IPv4（10/8、172.16/12、192.168/16）とリンクローカル（169.254/16、fe80::/10）、IPv6 の ULA（fc00::/7）
+export function isLanAddress(host) {
+  const h = String(host).trim().toLowerCase();
+  const m = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(h);
+  if (m) {
+    const o = m.slice(1).map(Number);
+    if (o.some((n) => n > 255)) return false;
+    return o[0] === 10 || (o[0] === 172 && o[1] >= 16 && o[1] <= 31) || (o[0] === 192 && o[1] === 168) || (o[0] === 169 && o[1] === 254);
+  }
+  if (net.isIPv6(h)) return /^fe[89ab][0-9a-f]:/.test(h) || /^f[cd][0-9a-f]{2}:/.test(h);
+  return false;
+}
+
+// 待ち受けアドレスの種類: 'tailscale' | 'lan' | 'loopback' | 'any'（全アドレス）| 'other'（公開アドレス・ホスト名）
+export function classifyHost(host) {
+  if (isAnyAddress(host)) return 'any';
+  if (isTailscaleAddress(host)) return 'tailscale';
+  if (isLoopback(host)) return 'loopback';
+  if (isLanAddress(host)) return 'lan';
+  return 'other';
+}
+
+export const KIND_LABEL = { tailscale: 'Tailscale', lan: 'LAN', loopback: 'このマシンの中だけ', any: '全アドレス', other: 'その他のアドレス' };
 
 // os.networkInterfaces() の形（{ 名前: [{ address, family, internal }] }）から、Tailscale のアドレスを探す
 export function tailscaleFromInterfaces(interfaces) {
@@ -65,6 +93,90 @@ export function pickHost({ host, interfaces = os.networkInterfaces(), tailscaleR
     host: '127.0.0.1', source: 'fallback',
     notice: 'Tailscale が見つからないので 127.0.0.1 で待ち受けます。LAN から使うときは --host を指定してください',
   };
+}
+
+// --host の値（カンマ区切りで複数）を、アドレスの配列にする。空の要素・読めない要素・多すぎるものは USAGE。同じものは 1 つにまとめる
+export function parseHostList(value) {
+  const parts = String(value).split(',').map((x) => x.trim());
+  const list = [...new Set(parts)];
+  for (const h of list) checkHost(h);
+  if (list.length > MAX_LISTENERS) {
+    throw new GodraError('USAGE', `--host に指定できるアドレスは ${MAX_LISTENERS} つまでです（指定: ${list.length} つ）`, { exit: EXIT.USAGE });
+  }
+  return list;
+}
+
+// LAN のアドレス（--lan）。プライベート IPv4（10/8、172.16/12、192.168/16）で、内部でないもの。複数あれば、既定の経路（外向きの通信が使う）のものを優先し、無ければ最初の 1 つ
+export function lanFromInterfaces(interfaces, defaultAddress) {
+  const found = [];
+  for (const [name, list] of Object.entries(interfaces ?? {})) {
+    for (const a of list ?? []) {
+      if (a && !a.internal && (a.family === 'IPv4' || a.family === 4) && isLanAddress(a.address) && !/^169\.254\./.test(a.address)) found.push({ host: a.address, name });
+    }
+  }
+  const hit = found.find((f) => f.host === defaultAddress) ?? found[0];
+  return hit ? { host: hit.host, via: `interface ${hit.name}${hit.host === defaultAddress ? '（既定の経路）' : ''}` } : null;
+}
+
+// 外向きの通信が使う、このマシンのアドレス。UDP の connect だけ（パケットは送らない）で、OS の経路の選択を借りる。取れなければ null
+export function defaultRouteAddress({ timeoutMs = 500, target = '192.0.2.1' } = {}) {
+  return new Promise((resolve) => {
+    let sock;
+    const done = (v) => { clearTimeout(t); try { sock?.close(); } catch { /* 閉じている */ } resolve(v); };
+    const t = setTimeout(() => done(null), timeoutMs);
+    try {
+      sock = dgram.createSocket('udp4');
+      sock.on('error', () => done(null));
+      sock.connect(9, target, () => { try { done(sock.address().address); } catch { done(null); } });
+    } catch { done(null); }
+  });
+}
+
+// 待ち受けるアドレスの決め方（複数）。戻り値: { listeners: [{ host, kind, source }], notice? }
+//  ・--host（カンマ区切りで複数）があればそれ。無ければ、Tailscale（無ければ 127.0.0.1）
+//  ・lan（--lan / GODRA_EGG_LAN / egg.lan）なら、LAN のアドレスを 1 つ足す（Tailscale が無ければ、LAN だけ。127.0.0.1 には戻さない）
+// LAN への待ち受けは、明示したときだけ（ws:// は暗号化されず、同じ Wi-Fi の盗聴でトークンが見えうる）
+export async function pickHosts({ host, lan = false, interfaces = os.networkInterfaces(), tailscaleRun, defaultAddress } = {}) {
+  let listeners;
+  let notice;
+  if (host !== undefined) listeners = parseHostList(host).map((h) => ({ host: h, source: 'flag' }));
+  else if (!lan) {
+    const one = pickHost({ interfaces, tailscaleRun });
+    listeners = [{ host: one.host, source: one.source, ...(one.via ? { via: one.via } : {}) }];
+    notice = one.notice;
+  } else {
+    const ts = tailscaleFromInterfaces(interfaces) ?? tailscaleFromCli(tailscaleRun);
+    listeners = ts ? [{ host: ts.host, source: 'tailscale', via: ts.via }] : [];
+  }
+  if (lan) {
+    const l = lanFromInterfaces(interfaces, defaultAddress === undefined ? await defaultRouteAddress() : defaultAddress);
+    if (!l) {
+      throw new GodraError('USAGE', 'LAN のアドレス（プライベート IPv4）が見つかりません', { exit: EXIT.USAGE, hint: 'Wi-Fi / 有線につながっているか確かめるか、--host にアドレスを直接指定してください' });
+    }
+    if (!listeners.some((x) => x.host === l.host)) listeners.push({ host: l.host, source: 'lan', via: l.via });
+    if (listeners.length === 1 && host === undefined) notice = `Tailscale が見つからないので、LAN のアドレス（${l.host}）だけで待ち受けます`;
+  }
+  if (listeners.length > MAX_LISTENERS) {
+    throw new GodraError('USAGE', `待ち受けるアドレスは ${MAX_LISTENERS} つまでです（${listeners.length} つになります）`, { exit: EXIT.USAGE });
+  }
+  return { listeners: listeners.map((l) => ({ ...l, kind: classifyHost(l.host) })), ...(notice ? { notice } : {}) };
+}
+
+// QR / .godraegg に入れるアドレス（ペアリング URI の host= は 1 つだけ）。want: undefined | 'tailscale' | 'lan' | 'loopback' | <待ち受けているアドレス>
+// 既定は Tailscale、無ければ LAN、無ければ先頭
+export function pickQrHost(listeners, want) {
+  const byKind = (k) => listeners.find((l) => l.kind === k);
+  if (want === undefined) return byKind('tailscale') ?? byKind('lan') ?? listeners[0];
+  const have = `待ち受け: ${listeners.map((l) => `${l.host}（${KIND_LABEL[l.kind]}）`).join('、')}`;
+  if (want === 'tailscale' || want === 'lan' || want === 'loopback') {
+    const hit = byKind(want);
+    if (!hit) throw new GodraError('USAGE', `--qr-host ${want}: ${KIND_LABEL[want]}のアドレスでは待ち受けていません（${have}）`, { exit: EXIT.USAGE, hint: want === 'lan' ? '--lan を付けるか、--host に LAN のアドレスを指定してください' : '--host で待ち受けるアドレスを指定してください' });
+    return hit;
+  }
+  checkHost(want);
+  const hit = listeners.find((l) => l.host === want);
+  if (!hit) throw new GodraError('USAGE', `--qr-host ${want}: そのアドレスでは待ち受けていません（${have}）`, { exit: EXIT.USAGE });
+  return hit;
 }
 
 export function checkHost(host) {
@@ -289,11 +401,13 @@ function tokenLines({ token, tokenSource, tokenFile, tokenSaved, rotated }) {
   return [`  トークン: （${tokenSource === 'flag' ? '--token' : '環境変数 GODRA_TOKEN'} で指定されたものを使います。保存はしません）`];
 }
 
-export function bannerLines({ url, token, tokenSource, tokenFile, tokenSaved = false, rotated = false, sessionId, name, notices }) {
+// extraUrls: 2 つ目以降の待ち受け（{ url, kind }）。あるときは、先頭の接続先に種類を添える
+export function bannerLines({ url, kind, extraUrls = [], token, tokenSource, tokenFile, tokenSaved = false, rotated = false, sessionId, name, notices }) {
   const lines = ['godra egg serve: 待ち受けを始めました（Godot は起動しません）'];
   for (const n of notices) lines.push(`注意: ${n}`);
   lines.push(
-    `  接続先:   ${url}`,
+    `  接続先:   ${url}${extraUrls.length && kind ? `（${KIND_LABEL[kind]}。QR / .godraegg はこちら）` : ''}`,
+    ...extraUrls.map((u) => `            ${u.url}（${KIND_LABEL[u.kind]}）`),
     ...tokenLines({ token, tokenSource, tokenFile, tokenSaved, rotated }),
     '  Egg に入れる内容: 接続先（GODRA_URL）とトークン（GODRA_TOKEN）。GODRA_KEEP_ALIVE=1 なら、切れても 2 秒ごとにつなぎ直します',
     `  セッション: ${sessionId} ${name}（godra ps / godra <コマンド> -s ${sessionId} / godra stop -s ${sessionId}）`,

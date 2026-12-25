@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import { EXIT, GodraError } from './errors.js';
 import { sleep } from './time.js';
 import { eggCall } from './egg-call.js';
+import { readSession } from './session.js';
 import { checkHost, hostWarnings } from './egg-serve.js';
 import { checkName, exportPack, makeWorkDir, nameFrom, projectDirOf } from './egg-pack.js';
 import { isWildcard, serveOnce } from './egg-http.js';
@@ -15,6 +16,17 @@ const POLL_MS = 500;
 const TRANSIENT = new Set(['NOT_CONNECTED', 'DEAD', 'TIMEOUT']); // 端末がアプリの切り替えなどで、一時的に黙っているだけのこともある
 
 const kb = (n) => (n >= 1024 * 1024 ? `${(n / 1024 / 1024).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1024))} KB`);
+
+// pck を配るアドレス。待ち受けが複数あるときは、端末が実際につないできた経路（supervisor が記録した、接続のこちら側のアドレス = session の via）に合わせる
+// （Tailscale でつないでいる端末に LAN のアドレスの URL を渡しても届かない）。分からなければ、先頭（session の listen）
+export function pushHostOf(session) {
+  const first = session.listen?.host;
+  const all = session.listeners ?? [];
+  if (all.length < 2) return first;
+  let via = null;
+  try { via = readSession(session.id)?.via ?? null; } catch { /* セッションが読めなければ、先頭 */ }
+  return via && all.some((l) => l.host === via) ? via : first;
+}
 
 // 中断（Ctrl-C など）や終了のときに、一時フォルダ・サーバー・Godot を片づける。戻り値は、片づけを外す関数
 function guard({ work, running, server }) {
@@ -50,7 +62,7 @@ export async function eggPush(o, { pickSession }) {
   // 先に、端末がつながっているかを確かめる（書き出しに時間をかけたあとで分かるより早い）
   await eggCall(session, 'status', [], { what: 'status' });
 
-  const host = o.host ?? session.listen?.host;
+  const host = o.host ?? pushHostOf(session);
   if (!host || isWildcard(host)) {
     throw new GodraError('USAGE', `egg serve が全アドレス（${host ?? '不明'}）で待ち受けているので、pck を配るアドレスを決められません`, {
       exit: EXIT.USAGE, hint: '--host に、端末から届くこのマシンのアドレス（Tailscale など）を指定してください',

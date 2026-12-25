@@ -57,7 +57,7 @@ export async function supervise(arg) {
   let ready = false;
   let shuttingDown = false;
   let wss = null;
-  let httpServer = null; // remote のとき、ws の下の HTTP サーバ（認証前の接続を絞るため、自前で持つ）
+  const httpServers = []; // remote のとき、ws の下の HTTP サーバ（待ち受けるアドレスごとに 1 つ。認証前の接続を絞るため、自前で持つ。ws は 1 つを共有する）
   let pingTimer = null;
   let startTimer = null;
   let ctl = null;
@@ -98,7 +98,7 @@ export async function supervise(arg) {
     try { ctl?.close(); } catch { /* 無視 */ }
     try { for (const c of wss?.clients ?? []) c.terminate(); } catch { /* 無視 */ }
     try { wss?.close(); } catch { /* 無視 */ }
-    try { httpServer?.close(); } catch { /* 無視 */ }
+    for (const h of httpServers) { try { h.close(); } catch { /* 無視 */ } }
     if (sock) fs.rmSync(sock, { force: true });
     retract(journalFile);
     fs.rmSync(path.join(sdir, 'session.json'), { force: true });
@@ -173,35 +173,43 @@ export async function supervise(arg) {
     };
     // 認証前の接続（TCP の接続から hello が通るまで）は、全体と IP ごとに絞る。数えるのは TCP の接続の時点から（HTTP の upgrade が済まない接続も含む）
     const preAuth = remote ? createPreAuthTracker({ total: MAX_PRE_AUTH, perIp: remote.maxPreAuthPerIp ?? MAX_PRE_AUTH_PER_IP }) : null;
+    const listenOn = remote ? (remote.listen ?? [{ host: remote.host }]) : []; // 待ち受けるアドレス（複数のとき、認証前の枠・失敗の回数・接続の置き換えは、すべて共有する）
     if (remote) {
-      httpServer = http.createServer((req, res) => { res.writeHead(426, { 'content-type': 'text/plain' }); res.end('WebSocket only\n'); });
-      httpServer.headersTimeout = AUTH_TIMEOUT_MS; // HTTP の upgrade が済まない接続も、数秒で切る
-      httpServer.requestTimeout = AUTH_TIMEOUT_MS;
-      httpServer.maxConnections = 64;
-      httpServer.on('connection', (sock) => {
-        sock.on('error', () => {});
-        // 拒否中の相手は、理由（4429）を返す分だけ許す。数が多ければ、upgrade を待たずに、すぐ切る
-        const entry = preAuth.enter(addrOfSocket(sock), { blocked: limiter.blocked(addrOfSocket(sock)) });
-        if (typeof entry !== 'function') { sock.destroy(); return; }
-        sock.godraLeavePreAuth = entry;
-        sock.once('close', entry);
-      });
-      wss = new WebSocketServer({ server: httpServer, maxPayload: PRE_AUTH_MAX_PAYLOAD });
-      wss.on('error', () => { /* ws は http サーバのエラーを転送する。待ち受けの失敗は、下の listen で受ける */ });
-      await new Promise((res, rej) => {
-        httpServer.once('error', rej);
-        httpServer.listen({ host: remote.host, port: remote.port }, () => { httpServer.off('error', rej); res(); });
-      }).catch((e) => {
-        if (e.code === 'EADDRINUSE') throw Object.assign(new Error(`ポート ${remote.port} は使用中です（${remote.host}:${remote.port} で、別のプロセスが待ち受けています）`), { code: 'PORT_IN_USE', exit: EXIT.CONFLICT, hint: '--port で別のポートを指定してください。別の godra egg serve が動いていないかは godra ps で確認できます' });
-        if (e.code === 'EADDRNOTAVAIL' || e.code === 'EACCES') throw Object.assign(new Error(`${remote.host}:${remote.port} で待ち受けられません（${e.code}）`), { code: 'LISTEN_FAILED', exit: EXIT.USAGE, hint: '--host に、このマシンのアドレス（Tailscale の 100.x.y.z、127.0.0.1 など）を指定してください' });
-        throw e;
-      });
-      httpServer.on('error', () => { /* 待ち受け後のエラーで止めない */ });
+      wss = new WebSocketServer({ noServer: true, maxPayload: PRE_AUTH_MAX_PAYLOAD });
+      wss.on('error', () => { /* 待ち受けの失敗は、下の listen で受ける */ });
+      const listenOne = async (host, port) => {
+        const server = http.createServer((req, res) => { res.writeHead(426, { 'content-type': 'text/plain' }); res.end('WebSocket only\n'); });
+        server.headersTimeout = AUTH_TIMEOUT_MS; // HTTP の upgrade が済まない接続も、数秒で切る
+        server.requestTimeout = AUTH_TIMEOUT_MS;
+        server.maxConnections = 64;
+        server.on('connection', (sock) => {
+          sock.on('error', () => {});
+          // 拒否中の相手は、理由（4429）を返す分だけ許す。数が多ければ、upgrade を待たずに、すぐ切る
+          const entry = preAuth.enter(addrOfSocket(sock), { blocked: limiter.blocked(addrOfSocket(sock)) });
+          if (typeof entry !== 'function') { sock.destroy(); return; }
+          sock.godraLeavePreAuth = entry;
+          sock.once('close', entry);
+        });
+        server.on('upgrade', (req, socket, head) => wss.handleUpgrade(req, socket, head, (ws) => wss.emit('connection', ws, req)));
+        await new Promise((res, rej) => {
+          server.once('error', rej);
+          server.listen({ host, port }, () => { server.off('error', rej); res(); });
+        }).catch((e) => {
+          if (e.code === 'EADDRINUSE') throw Object.assign(new Error(`ポート ${port} は使用中です（${host}:${port} で、別のプロセスが待ち受けています）`), { code: 'PORT_IN_USE', exit: EXIT.CONFLICT, hint: '--port で別のポートを指定してください。別の godra egg serve が動いていないかは godra ps で確認できます' });
+          if (e.code === 'EADDRNOTAVAIL' || e.code === 'EACCES') throw Object.assign(new Error(`${host}:${port} で待ち受けられません（${e.code}）`), { code: 'LISTEN_FAILED', exit: EXIT.USAGE, hint: '--host に、このマシンのアドレス（Tailscale の 100.x.y.z、127.0.0.1 など）を指定してください' });
+          throw e;
+        });
+        server.on('error', () => { /* 待ち受け後のエラーで止めない */ });
+        httpServers.push(server);
+      };
+      // 先頭で決まったポート（--port 0 なら空きの 1 つ）を、残りのアドレスでも使う
+      await listenOne(listenOn[0].host, remote.port);
+      for (const l of listenOn.slice(1)) await listenOne(l.host, httpServers[0].address().port);
     } else {
       wss = new WebSocketServer({ host: '127.0.0.1', port: 0, maxPayload: AUTH_MAX_PAYLOAD });
       await new Promise((r) => wss.once('listening', r));
     }
-    const port = remote ? httpServer.address().port : wss.address().port;
+    const port = remote ? httpServers[0].address().port : wss.address().port;
 
     // 返事を待っているコマンドを、タイムアウトを待たずに失敗させる
     const rejectPending = (message) => {
@@ -209,6 +217,8 @@ export async function supervise(arg) {
       pending.clear();
     };
 
+    // この接続が、こちらのどのアドレスに来たか（egg push が、端末の使っている経路のアドレスで配るため）。IPv4 射影（::ffff:a.b.c.d）は戻す
+    const localOf = (req) => { const a = req.socket?.localAddress; return typeof a === 'string' ? a.replace(/^::ffff:/i, '') : null; };
     wss.on('connection', (ws, req) => {
       let authed = false;
       const addr = remote ? peerOf(req) : '';
@@ -265,7 +275,7 @@ export async function supervise(arg) {
               rejectPending('iPhone の接続が新しい接続に切り替わりました。もう一度実行してください');
             }
             ready = false; // この接続の ready を待つ
-            writeSession(p.id, { hello: { godot: hello.godot, headless: hello.headless, proto: hello.proto }, ...(remote ? { status: 'connecting' } : {}) });
+            writeSession(p.id, { hello: { godot: hello.godot, headless: hello.headless, proto: hello.proto }, ...(remote ? { status: 'connecting', via: localOf(req) } : {}) });
           } else {
             refuse(CLOSE_UNAUTHORIZED);
           }
@@ -291,7 +301,7 @@ export async function supervise(arg) {
         rejectPending('ゲームとの接続が切れました');
         if (remote) {
           ready = false;
-          writeSession(p.id, { status: 'waiting' }); // 終わらずに、つなぎ直しを待つ
+          writeSession(p.id, { status: 'waiting', via: null }); // 終わらずに、つなぎ直しを待つ
         }
       });
     });
@@ -320,7 +330,7 @@ export async function supervise(arg) {
           const waiting = !bridge || bridge.readyState !== 1;
           return reject(Object.assign(new Error(waiting ? 'iPhone が接続していません（待ち受け中）' : 'iPhone は接続しましたが、まだ準備中です（ready を待っています）'), {
             code: 'NOT_CONNECTED', exit: EXIT.DEAD,
-            hint: waiting ? `Egg を開いて、接続先 ws://${remote.host}:${port} とトークンを設定してください。GODRA_KEEP_ALIVE=1 なら、つなぎ直します` : 'しばらく待ってからやり直してください',
+            hint: waiting ? `Egg を開いて、接続先 ws://${listenOn[0].host}:${port} とトークンを設定してください。GODRA_KEEP_ALIVE=1 なら、つなぎ直します` : 'しばらく待ってからやり直してください',
           }));
         }
         if (!bridge) return reject(Object.assign(new Error('ゲームに接続していません'), { code: 'DEAD', exit: EXIT.DEAD }));
@@ -386,7 +396,7 @@ export async function supervise(arg) {
     if (remote) {
       writeSession(p.id, {
         id: p.id, name: p.name, project: p.projectDir, pid: process.pid, mode: 'egg', realtime: true, git: p.git,
-        listen: { host: remote.host, port }, ports: { ws: port }, status: 'waiting', startedAt: new Date().toISOString(), sock,
+        listen: { host: listenOn[0].host, port }, listeners: listenOn.map((l) => ({ host: l.host, port, ...(l.kind ? { kind: l.kind } : {}) })), ports: { ws: port }, status: 'waiting', startedAt: new Date().toISOString(), sock,
       });
     } else {
       // Godot 4.5 以上が必要（Logger を使うため）。古いと、60 秒待って TIMEOUT になるので先に断る

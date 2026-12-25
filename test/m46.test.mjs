@@ -9,11 +9,18 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import net from 'node:net';
 import { spawn } from 'node:child_process';
+import WebSocket from 'ws';
 import {
   SERVICE_TYPE, bonjourFromEnv, buildCommand, decide, displayName, instanceName, isLanAddress, startAdvertise, truncateBytes, txtRecords,
 } from '../src/core/egg-bonjour.js';
 import { ID_ACCEPTED, ID_FORMAT, loadOrCreateId } from '../src/core/egg-id.js';
+import {
+  MAX_LISTENERS, classifyHost, isLanAddress as lanOf, lanFromInterfaces, parseHostList, pickHosts, pickQrHost, bannerLines,
+} from '../src/core/egg-serve.js';
+import { pushHostOf } from '../src/core/egg-push.js';
+import { listSessions } from '../src/core/session.js';
 
 const BIN = path.resolve('bin/godra.js');
 const posix = process.platform !== 'win32';
@@ -214,11 +221,11 @@ test('decide: 既定は LAN のアドレスと 0.0.0.0 だけ広告する。127.
   const lo = decide({ host: '127.0.0.1', env: {} });
   assert.equal(lo.advertise, false);
   assert.match(lo.reason, /ループバック/);
-  assert.match(lo.reason, /--host <LAN のアドレス>/);
+  assert.match(lo.reason, /--lan（または --host <LAN のアドレス>）/);
   for (const h of ['localhost', '::1']) assert.equal(decide({ host: h, env: {} }).advertise, false, h);
   const ts = decide({ host: '100.101.102.103', env: {} });
   assert.equal(ts.advertise, false);
-  assert.equal(ts.reason, 'Tailscale では Bonjour は使えません。同じ Wi-Fi でつなぐなら `--host <LAN のアドレス>`');
+  assert.equal(ts.reason, 'Tailscale では Bonjour は使えません。同じ Wi-Fi でつなぐなら `--lan`（または `--host <LAN のアドレス>`）');
   const pub = decide({ host: '8.8.8.8', env: {} });
   assert.equal(pub.advertise, false);
   assert.match(pub.reason, /--bonjour/);
@@ -364,7 +371,7 @@ test('egg serve の画面: 広告中の行、広告しない理由の行（127.0
   reset();
   const b = await serve({ json: false, args: [] }); // 127.0.0.1 の既定
   try {
-    assert.match(b.out, /Bonjour: ループバック（127\.0\.0\.1）では Bonjour は届きません。同じ Wi-Fi でつなぐなら --host <LAN のアドレス>/);
+    assert.match(b.out, /Bonjour: ループバック（127\.0\.0\.1）では Bonjour は届きません。同じ Wi-Fi でつなぐなら --lan（または --host <LAN のアドレス>）/);
     assert.equal(records().length, 0);
     assert.equal(fs.existsSync(path.join(state, 'egg-id')), false);
   } finally { await b.stop(); }
@@ -457,6 +464,301 @@ test('egg serve: 広告の子が途中で死んでも serve は続く（1 回だ
     assert.equal(s.exited, null, 'serve は続いている');
   } finally { await s.stop(); }
   for (const x of records()) assert.equal(alive(x.pid), false);
+});
+
+// ---------------------------------------------------------------- C: 複数のアドレスで同時に待ち受ける（--host a,b / --lan / --qr-host）
+
+// このマシンの LAN のアドレス（プライベート IPv4）。無ければ、LAN を使うテストは skip
+const lanIface = lanFromInterfaces(os.networkInterfaces());
+const skipLan = lanIface ? false : 'このマシンに LAN のアドレス（プライベート IPv4）が無いため';
+const LAN = lanIface?.host;
+const sessionJson = (id) => { try { return JSON.parse(fs.readFileSync(path.join(state, 'sessions', id, 'session.json'), 'utf8')); } catch { return null; } };
+const urlFor = (host, port) => `ws://${net.isIPv6(host) ? `[${host}]` : host}:${port}`;
+
+// 偽の Egg: hello → ready を送る。localAddress で、こちらの送信元のアドレスを決められる（同じ相手（IP）として、別のリスナーにつなぐため）
+function eggClient(url, token, { localAddress } = {}) {
+  const ws = new WebSocket(url, { localAddress });
+  const c = { ws, code: null, closed: null };
+  c.closed = new Promise((resolve) => { ws.on('close', (code) => { c.code = code; resolve(code); }); ws.on('error', () => {}); });
+  ws.on('open', () => {
+    ws.send(JSON.stringify({ ev: 'hello', token, proto: 1, godot: '4.7-fake', headless: false }));
+    ws.send(JSON.stringify({ ev: 'ready', scene: 'res://fake.tscn' }));
+  });
+  return c;
+}
+async function connectEgg(url, token, opts) {
+  const c = eggClient(url, token, opts);
+  await Promise.race([new Promise((res) => c.ws.once('open', res)), c.closed, sleep(5000)]);
+  return c;
+}
+// 間違ったトークンで 1 回つないで、閉じられたコードを返す
+async function wrongOnce(url, opts) {
+  const c = eggClient(url, 'wrong-token-'.repeat(4), opts);
+  return Promise.race([c.closed, sleep(5000).then(() => 'timeout')]);
+}
+// 生の TCP を開けておく（hello を送らない = 認証前の枠を 1 つ使う）
+async function rawHold(port, host, { localAddress } = {}) {
+  const sock = net.connect({ port, host, localAddress });
+  sock.on('error', () => {});
+  const r = { sock, closed: false };
+  sock.on('close', () => { r.closed = true; });
+  await Promise.race([new Promise((res) => sock.once('connect', res)), new Promise((res) => sock.once('close', res))]);
+  return r;
+}
+const refusedWithin = async (r, ms = 800) => { await until(() => r.closed, { ms, step: 20, what: '切断' }).catch(() => {}); return r.closed; };
+
+test('parseHostList / classifyHost / lanFromInterfaces: カンマ区切りの --host、アドレスの種類、LAN の選び方', () => {
+  assert.deepEqual(parseHostList('127.0.0.1'), ['127.0.0.1']);
+  assert.deepEqual(parseHostList('100.64.0.1, 192.168.0.5 ,100.64.0.1'), ['100.64.0.1', '192.168.0.5'], '空白を除き、同じものは 1 つ');
+  for (const bad of ['', ',', '127.0.0.1,', ',127.0.0.1', '127.0.0.1,,::1', 'a b', '127.0.0.1;::1']) assert.throws(() => parseHostList(bad), (e) => e.code === 'USAGE', JSON.stringify(bad));
+  assert.throws(() => parseHostList(Array.from({ length: MAX_LISTENERS + 1 }, (_, i) => `10.0.0.${i + 1}`).join(',')), (e) => e.code === 'USAGE' && /つまで/.test(e.message));
+  const kinds = { '100.101.102.103': 'tailscale', '192.168.1.2': 'lan', '10.0.0.1': 'lan', '127.0.0.1': 'loopback', '::1': 'loopback', '0.0.0.0': 'any', '::': 'any', '8.8.8.8': 'other', 'mac.example.com': 'other', localhost: 'loopback' };
+  for (const [h, k] of Object.entries(kinds)) assert.equal(classifyHost(h), k, h);
+  const ifs = {
+    lo0: [{ address: '127.0.0.1', family: 'IPv4', internal: true }],
+    utun4: [{ address: '100.88.0.1', family: 'IPv4', internal: false }],
+    en0: [{ address: '192.168.1.20', family: 'IPv4', internal: false }, { address: 'fe80::1', family: 'IPv6', internal: false }],
+    en5: [{ address: '10.1.2.3', family: 'IPv4', internal: false }],
+    bridge0: [{ address: '169.254.9.9', family: 'IPv4', internal: false }],
+  };
+  assert.equal(lanFromInterfaces(ifs, undefined).host, '192.168.1.20', '複数あれば、最初の 1 つ（プライベート IPv4 だけ。169.254 と IPv6 と Tailscale は除く）');
+  assert.equal(lanFromInterfaces(ifs, '10.1.2.3').host, '10.1.2.3', '既定の経路のものを優先');
+  assert.equal(lanFromInterfaces(ifs, '8.8.8.8').host, '192.168.1.20', '既定の経路が一覧に無ければ最初の 1 つ');
+  assert.equal(lanFromInterfaces({ lo0: ifs.lo0, utun4: ifs.utun4, bridge0: ifs.bridge0 }, undefined), null);
+});
+
+test('pickHosts: 既定は LAN を足さない（Tailscale だけ。無ければ 127.0.0.1）。--lan で LAN を足す。--host a,b は複数。LAN が無ければ USAGE', async () => {
+  const ifs = {
+    lo0: [{ address: '127.0.0.1', family: 'IPv4', internal: true }],
+    utun4: [{ address: '100.88.0.1', family: 'IPv4', internal: false }],
+    en0: [{ address: '192.168.1.20', family: 'IPv4', internal: false }],
+  };
+  const noTs = { lo0: ifs.lo0, en0: ifs.en0 };
+  const none = () => { throw new Error('tailscale がない'); };
+  const hostsOf = (r) => r.listeners.map((l) => `${l.host}/${l.kind}`);
+  assert.deepEqual(hostsOf(await pickHosts({ interfaces: ifs, tailscaleRun: none })), ['100.88.0.1/tailscale'], '既定: LAN があっても足さない');
+  const fallback = await pickHosts({ interfaces: noTs, tailscaleRun: none });
+  assert.deepEqual(hostsOf(fallback), ['127.0.0.1/loopback']);
+  assert.match(fallback.notice, /Tailscale が見つからない/);
+  const both = await pickHosts({ interfaces: ifs, tailscaleRun: none, lan: true, defaultAddress: '192.168.1.20' });
+  assert.deepEqual(hostsOf(both), ['100.88.0.1/tailscale', '192.168.1.20/lan']);
+  assert.equal(both.listeners[1].source, 'lan');
+  const lanOnly = await pickHosts({ interfaces: noTs, tailscaleRun: none, lan: true, defaultAddress: null });
+  assert.deepEqual(hostsOf(lanOnly), ['192.168.1.20/lan'], 'Tailscale が無ければ LAN だけ（127.0.0.1 には戻さない）');
+  assert.match(lanOnly.notice, /LAN のアドレス（192\.168\.1\.20）だけで待ち受けます/);
+  assert.deepEqual(hostsOf(await pickHosts({ host: '100.64.0.9,192.168.5.5', interfaces: ifs, tailscaleRun: none })), ['100.64.0.9/tailscale', '192.168.5.5/lan']);
+  assert.deepEqual(hostsOf(await pickHosts({ host: '127.0.0.1', lan: true, interfaces: ifs, tailscaleRun: none, defaultAddress: null })), ['127.0.0.1/loopback', '192.168.1.20/lan']);
+  assert.deepEqual(hostsOf(await pickHosts({ host: '192.168.1.20', lan: true, interfaces: ifs, tailscaleRun: none, defaultAddress: null })), ['192.168.1.20/lan'], '同じアドレスは 2 つにしない');
+  await assert.rejects(pickHosts({ interfaces: { lo0: ifs.lo0 }, tailscaleRun: none, lan: true, defaultAddress: null }), (e) => e.code === 'USAGE' && /LAN のアドレス/.test(e.message));
+});
+
+test('pickQrHost: 既定は Tailscale、無ければ LAN、無ければ先頭。--qr-host tailscale|lan|<待ち受けているアドレス>。待ち受けていないものは USAGE', () => {
+  const L = (host) => ({ host, kind: classifyHost(host) });
+  const ts = L('100.88.0.1'); const lan = L('192.168.1.2'); const lo = L('127.0.0.1');
+  assert.equal(pickQrHost([lo, lan, ts]), ts);
+  assert.equal(pickQrHost([lo, lan]), lan);
+  assert.equal(pickQrHost([lo]), lo);
+  assert.equal(pickQrHost([ts, lan], 'lan'), lan);
+  assert.equal(pickQrHost([ts, lan], 'tailscale'), ts);
+  assert.equal(pickQrHost([ts, lan], '192.168.1.2'), lan);
+  assert.equal(pickQrHost([ts, lo], 'loopback'), lo);
+  assert.throws(() => pickQrHost([ts], 'lan'), (e) => e.code === 'USAGE' && /--lan/.test(e.hint));
+  assert.throws(() => pickQrHost([lan], 'tailscale'), (e) => e.code === 'USAGE');
+  assert.throws(() => pickQrHost([ts], '192.168.9.9'), (e) => e.code === 'USAGE' && /待ち受けていません/.test(e.message));
+  assert.throws(() => pickQrHost([ts], 'not a host'), (e) => e.code === 'USAGE');
+});
+
+test('bannerLines: 待ち受けが複数なら、先頭に種類を添え、残りを並べる（1 つなら、これまでどおり）', () => {
+  const base = { token: undefined, tokenSource: 'saved', tokenFile: '/x/egg-token', sessionId: 'abcd1234', name: 'egg-1', notices: [] };
+  const one = bannerLines({ ...base, url: 'ws://127.0.0.1:1' });
+  assert.ok(one.includes('  接続先:   ws://127.0.0.1:1'));
+  const two = bannerLines({ ...base, url: 'ws://100.1.1.1:1', kind: 'tailscale', extraUrls: [{ url: 'ws://192.168.0.2:1', kind: 'lan' }] });
+  assert.ok(two.includes('  接続先:   ws://100.1.1.1:1（Tailscale。QR / .godraegg はこちら）'));
+  assert.ok(two.includes('            ws://192.168.0.2:1（LAN）'));
+});
+
+test('egg serve --host 127.0.0.1,::1: 2 つのアドレスで同じポートを待ち受け、どちらからも認証できる。--json の listen と session の listeners。接続の置き換えは共有', { timeout: 90_000 }, async () => {
+  reset();
+  const s = await serve({ host: null, args: ['--host', '127.0.0.1,::1', '--no-bonjour'] });
+  try {
+    const port = s.port;
+    assert.deepEqual(s.info.listen, [{ host: '127.0.0.1', port, kind: 'loopback' }, { host: '::1', port, kind: 'loopback' }]);
+    assert.equal(s.info.host, '127.0.0.1', '互換: host / url は先頭');
+    assert.equal(s.info.url, `ws://127.0.0.1:${port}`);
+    assert.match(s.info.pairUri, new RegExp(`^godra-egg://pair\\?host=127\\.0\\.0\\.1%3A${port}&token=`), 'URI の形は変えない（host= は 1 つ）');
+    const j = sessionJson(s.id);
+    assert.deepEqual(j.listen, { host: '127.0.0.1', port }, '互換: listen は先頭の単数');
+    assert.deepEqual(j.listeners, [{ host: '127.0.0.1', port, kind: 'loopback' }, { host: '::1', port, kind: 'loopback' }]);
+    // どちらからも認証できて、via が接続の経路のアドレスになる。push のホストもそれに合う
+    const a = await connectEgg(urlFor('127.0.0.1', port), s.token);
+    await until(() => sessionJson(s.id)?.status === 'ready' && sessionJson(s.id)?.via === '127.0.0.1', { what: 'IPv4 で ready' });
+    assert.equal(pushHostOf(listSessions().find((x) => x.id === s.id)), '127.0.0.1');
+    // 別のリスナーから認証が通ると、古い接続は置き換えられる（接続の 1 本の枠は共有）
+    const b = await connectEgg(urlFor('::1', port), s.token);
+    await until(() => sessionJson(s.id)?.via === '::1' && sessionJson(s.id)?.status === 'ready', { what: 'IPv6 に置き換わる' });
+    assert.notEqual(await Promise.race([a.closed, sleep(5000).then(() => 'still open')]), 'still open', '古い接続は閉じられる');
+    assert.equal(pushHostOf(listSessions().find((x) => x.id === s.id)), '::1', '端末がつないでいる経路に合わせる');
+    // 切れたら via は消え、push のホストは先頭に戻る
+    b.ws.close();
+    await until(() => sessionJson(s.id)?.status === 'waiting' && sessionJson(s.id)?.via === null, { what: '切断' });
+    assert.equal(pushHostOf(listSessions().find((x) => x.id === s.id)), '127.0.0.1');
+    // 間違ったトークンは、どちらのリスナーでも 4401
+    assert.equal(await wrongOnce(urlFor('127.0.0.1', port)), 4401);
+    assert.equal(await wrongOnce(urlFor('::1', port)), 4401);
+    // godra stop で、どちらのポートも閉じる
+    await s.stop();
+    for (const h of ['127.0.0.1', '::1']) {
+      const r = await rawHold(port, h);
+      assert.equal(r.closed || r.sock.destroyed, true, `${h} は閉じた`);
+      r.sock.destroy();
+    }
+  } finally { await s.stop(); }
+});
+
+test('pushHostOf: 待ち受けが 1 つなら listen の host（これまでどおり）。複数で via が分からなければ先頭', () => {
+  assert.equal(pushHostOf({ id: 'nope', listen: { host: '100.1.1.1', port: 1 } }), '100.1.1.1');
+  assert.equal(pushHostOf({ id: 'nope', listen: { host: '100.1.1.1', port: 1 }, listeners: [{ host: '100.1.1.1' }, { host: '192.168.0.2' }] }), '100.1.1.1');
+  assert.equal(pushHostOf({ id: 'nope' }), undefined);
+});
+
+test('認証前の接続の枠（全体 16）は、アドレスをまたいで共有する', { timeout: 60_000 }, async () => {
+  reset();
+  const s = await serve({ host: null, args: ['--host', '127.0.0.1,::1', '--no-bonjour'], env: { GODRA_EGG_MAX_PRE_AUTH_PER_IP: '64' } });
+  const held = [];
+  try {
+    for (let i = 0; i < 8; i++) held.push(await rawHold(s.port, '127.0.0.1'));
+    for (let i = 0; i < 8; i++) held.push(await rawHold(s.port, '::1'));
+    assert.equal(held.filter((h) => h.closed).length, 0, '16 本までは通る');
+    const x = await rawHold(s.port, '::1');
+    const y = await rawHold(s.port, '127.0.0.1');
+    assert.equal(await refusedWithin(x), true, '17 本目（IPv6 側）は断られる');
+    assert.equal(await refusedWithin(y), true, '17 本目（IPv4 側）も断られる');
+    for (const h of held) h.sock.destroy();
+    await sleep(300);
+    const z = await rawHold(s.port, '::1'); // 枠が戻れば、また通る
+    await sleep(300);
+    assert.equal(z.closed, false);
+    z.sock.destroy();
+  } finally { for (const h of held) h.sock.destroy(); await s.stop(); }
+});
+
+test('LAN のアドレスと 127.0.0.1 の両方: 同じ相手（IP）の枠と、認証の失敗の回数は、リスナーをまたいで共有する', { skip: skipLan, timeout: 90_000 }, async () => {
+  reset();
+  const s = await serve({ host: null, args: ['--host', `127.0.0.1,${LAN}`, '--no-bonjour'] });
+  const held = [];
+  try {
+    const A = ['127.0.0.1', s.port]; const B = [LAN, s.port];
+    const from = { localAddress: '127.0.0.1' }; // どちらのリスナーにも、同じ送信元（= 同じ相手）でつなぐ
+    // 1) 同じ相手の認証前の枠（4 本）: 一方で 3 本・他方で 1 本使うと、どちらの 5 本目も断られる
+    for (let i = 0; i < 3; i++) held.push(await rawHold(A[1], A[0], from));
+    held.push(await rawHold(B[1], B[0], from));
+    assert.equal(held.filter((h) => h.closed).length, 0, '4 本までは通る');
+    const fifthB = await rawHold(B[1], B[0], from);
+    const fifthA = await rawHold(A[1], A[0], from);
+    assert.equal(await refusedWithin(fifthB), true, '他方（LAN 側）の 5 本目は断られる');
+    assert.equal(await refusedWithin(fifthA), true, '一方（127.0.0.1 側）の 5 本目も断られる');
+    for (const h of held) h.sock.destroy();
+    held.length = 0;
+    await sleep(300);
+    // 2) 認証の失敗: 10 回（一方で 5、他方で 5）で、その相手は両方のリスナーで 4429（拒否中）になる
+    const urlA = urlFor(...A); const urlB = urlFor(...B);
+    for (let i = 0; i < 5; i++) assert.equal(await wrongOnce(urlA, from), 4401);
+    for (let i = 0; i < 5; i++) assert.equal(await wrongOnce(urlB, from), 4401);
+    assert.equal(await wrongOnce(urlA, from), 4429, '一方（127.0.0.1 側）でも拒否中');
+    assert.equal(await wrongOnce(urlB, from), 4429, '他方（LAN 側）でも拒否中');
+    const good = await connectEgg(urlB, s.token, from);
+    assert.equal(await Promise.race([good.closed, sleep(3000).then(() => 'open')]), 4429, '正しいトークンでも、拒否中は通らない');
+  } finally { for (const h of held) h.sock.destroy(); await s.stop(); }
+});
+
+test('--lan: 既定の待ち受けに LAN を足す。警告を 1 行出す。Tailscale が無ければ LAN だけ。--lan なしでは LAN で待ち受けない', { skip: skipLan, timeout: 90_000 }, async () => {
+  reset();
+  const plain = await serve({ host: null, args: ['--host', '127.0.0.1', '--no-bonjour'] });
+  try {
+    assert.deepEqual(plain.info.listen.map((l) => l.kind), ['loopback']);
+    const r = await rawHold(plain.port, LAN);
+    assert.equal(r.closed || r.sock.destroyed, true, 'LAN のアドレスには、つながらない');
+    r.sock.destroy();
+    assert.ok(!plain.info.warnings.some((w) => /LAN の接続は暗号化されません/.test(w)));
+  } finally { await plain.stop(); }
+
+  const s = await serve({ host: null, args: ['--host', '127.0.0.1', '--lan', '--no-bonjour'] });
+  try {
+    assert.deepEqual(s.info.listen.map((l) => `${l.host}/${l.kind}`).sort(), [`${LAN}/lan`, '127.0.0.1/loopback'].sort());
+    assert.equal(s.info.host, LAN, 'QR の host は、Tailscale が無ければ LAN（loopback より優先）');
+    assert.equal(s.info.url, `ws://${LAN}:${s.port}`);
+    assert.ok(s.info.warnings.includes(`LAN の接続は暗号化されません。信頼できる Wi-Fi でだけ使ってください（${LAN}。ws:// は、同じ Wi-Fi の盗聴でトークンが見えうる）`), s.info.warnings.join('\n'));
+    assert.match(s.info.pairUri, new RegExp(`host=${LAN.replace(/\./g, '\\.')}%3A${s.port}&`));
+    assert.equal(sessionJson(s.id).listen.host, LAN, '互換の listen は QR のアドレス');
+    const c = await connectEgg(urlFor(LAN, s.port), s.token);
+    await until(() => sessionJson(s.id)?.via === LAN && sessionJson(s.id)?.status === 'ready', { what: 'LAN の via' });
+    assert.equal(pushHostOf(listSessions().find((x) => x.id === s.id)), LAN);
+    c.ws.close();
+  } finally { await s.stop(); }
+
+  const e = await serve({ host: null, args: ['--host', '127.0.0.1', '--no-bonjour'], env: { GODRA_EGG_LAN: '1' } });
+  try { assert.ok(e.info.listen.some((l) => l.kind === 'lan')); } finally { await e.stop(); }
+  fs.writeFileSync(path.join(state, 'config.json'), JSON.stringify({ egg: { lan: true } }));
+  const f = await serve({ host: null, args: ['--host', '127.0.0.1', '--no-bonjour'] });
+  try { assert.ok(f.info.listen.some((l) => l.kind === 'lan')); } finally { await f.stop(); fs.rmSync(path.join(state, 'config.json')); }
+});
+
+test('egg.lan は godra.toml からは変えられない（このマシン全体の設定）', { timeout: 30_000 }, async () => {
+  const dir = fs.mkdtempSync(path.join(root, 'proj-'));
+  fs.writeFileSync(path.join(dir, 'project.godot'), 'config_version=5\n');
+  fs.writeFileSync(path.join(dir, 'godra.toml'), '[egg]\nlan = true\n');
+  const r = await new Promise((resolve) => {
+    const c = spawn(process.execPath, [BIN, 'egg', 'serve', '--port', '0', '--host', '127.0.0.1', '--json'], { cwd: dir, env: { ...baseEnv } });
+    let out = ''; let err = '';
+    c.stdout.on('data', (d) => { out += d; }); c.stderr.on('data', (d) => { err += d; });
+    const t = setTimeout(() => c.kill('SIGKILL'), 15_000);
+    c.on('close', (code) => { clearTimeout(t); resolve({ code, out, err }); });
+  });
+  assert.notEqual(r.code, 0);
+  assert.match(`${r.out}${r.err}`, /egg\.lan は、このマシン全体の設定なので、godra\.toml には書けません/);
+});
+
+test('--qr-host: QR / .godraegg に入れるアドレスを、待ち受けているものから選ぶ。待ち受けていないものは USAGE。egg pair --file も同じ', { timeout: 90_000 }, async () => {
+  reset();
+  const s = await serve({ host: null, args: ['--host', '127.0.0.1,::1', '--qr-host', '::1', '--no-bonjour', '--pair-file'] });
+  try {
+    assert.equal(s.info.host, '::1');
+    assert.equal(s.info.url, `ws://[::1]:${s.port}`);
+    assert.match(s.info.pairUri, new RegExp(`host=%5B%3A%3A1%5D%3A${s.port}&`));
+    assert.deepEqual(s.info.listen.map((l) => l.host), ['::1', '127.0.0.1'], '先頭は QR のアドレス');
+    assert.ok(fs.readFileSync(s.info.pairFile, 'utf8').includes(`host=%5B%3A%3A1%5D%3A${s.port}`), '.godraegg も同じアドレス');
+    const out = fs.mkdtempSync(path.join(root, 'pair-'));
+    const p1 = await godra(['egg', 'pair', '--file', '--out', out, '-s', s.id, '--qr-host', '127.0.0.1', '--json']);
+    assert.equal(p1.code, 0, p1.err);
+    assert.equal(JSON.parse(p1.out).result.host, '127.0.0.1');
+    const p2 = await godra(['egg', 'pair', '--file', '--out', out, '--force', '-s', s.id, '--json']);
+    assert.equal(JSON.parse(p2.out).result.host, '::1', '既定は session の先頭（QR のアドレス）');
+    const p3 = await godra(['egg', 'pair', '--file', '--out', out, '--force', '-s', s.id, '--qr-host', 'lan']);
+    assert.equal(p3.code, 2);
+    const p4 = await godra(['egg', 'pair', '--file', '--out', out, '--force', '-s', s.id, '--host', '127.0.0.1', '--qr-host', 'lan']);
+    assert.equal(p4.code, 2, '--host と --qr-host は併用できない');
+  } finally { await s.stop(); }
+  const bad = await godra(['egg', 'serve', '--port', '0', '--host', '127.0.0.1', '--qr-host', 'lan', '--json']);
+  assert.equal(bad.code, 2);
+  assert.match(bad.err, /--qr-host lan/);
+  const bad2 = await godra(['egg', 'serve', '--port', '0', '--host', '127.0.0.1', '--qr-host', '10.9.9.9', '--json']);
+  assert.equal(bad2.code, 2);
+  const empty = await godra(['egg', 'serve', '--port', '0', '--host', '127.0.0.1,', '--json']);
+  assert.equal(empty.code, 2, '空の要素');
+});
+
+test('Bonjour は、LAN のアドレスで待ち受けているとき、既定で広告する（--lan で LAN を足せば、127.0.0.1 と一緒でも）。LAN が無ければ広告しない', { skip: skipLan, timeout: 90_000 }, async () => {
+  reset();
+  const s = await serve({ host: null, args: ['--host', '127.0.0.1', '--lan'] });
+  try {
+    assert.equal(s.info.bonjour.advertised, true, s.info.bonjour.reason);
+    assert.equal(records().length, 1);
+    assert.deepEqual(records()[0].argv.slice(2, 5), ['_godra-egg._tcp', 'local', String(s.port)]);
+    assert.ok(!s.info.warnings.some((w) => /届きません/.test(w)), 'LAN があるので、「届きません」の注意は出ない');
+  } finally { await s.stop(); }
+  resetLog();
+  const t = await serve({ host: null, args: ['--host', '127.0.0.1,::1'] });
+  try { assert.equal(t.info.bonjour.advertised, false); assert.equal(records().length, 0); } finally { await t.stop(); }
 });
 
 // ---------------------------------------------------------------- 実機（macOS の dns-sd）

@@ -8,7 +8,9 @@ import os from 'node:os';
 import net from 'node:net';
 import { spawn } from 'node:child_process';
 import { EXIT, GodraError } from './errors.js';
-import { isLoopback, isTailscaleAddress } from './egg-serve.js';
+import { classifyHost, isLanAddress } from './egg-serve.js';
+
+export { isLanAddress }; // 判定は egg-serve.js に置いた（待ち受けの種類と同じ決まり）
 
 export const SERVICE_TYPE = '_godra-egg._tcp';
 export const SERVICE_PREFIX = 'godra-';
@@ -53,19 +55,6 @@ export function buildCommand({ platform = process.platform, port, instance, txt 
 
 // ---- 広告するかどうか ----
 
-// LAN のアドレスか: プライベート IPv4（10/8、172.16/12、192.168/16）とリンクローカル（169.254/16、fe80::/10）、IPv6 の ULA（fc00::/7）
-export function isLanAddress(host) {
-  const h = String(host).trim().toLowerCase();
-  const m = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(h);
-  if (m) {
-    const o = m.slice(1).map(Number);
-    if (o.some((n) => n > 255)) return false;
-    return o[0] === 10 || (o[0] === 172 && o[1] >= 16 && o[1] <= 31) || (o[0] === 192 && o[1] === 168) || (o[0] === 169 && o[1] === 254);
-  }
-  if (net.isIPv6(h)) return /^fe[89ab][0-9a-f]:/.test(h) || /^f[cd][0-9a-f]{2}:/.test(h);
-  return false;
-}
-const isAnyAddress = (host) => host === '0.0.0.0' || host === '::'; // 全アドレス。LAN の側にも出る
 
 const TRUE = /^(1|true|yes|on)$/i;
 const FALSE = /^(0|false|no|off)$/i;
@@ -81,8 +70,9 @@ export function bonjourFromEnv(env = process.env) {
 }
 
 // フラグ（--bonjour / --no-bonjour）> 環境変数 > 既定（アドレスで決める）。
+// 待ち受けが複数あるとき（hosts）は、1 つでも LAN（か全アドレス）なら広告する。host は 1 つの指定（単体のテスト用）
 // 戻り値: { advertise: bool, reason?, warning?, source }。reason は広告しない理由、warning は広告するが届かない見込みのとき
-export function decide({ host, flagOn = false, flagOff = false, env = process.env } = {}) {
+export function decide({ host, hosts, flagOn = false, flagOff = false, env = process.env } = {}) {
   if (flagOn && flagOff) throw new GodraError('USAGE', '--bonjour と --no-bonjour は、いっしょに使えません', { exit: EXIT.USAGE });
   let want; // true | false | undefined
   let source = 'default';
@@ -92,19 +82,25 @@ export function decide({ host, flagOn = false, flagOff = false, env = process.en
   }
   const turnedOff = source === 'flag' ? '--no-bonjour が指定されているので、広告しません' : 'GODRA_EGG_BONJOUR=0 なので、広告しません';
   if (want === false) return { advertise: false, reason: turnedOff, source };
-  const reach = classify(host);
+  const reach = classifyAll([].concat(hosts ?? host ?? []));
   if (want === true) return { advertise: true, source, ...(reach.reachable ? {} : { warning: `${reach.why}。Bonjour は、同じ LAN の端末には届きません（--bonjour は検証用です）` }) };
   return reach.reachable ? { advertise: true, source } : { advertise: false, reason: reach.reason, source };
 }
 
-// 待ち受けアドレスが、mDNS の届く LAN か
+// 待ち受けアドレスが、mDNS の届く LAN か。複数なら、届くものが 1 つでもあれば届く（無ければ、先頭の理由）
+function classifyAll(hosts) {
+  const each = hosts.map(classify);
+  return each.find((r) => r.reachable) ?? each[0] ?? { reachable: false, why: '待ち受けのアドレスがありません', reason: '待ち受けのアドレスがないので、広告しません' };
+}
+
 function classify(host) {
-  if (isAnyAddress(host) || isLanAddress(host)) return { reachable: true };
-  if (isLoopback(host)) {
-    return { reachable: false, why: `待ち受けが ${host}（ループバック）です`, reason: `ループバック（${host}）では Bonjour は届きません。同じ Wi-Fi でつなぐなら --host <LAN のアドレス>` };
+  const kind = classifyHost(host);
+  if (kind === 'any' || kind === 'lan') return { reachable: true };
+  if (kind === 'loopback') {
+    return { reachable: false, why: `待ち受けが ${host}（ループバック）です`, reason: `ループバック（${host}）では Bonjour は届きません。同じ Wi-Fi でつなぐなら --lan（または --host <LAN のアドレス>）` };
   }
-  if (isTailscaleAddress(host)) {
-    return { reachable: false, why: `待ち受けが ${host}（Tailscale）です`, reason: 'Tailscale では Bonjour は使えません。同じ Wi-Fi でつなぐなら `--host <LAN のアドレス>`' };
+  if (kind === 'tailscale') {
+    return { reachable: false, why: `待ち受けが ${host}（Tailscale）です`, reason: 'Tailscale では Bonjour は使えません。同じ Wi-Fi でつなぐなら `--lan`（または `--host <LAN のアドレス>`）' };
   }
   return { reachable: false, why: `待ち受けが ${host} で、LAN のアドレスではありません`, reason: `${host} は LAN のアドレス（10.x / 172.16〜31.x / 192.168.x / リンクローカル）ではないので、広告しません。広告するなら --bonjour` };
 }

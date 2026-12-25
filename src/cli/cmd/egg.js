@@ -1,6 +1,7 @@
 // iPhone（Egg）の待ち受け。Godot は起動せず、iPhone 側のブリッジが逆接続してくるのを待つ。説明は docs/features/egg.md。
 // supervisor は src/supervisor/main.js（p.remote があるとき）。ここでは引数を確かめて、supervisor を起動し、接続先とトークンを画面に出す。
 import fs from 'node:fs';
+import os from 'node:os';
 import net from 'node:net';
 import path from 'node:path';
 import crypto from 'node:crypto';
@@ -14,7 +15,7 @@ import { isAlive, readSession, reapStale } from '../../core/session.js';
 import { gitInfo } from '../../core/fleet.js';
 import { intOf, setting } from '../../core/config.js';
 import { loadOrCreateToken } from '../../core/egg-token.js';
-import { DEFAULT_PORT, authFailureLine, bannerLines, checkHost, hostWarnings, pairUri, pairingLines, pickHost, preAuthPerIpFrom, resolveToken } from '../../core/egg-serve.js';
+import { DEFAULT_PORT, authFailureLine, bannerLines, checkHost, classifyHost, hostWarnings, lanFromInterfaces, defaultRouteAddress, pairUri, pairingLines, pickHost, pickHosts, pickQrHost, preAuthPerIpFrom, resolveToken } from '../../core/egg-serve.js';
 import { CALL_TIMEOUT_MS, pickEggSession } from '../../core/egg-call.js';
 import { DEFAULT_TIMEOUT_MS, eggPush } from '../../core/egg-push.js';
 import { eggLs, eggPlay, eggStop, recordStart, recordStop, scenarioLs, scenarioPlay, scenarioPull, scenarioPush, scenarioRm } from '../../core/egg-ops.js';
@@ -25,8 +26,9 @@ import { decide as decideBonjour, startAdvertise } from '../../core/egg-bonjour.
 import { loadOrCreateId } from '../../core/egg-id.js';
 
 export const help = [
-  '  egg serve [--port 47600] [--host <addr>] [--token <T>] [--rotate-token] [--no-exec | --allow-exec] [--no-qr] [--show-uri] [--pair-file] [--bonjour | --no-bonjour]   iPhone の Godot（Egg）の接続を待ち受ける（Godot は起動しない。接続後は state / exec / input / step などが、普通のセッションとして使える）',
-  '        --host の既定は Tailscale のアドレス（100.64.0.0/10。無ければ 127.0.0.1）。トークンはどの host でも必須',
+  '  egg serve [--port 47600] [--host <addr>] [--token <T>] [--rotate-token] [--no-exec | --allow-exec] [--no-qr] [--show-uri] [--pair-file] [--bonjour | --no-bonjour] [--lan] [--qr-host tailscale|lan|<addr>]   iPhone の Godot（Egg）の接続を待ち受ける（Godot は起動しない。接続後は state / exec / input / step などが、普通のセッションとして使える）',
+  '        --host の既定は Tailscale のアドレス（100.64.0.0/10。無ければ 127.0.0.1）。トークンはどの host でも必須。--host a,b（カンマ区切り）で、複数のアドレスを同時に待ち受けられます（4 つまで）。認証前の接続の枠・失敗の回数・接続の置き換えは、すべてのアドレスで共有します',
+  '        --lan（または GODRA_EGG_LAN=1）: 既定の待ち受けに、LAN のアドレス（プライベート IPv4。複数あれば既定の経路のもの 1 つ）を足す。既定は足さない（LAN の ws:// は暗号化されず、同じ Wi-Fi の盗聴でトークンが見えうる。Tailscale は暗号化される）。godra.toml からは変えられません。QR / .godraegg の host は 1 つだけ: 既定は Tailscale（無ければ LAN）。--qr-host tailscale|lan|<待ち受けているアドレス> で選べます',
   '        トークンの決め方: --token > 環境変数 GODRA_TOKEN > 保存済みのトークン > 新しく生成して保存。指定したトークン（--token / GODRA_TOKEN）は保存しません。保存先は <GODRA_HOME>/egg-token（0600。1 台の Mac に 1 つ）なので、再起動しても同じトークンが使え、iPhone のペアリングをやり直さずに済みます（保存済みのときは、トークンの文字を画面に出しません。QR には入ります）',
   '        --rotate-token: 保存済みのトークンを捨てて、新しく生成して保存します（ペアリングが無効になります。端末をなくしたときなどに。--token / GODRA_TOKEN とは併用できません）',
   '        端末（TTY）には、接続先とトークンの QR コードを出します（iPhone のカメラで読むと Egg が開く）。--no-qr で止める。--show-uri で、QR の下に URI（トークンを含む）も出す。--json では、QR の代わりに result.pairUri（トークンを含む。ログに残さないこと）',
@@ -50,12 +52,12 @@ const usage = (message, hint) => new GodraError('USAGE', message, { exit: EXIT.U
 
 // サブコマンドごとの、使えるオプション（--json / --session はどれでも受ける）
 const OPTIONS = {
-  serve: ['port', 'host', 'token', 'rotate-token', 'no-exec', 'allow-exec', 'no-qr', 'show-uri', 'pair-file', 'bonjour', 'no-bonjour'],
+  serve: ['port', 'host', 'token', 'rotate-token', 'no-exec', 'allow-exec', 'no-qr', 'show-uri', 'pair-file', 'bonjour', 'no-bonjour', 'lan', 'qr-host'],
   push: ['name', 'play', 'scene', 'timeout', 'godot', 'preset', 'include', 'host', 'show-url'],
   play: ['scene', 'timeout'],
   stop: ['timeout'],
   ls: ['timeout'],
-  pair: ['file', 'out', 'force', 'host', 'port'],
+  pair: ['file', 'out', 'force', 'host', 'port', 'qr-host'],
   scenario: ['out', 'force', 'name', 'speed', 'project', 'scene', 'timeout'],
 };
 const SUBCOMMANDS = Object.keys(OPTIONS);
@@ -70,7 +72,7 @@ export const commands = {
     const { values, positionals } = parse(args, {
       port: { type: 'string' }, host: { type: 'string' }, token: { type: 'string' },
       'rotate-token': { type: 'boolean' }, 'no-exec': { type: 'boolean' }, 'allow-exec': { type: 'boolean' }, 'no-qr': { type: 'boolean' }, 'show-uri': { type: 'boolean' },
-      'pair-file': { type: 'boolean' }, bonjour: { type: 'boolean' }, 'no-bonjour': { type: 'boolean' }, name: { type: 'string' }, play: { type: 'boolean' }, scene: { type: 'string' }, timeout: { type: 'string' }, godot: { type: 'string' },
+      'pair-file': { type: 'boolean' }, bonjour: { type: 'boolean' }, 'no-bonjour': { type: 'boolean' }, lan: { type: 'boolean' }, 'qr-host': { type: 'string' }, name: { type: 'string' }, play: { type: 'boolean' }, scene: { type: 'string' }, timeout: { type: 'string' }, godot: { type: 'string' },
       preset: { type: 'string' }, include: { type: 'string' }, 'show-url': { type: 'boolean' }, file: { type: 'boolean' }, out: { type: 'string' }, force: { type: 'boolean' },
       speed: { type: 'string' }, project: { type: 'string' },
     }, true);
@@ -80,7 +82,7 @@ export const commands = {
       if (!COMMON.has(k) && !OPTIONS[sub].includes(k)) throw usage(`--${k} は egg ${sub} では使えません`, 'godra egg --help');
     }
     if (sub === 'serve') {
-      if (rest.length) throw usage('egg serve に位置引数はありません（godra egg serve [--port N] [--host H] [--token T] [--rotate-token] [--no-qr] [--show-uri] [--pair-file] [--bonjour | --no-bonjour]）', 'godra egg --help');
+      if (rest.length) throw usage('egg serve に位置引数はありません（godra egg serve [--port N] [--host H] [--token T] [--rotate-token] [--no-qr] [--show-uri] [--pair-file] [--bonjour | --no-bonjour] [--lan] [--qr-host tailscale|lan|<addr>]）', 'godra egg --help');
       return serve(values);
     }
     return control(sub, rest, values);
@@ -163,11 +165,26 @@ async function pair(rest, values) {
   let host;
   let port;
   if (values.host !== undefined) checkHost(values.host);
+  if (values.host !== undefined && values['qr-host'] !== undefined) throw usage('--host と --qr-host は、いっしょに使えません', '--host は渡すアドレスをそのまま指定、--qr-host は待ち受けているアドレスから選びます');
   const explicitPort = values.port === undefined ? undefined : intOf(values.port, '--port', { min: 1, max: 65_535 });
   let running = null;
   try { running = eggSessionOf(values); } catch (e) { if (e.code !== 'NO_SESSION' || values.session) throw e; } // 動いていなければ、既定の決め方
-  if (running?.listen) { host = values.host ?? running.listen.host; port = explicitPort ?? running.listen.port; }
-  else { host = pickHost({ host: values.host }).host; port = explicitPort ?? DEFAULT_PORT; }
+  if (running?.listen) {
+    // 待ち受けが複数なら（session の listeners）、QR と同じ決め方（既定は Tailscale、無ければ LAN。--qr-host で選ぶ）
+    const ls = (running.listeners?.length ? running.listeners : [running.listen]).map((l) => ({ ...l, kind: l.kind ?? classifyHost(l.host) }));
+    host = values.host ?? pickQrHost(ls, values['qr-host']).host;
+    port = explicitPort ?? running.listen.port;
+  } else {
+    const want = values['qr-host'];
+    if (want === 'lan') {
+      const l = lanFromInterfaces(os.networkInterfaces(), await defaultRouteAddress());
+      if (!l) throw usage('LAN のアドレス（プライベート IPv4）が見つかりません', '--host にアドレスを直接指定してください');
+      host = l.host;
+    } else if (want === 'loopback') host = '127.0.0.1';
+    else if (want !== undefined && want !== 'tailscale') { checkHost(want); host = want; }
+    else host = pickHost({ host: values.host }).host;
+    port = explicitPort ?? DEFAULT_PORT;
+  }
   if (isWildcard(host)) throw usage(`待ち受けが全アドレス（${host}）なので、端末に渡すアドレスを決められません`, '--host に、端末から届くこのマシンのアドレス（Tailscale など）を指定してください');
   const f = createPairFile(pairUri({ host, port, token }), { out: values.out, force: !!values.force });
   const data = { file: f.file, dir: f.dir, bytes: f.bytes, host, port, temporary: f.temporary }; // 中身（トークン）は出さない
@@ -182,12 +199,16 @@ async function pair(rest, values) {
 
 async function serve(values) {
   const port = values.port === undefined ? DEFAULT_PORT : intOf(values.port, '--port', { min: 0, max: 65_535 });
-  if (values.host !== undefined) checkHost(values.host);
-  const host = pickHost({ host: values.host });
+  // 待ち受けるアドレス（既定は Tailscale だけ。LAN は --lan / GODRA_EGG_LAN / egg.lan で明示したときだけ。--host a,b で複数）
+  const lanOn = !!values.lan || !!setting('egg.lan');
+  const plan = await pickHosts({ host: values.host, lan: lanOn });
+  const qr = pickQrHost(plan.listeners, values['qr-host']); // QR / .godraegg に入れる 1 つ。先頭にして、session の listen（互換の単数）もこれにする
+  const listeners = [qr, ...plan.listeners.filter((l) => l !== qr)];
+  const host = { host: qr.host, source: qr.source, notice: plan.notice };
   // godra.toml が安全側を緩められない決まりは、start と同じ（設定の読み方も同じ関数）
   const noExec = values['allow-exec'] ? false : !!(values['no-exec'] || setting('exec.disable'));
   // Bonjour を広告するか（フラグ > 環境変数 GODRA_EGG_BONJOUR > アドレスで決める）。読めない指定は、起動する前に USAGE で断る
-  const bonjourPlan = decideBonjour({ host: host.host, flagOn: !!values.bonjour, flagOff: !!values['no-bonjour'] });
+  const bonjourPlan = decideBonjour({ hosts: listeners.map((l) => l.host), flagOn: !!values.bonjour, flagOff: !!values['no-bonjour'] });
 
   // プロジェクトの中なら、そのセッション（godra state などを -s なしで使える）。外なら、ポートで決まる別のセッション
   let proj = null;
@@ -213,7 +234,7 @@ async function serve(values) {
   const params = {
     id, name, projectDir, nonce, git: gitInfo(projectDir), noExec,
     timeoutMs: 15_000, hangAfterMs: 0, ttlMs: 0, // 待ち受けは、操作が無くても止めない。固まりの判定もしない（心拍が無い）
-    remote: { host: host.host, port, token: tok.token, pingMs, maxPreAuthPerIp },
+    remote: { host: host.host, listen: listeners.map((l) => ({ host: l.host, kind: l.kind })), port, token: tok.token, pingMs, maxPreAuthPerIp },
   };
   // トークンは ps に見えない 0600 のファイルで渡す（supervisor が読んですぐ消す）
   const paramFile = path.join(sdir, `start-${nonce}.json`);
@@ -282,8 +303,14 @@ async function serve(values) {
   if (!result.ok) throw new GodraError(result.error.code, result.error.message, { exit: result.error.exit ?? EXIT.GAME, hint: result.error.hint });
 
   const listenPort = result.session.listen.port;
-  const url = `ws://${net.isIPv6(host.host) ? `[${host.host}]` : host.host}:${listenPort}`;
-  const notices = [...(host.notice ? [host.notice] : []), ...hostWarnings(host.host), ...(tok.warnings ?? [])];
+  const urlOf = (h) => `ws://${net.isIPv6(h) ? `[${h}]` : h}:${listenPort}`;
+  const url = urlOf(host.host);
+  const listen = listeners.map((l) => ({ host: l.host, port: listenPort, kind: l.kind }));
+  // --lan で足した LAN は、暗号化されないことを 1 行で知らせる。ほかは、これまでの注意（Tailscale・127.0.0.1 以外のアドレス）
+  const hostNotices = [...new Set(listeners.flatMap((l) => (lanOn && l.kind === 'lan'
+    ? [`LAN の接続は暗号化されません。信頼できる Wi-Fi でだけ使ってください（${l.host}。ws:// は、同じ Wi-Fi の盗聴でトークンが見えうる）`]
+    : hostWarnings(l.host))))];
+  const notices = [...(host.notice ? [host.notice] : []), ...hostNotices, ...(tok.warnings ?? [])];
   const shown = tok.source === 'generated' ? tok.token : undefined; // 指定されたトークンは、もう知っているので、また出さない
   // ペアリング URI（QR の中身）はトークンを含む。端末への表示と、--json の stdout の 1 行だけに使い、どこにも書かない。
   // 指定されたトークン（--token / GODRA_TOKEN）も入る（画面の文字としては、従来どおり、生成したときだけトークンを出す）
@@ -319,7 +346,7 @@ async function serve(values) {
   const bonjourLine = `  Bonjour: ${bonjourInfo.advertised ? `広告中（${bonjourInfo.name}。${bonjourInfo.service}、ポート ${listenPort}）` : bonjourInfo.reason}`;
   if (values.json || process.env.GODRA_FORMAT === 'json') {
     process.stdout.write(`${JSON.stringify({ ok: true, result: {
-      id, name, mode: 'egg', url, host: host.host, port: listenPort, hostSource: host.source, tokenSource: tok.source, ...(shown ? { token: shown } : {}), noExec, warnings: notices, pid: child.pid, bonjour: bonjourInfo,
+      id, name, mode: 'egg', url, host: host.host, port: listenPort, listen, hostSource: host.source, tokenSource: tok.source, ...(shown ? { token: shown } : {}), noExec, warnings: notices, pid: child.pid, bonjour: bonjourInfo,
       ...(values['no-qr'] ? {} : { pairUri: uri }), // トークンを含む。ログに残さないこと
       ...(pairFile ? { pairFile: pairFile.file } : {}), // パスだけ（中身はトークンを含む）
     } })}\n`);
@@ -334,7 +361,7 @@ async function serve(values) {
       '    iPhone に送り、Egg で開くと、接続先とトークンが入ります（中身はトークンを含みます。この待ち受けを止めると消えます）',
       ...(host.host === '0.0.0.0' || host.host === '::' ? ['    注意: --host が全アドレス（0.0.0.0 / ::）のままなので、ファイルの接続先は iPhone から届きません。--host にこのマシンのアドレスを指定してください'] : []),
     ] : [];
-    process.stdout.write(`${[...bannerLines({ url, token: shown, tokenSource: tok.source, tokenFile: tok.file, tokenSaved: !!tok.saved, rotated: rotate, sessionId: id, name, notices }), bonjourLine, ...pairing, ...pairFileLines].join('\n')}\n`);
+    process.stdout.write(`${[...bannerLines({ url, kind: qr.kind, extraUrls: listeners.slice(1).map((l) => ({ url: urlOf(l.host), kind: l.kind })), token: shown, tokenSource: tok.source, tokenFile: tok.file, tokenSaved: !!tok.saved, rotated: rotate, sessionId: id, name, notices }), bonjourLine, ...pairing, ...pairFileLines].join('\n')}\n`);
   }
 
   // 前面で待つ。止める合図は、上で登録した処理が supervisor に転送する

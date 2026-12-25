@@ -43,6 +43,7 @@ export const SETTINGS = {
   'start.frozen': { env: 'GODRA_START_FROZEN', type: 'bool', default: false, doc: 'start を、時間を凍結した状態で始める', project: true },
   'start.seed': { env: 'GODRA_USERDATA_SEED', type: 'string', default: '', doc: 'start --seed の既定（隔離データのひな形のフォルダ。godra.toml ではプロジェクト内の相対パス）', project: true },
   'start.timeout': { env: 'GODRA_START_TIMEOUT', type: 'duration', default: '60s', doc: 'start が ready を待つ時間（--timeout が優先）', project: true },
+  'egg.lan': { env: 'GODRA_EGG_LAN', type: 'bool', default: false, doc: 'egg serve が、LAN のアドレスでも待ち受ける（--lan と同じ。LAN の ws:// は暗号化されない。godra.toml には書けない）' },
   'project.trust': { env: 'GODRA_TRUST_PROJECT', type: 'bool', default: false, doc: 'godra.toml の、安全側を緩める指定（exec.disable=false / mergeOverride / data）も効かせる（godra.toml には書けない）' },
 };
 
