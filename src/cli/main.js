@@ -626,9 +626,10 @@ async function shot(args) {
   }
   const ms = parseDuration(values.timeout, '--timeout');
   const r = await ctlRequest(s.sock, 'shot', { path: out, maxWidth: values['max-width'] ? intOf(values['max-width'], '--max-width', { min: 1, max: 16384 }) : 0, node: values.node, timeoutMs: ms }, ms + 5000);
-  if (!cmp) return { data: r, text: r.path };
-  const c = finishCompare(cmp, r.path);
-  return { data: { ...r, ...c.data }, text: `${r.path}\n${c.text}` };
+  // 画像は、こちらが指定した out に保存される。ブリッジの応答の path は信頼しない（読むのも、表示するのも out）
+  if (!cmp) return { data: { ...r, path: out }, text: out };
+  const c = finishCompare(cmp, out);
+  return { data: { ...r, path: out, ...c.data }, text: `${out}\n${c.text}` };
 }
 
 async function gui(args) {

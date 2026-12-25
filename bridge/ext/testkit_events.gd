@@ -63,6 +63,8 @@ func setup(b) -> void:
 	l.owner = weakref(self)
 	_logger = l
 	OS.add_logger(_logger)
+	# 終了時に外さないと、リーク検出に godra 自身のロガーが混ざる
+	b.tree_exiting.connect(func() -> void: OS.remove_logger(l))
 
 
 func handle(b, id, _cmd: String, _args: Dictionary) -> void:

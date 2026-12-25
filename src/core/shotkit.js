@@ -109,8 +109,9 @@ export const withTmp = async (fn) => {
 
 // いまの画面を撮って、デコードして返す（stretch の黒帯は含まない）
 export const capture = (s) => withTmp(async (dir) => {
-  const r = await bridge(s, 'shot', { path: path.join(dir, 'shot.png') });
-  return decodePng(fs.readFileSync(r.path));
+  const file = path.join(dir, 'shot.png');
+  await bridge(s, 'shot', { path: file });
+  return decodePng(fs.readFileSync(file)); // 読むのは、こちらが指定したパス（ブリッジの応答の path は信頼しない）
 });
 
 export function blank(width, height) {

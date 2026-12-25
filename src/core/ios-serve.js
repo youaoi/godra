@@ -11,7 +11,10 @@ export const DEFAULT_PORT = 47600;
 export const PRE_AUTH_MAX_PAYLOAD = 4 * 1024; // hello は小さい。認証前の接続には、これ以上を読ませない
 export const AUTH_MAX_PAYLOAD = 16 * 1024 * 1024; // 認証後（今までと同じ）
 export const AUTH_TIMEOUT_MS = 5000; // この間に hello が来なければ切る
-export const MAX_PRE_AUTH = 16; // 認証前の接続の同時数の上限
+export const MAX_PRE_AUTH = 16; // 認証前の接続の同時数の上限（全体）
+export const MAX_PRE_AUTH_PER_IP = 4; // 同じ相手（IP）が持てる、認証前の接続の同時数。1 台が全体の枠を使い切れないようにする（iPhone の再接続は、2 秒に 1 本）
+export const MAX_BLOCKED_PER_IP = 2; // 拒否中（4429）の相手が、同時に持てる接続の数。理由（4429）を返す分だけ許し、あとは TCP のまま切る
+export const MAX_PRE_AUTH_PER_IP_LIMIT = 64; // 上限を変えるときの最大
 export const TOKEN_MIN = 16;
 
 // ---- 待ち受けアドレス ----
@@ -189,7 +192,54 @@ export function authFailureLine(addr) {
 }
 
 // 接続元の表記を揃える（::ffff:1.2.3.4 → 1.2.3.4）
-export const peerOf = (req) => String(req?.socket?.remoteAddress ?? 'unknown').replace(/^::ffff:/i, '');
+export const addrOfSocket = (socket) => String(socket?.remoteAddress ?? 'unknown').replace(/^::ffff:/i, '');
+export const peerOf = (req) => addrOfSocket(req?.socket);
+
+// IP ごとの認証前の上限の決め方。環境変数 GODRA_IOS_MAX_PRE_AUTH_PER_IP（1〜64）。空なら既定。範囲外・数字でないものは USAGE（黙って既定に戻さない）
+export function preAuthPerIpFrom(env = process.env) {
+  const raw = env.GODRA_IOS_MAX_PRE_AUTH_PER_IP;
+  if (raw === undefined || raw === '') return MAX_PRE_AUTH_PER_IP;
+  const n = /^\d+$/.test(String(raw)) ? Number(raw) : NaN;
+  if (!Number.isSafeInteger(n) || n < 1 || n > MAX_PRE_AUTH_PER_IP_LIMIT) {
+    throw new GodraError('USAGE', `GODRA_IOS_MAX_PRE_AUTH_PER_IP は 1〜${MAX_PRE_AUTH_PER_IP_LIMIT} の整数で指定してください（今: ${JSON.stringify(raw)}）`, {
+      exit: EXIT.USAGE, hint: `認証前の接続（hello を送る前）を、1 つの相手（IP）が同時に持てる数です。既定は ${MAX_PRE_AUTH_PER_IP}`,
+    });
+  }
+  return n;
+}
+
+// 認証前の接続（TCP の接続から、hello が通る・閉じるまで）の数を、全体と IP ごとに絞る。
+// 1 台が hello を送らずに接続を持ち続けても、ほかの相手（正規の iPhone）の枠を使い切れないようにする。
+// enter() は、通れば release 関数（何度呼んでも 1 回だけ数を戻す）、断るときは { refused: 'ip' | 'total' | 'blocked' }
+export function createPreAuthTracker({ total = MAX_PRE_AUTH, perIp = MAX_PRE_AUTH_PER_IP, perBlockedIp = MAX_BLOCKED_PER_IP } = {}) {
+  const byIp = new Map(); // 相手 → 数
+  let all = 0; // 拒否中でない接続の全体の数
+  return {
+    enter(addr, { blocked = false } = {}) {
+      const n = byIp.get(addr) ?? 0;
+      if (blocked) {
+        // 拒否中の相手の接続は、短い（4429 を返して閉じる）。全体の枠は使わせず、相手ごとの数だけ絞る
+        if (n >= perBlockedIp) return { refused: 'blocked' };
+      } else {
+        if (n >= perIp) return { refused: 'ip' };
+        if (all >= total) return { refused: 'total' };
+        all++;
+      }
+      byIp.set(addr, n + 1);
+      let released = false;
+      return () => {
+        if (released) return;
+        released = true;
+        const m = (byIp.get(addr) ?? 1) - 1;
+        if (m <= 0) byIp.delete(addr); else byIp.set(addr, m);
+        if (!blocked) all--;
+      };
+    },
+    get total() { return all; },
+    countOf: (addr) => byIp.get(addr) ?? 0,
+    get size() { return byIp.size; },
+  };
+}
 
 // 同じ相手からの認証の失敗が続いたら、しばらく受け付けない（既定: 1 分に 10 回で、1 分間拒否）
 export function createLimiter({ max = 10, windowMs = 60_000, banMs = 60_000, maxEntries = 1024, now = Date.now } = {}) {

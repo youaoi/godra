@@ -52,6 +52,8 @@ class _Cond extends RefCounted:
 func setup(b) -> void:
 	_b = b
 	OS.add_logger(_watch)
+	# 終了時に外さないと、リーク検出に godra 自身のロガーが混ざる
+	b.tree_exiting.connect(func() -> void: OS.remove_logger(_watch))
 
 
 func handle(b, id, cmd: String, args: Dictionary) -> void:
