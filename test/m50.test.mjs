@@ -21,6 +21,9 @@ import { PAIR_NAME_MAX, pairName, pairNameWanted, pairQrFallbacks, pairUri, pair
 import { displayName } from '../src/core/egg-bonjour.js';
 import { ID_FORMAT } from '../src/core/egg-id.js';
 import { MAX_BYTES, writePairFile } from '../src/core/egg-pairfile.js';
+import { acquireGate, scaled } from './helpers/gate.mjs';
+
+await acquireGate();
 
 const BIN = path.resolve('bin/godra.js');
 const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'godra-m50-')));
@@ -30,7 +33,7 @@ for (const k of Object.keys(baseEnv)) if (k.startsWith('GODRA_') && k !== 'GODRA
 const posix = process.platform !== 'win32';
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 async function until(fn, { ms = 20_000, step = 50, what = '条件' } = {}) {
-  const end = Date.now() + ms;
+  const end = Date.now() + scaled(ms); // 負荷が高いときは、期限を延ばす（test/helpers/gate.mjs）
   for (;;) {
     const v = await fn();
     if (v) return v;

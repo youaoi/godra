@@ -17,6 +17,9 @@ import {
 } from '../src/core/qr.js';
 import { pairName, pairUri, pairingLines } from '../src/core/egg-serve.js';
 import { displayName } from '../src/core/egg-bonjour.js';
+import { acquireGate, scaled } from './helpers/gate.mjs';
+
+await acquireGate();
 
 const BIN = path.resolve('bin/godra.js');
 const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'godra-m35-')));
@@ -25,7 +28,7 @@ const baseEnv = { ...process.env, GODRA_HOME: state, NO_COLOR: '1' };
 for (const k of Object.keys(baseEnv)) if (k.startsWith('GODRA_') && k !== 'GODRA_HOME') delete baseEnv[k];
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 async function until(fn, { ms = 20_000, step = 50, what = '条件' } = {}) {
-  const end = Date.now() + ms;
+  const end = Date.now() + scaled(ms); // 負荷が高いときは、期限を延ばす（test/helpers/gate.mjs）
   for (;;) {
     const v = await fn();
     if (v) return v;

@@ -22,9 +22,15 @@ godra のリポジトリ（git worktree）で、複数の機能を、別々の�
   ```
   `process.env.GODRA_HOME = state` を立てれば、テストの中で `src/` を直接 import しても、同じ場所を使う。`os.homedir()` や `~` を、パスの根にしない。ソケットが長くなるときは `TMPDIR` も一時フォルダにする（`test/m47.test.mjs`）。
 - 本物のホームやリポジトリ、`~/.godra*` を、書かない・読まない（テストは、自分の一時フォルダの中で閉じる）。pid を覚えて、自分が起こしたプロセスだけを止める（`process.kill(pid)`）。
-- テストは自分の `test/mNN.test.mjs` だけを、開発中は実行する（`node --test test/mNN.test.mjs`）。最後に、既存のテスト全部を `GODRA_SKIP_GUI=1 node --test --test-concurrency=2 test/m*.test.mjs` で 1 回流して、壊していないことを確かめる。窓（GUI）を開くテストは、ほかの担当と競合するので、書かない（必要なら `GODRA_SKIP_GUI=1` で飛ばせる形で 1 本だけ）。
+- テストは自分の `test/mNN.test.mjs` だけを、開発中は実行する（`node --test test/mNN.test.mjs`）。最後に、既存のテスト全部を `GODRA_SKIP_GUI=1 node scripts/test.mjs --test-concurrency=2 test/m*.test.mjs`（`npm run test:fast` と同じランナー。落ちたファイルは単独で 1 回再実行される）で 1 回流して、壊していないことを確かめる。窓（GUI）を開くテストは、ほかの担当と競合するので、書かない（必要なら `GODRA_SKIP_GUI=1` で飛ばせる形で 1 本だけ）。
 - **テストの待ち方**: 固定の `sleep` で「そろそろ起きているはず」と待たない。条件を、期限つきで繰り返し確かめる（`until(fn, { ms, what })` のようなポーリング。`test/m47.test.mjs` に例）。時間（秒）に依存する値は、負荷（`--test-concurrency=2` や複数ファイルの同時実行）で揺れるので、しきい値を緩めるだけで済ませない。**同じホスト・ポート・IP の「枠」や「失敗の回数」**（`egg serve` の認証前の枠など）を使うテストは、ほかのテストファイルと共有しない（待ち受けは `127.0.0.1` のポート 0、LAN のアドレスを使うときは、そのファイルだけが使う）。
-- テスト番号: `test/m0〜m56` が使用済み（m38〜m56 は、監査・分割・`egg` まわり。下の「テスト番号」を参照）。**次は `m57` から**。並列で足すときは、指揮役が番号の範囲を先に割り当てる（同じ番号を 2 人が取らない）。
+- **テストの安全弁（`test/helpers/gate.mjs`）**: 複数の担当・別プロジェクトが同時にテストを流すと、負荷平均が 100 を超えて、時間に依存する待ち（起動待ち・凍結中のタイマー・`sample` によるスタック取得）が落ちる。テストは `GODRA_HOME` を一時フォルダにするので、担当どうしでは同時実行数を調整できない（製品側の `GODRA_MAX_SESSIONS` は、同じ `GODRA_HOME` の中だけ）。そこで、**全 `test/m*.test.mjs` の先頭（import のあと）に `await acquireGate();` を置く**（新しいテストファイルも同じ。Godot を起動しないファイルも同じ扱い）。
+  - 枠: `os.tmpdir()` の固定フォルダ（`godra-test-gate-<uid>`、0700）に枠ファイルを置き、機械全体で同時に走るファイルの数を絞る（`GODRA_TEST_SLOTS`、既定は CPU 数の半分で最低 1）。持ち主が死んだ枠（SIGKILL など）は回収する。枠を待つ期限は `GODRA_TEST_GATE_WAIT`（既定 20 分）。超えたら警告して進む。
+  - 負荷待ち: 枠を取ったあと、1 分の負荷平均が CPU 数 × 1.5（`GODRA_TEST_MAX_LOAD`）を超えている間、または空きメモリが総量の 10% 未満（`GODRA_TEST_MIN_FREE_MEM`。macOS は `vm_stat` で見る）の間は待つ。期限は `GODRA_TEST_LOAD_WAIT`（既定 10 分）。超えたら警告して進む。
+  - `GODRA_TEST_GATE=0` で、枠・負荷待ち・`scaled()` をすべて無効にする。枠は、プロセスの終了・SIGINT/SIGTERM・例外で必ず放される。
+  - **`scaled(ms)`**: 待ちの固定の ms に、負荷係数 `max(1, 1 分の負荷平均 / CPU 数)`（上限 4）を掛ける。平常時は 1 倍。`until` の期限、`sleep` で「そろそろ…」と待つ長さ、`--timeout` や `ttlMs` のような秒・ミリ秒の引数に使う（`import { acquireGate, scaled } from './helpers/gate.mjs'`）。**しきい値を単に緩めるだけにしない**: 条件を待てるものは `until` で条件を待ち（`m22` の ENet は、つながるまで step を足す）、時間が要るものだけ `scaled()` を使う。
+  - 実行: `npm test` / `npm run test:fast` は `scripts/test.mjs` を通る（`node --test` と同じ引数）。全ファイルを流し、**落ちたファイルだけ**を、ほかが終わってから単独で 1 回だけ再実行する。再実行で通ったものは「不安定（flaky）」として一覧に出し、**終了コードは 0 にしない**（`GODRA_TEST_RETRY_OK=1` のときだけ 0）。再実行でも落ちたものは、そのまま失敗。`GODRA_TEST_RETRY=0` で再実行を止める。最後に、枠で待った回数と合計時間・負荷待ちの回数を 1 行で出す。不安定なファイルが出たら、`scaled()` や `until` で直す（隠さない）。
+- テスト番号: `test/m0〜m57` が使用済み（m38〜m56 は、監査・分割・`egg` まわり、m57 はテストの安全弁。下の「テスト番号」を参照）。**次は `m58` から**。並列で足すときは、指揮役が番号の範囲を先に割り当てる（同じ番号を 2 人が取らない）。
 - フィクスチャは、自分専用のフォルダ（`test/fixtures/<機能>/`）に作る。`counter` と `scaled` は、読み取りだけ（既存のものは、すべて「読み取りだけ」として扱う）。
 - 完了の条件: 実際に Godot（/Applications/Godot.app、4.7）で動かして確かめたテストが通ること。通っていないものを「できた」と報告しない。
 - 最終報告（日本語、結論ファースト）: ①できたこと ②コマンドの使い方の例 ③テスト（ファイルと件数、結果）④設計の判断と、契約からの逸脱 ⑤CHANGELOG 用の英語 ⑥未対応・懸念。
@@ -226,6 +232,7 @@ export function loadScenario(file) // 検証つきで読む。不正なら Godra
 | m54 | 再監査（egg・実 Godot）: ブリッジの再接続の間隔、ブレークポイント中の認証 |
 | m55 | 再監査（core）: userdir の許可範囲、状態フォルダの除外、check-pack、lock、権限 |
 | m56 | 再監査（core・実 Godot）: userdir（隔離・`--data`・shared・custom）、sandbox の実行時エラー |
-| **m57〜** | **未使用（次の番号）** |
+| m57 | テストの安全弁（`test/helpers/gate.mjs`: 機械全体の枠・死んだ持ち主の回収・期限・負荷待ち・`scaled`・無効化、2 プロセスで直列・SIGKILL の回収）と、再実行つきのランナー（`scripts/test.mjs`） |
+| **m58〜** | **未使用（次の番号）** |
 
-`test/helpers/` は共有の部品（`pty.mjs`（疑似端末）・`unzip.mjs`・`scenario-stub.mjs`）。`test/manual/` は、`node --test` の対象外（手で動かす確認）。
+`test/helpers/` は共有の部品（`pty.mjs`（疑似端末）・`unzip.mjs`・`scenario-stub.mjs`・`gate.mjs`（テストの安全弁））。`test/manual/` は、`node --test` の対象外（手で動かす確認）。

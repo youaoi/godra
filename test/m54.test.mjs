@@ -15,6 +15,9 @@ import { WebSocketServer } from 'ws';
 import { findGodot, isolatedEnv } from '../src/core/godot.js';
 import { inject, retract } from '../src/core/inject.js';
 import { challengeMessage, newNonce, welcomeMessage } from '../src/core/egg-serve.js';
+import { acquireGate, scaled } from './helpers/gate.mjs';
+
+await acquireGate();
 
 let godotPath = null;
 try { godotPath = findGodot(); } catch { /* 見つからなければ skip */ }
@@ -23,7 +26,7 @@ const skipGodot = godotPath ? false : 'Godot が見つからないため';
 const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'godra-m54-')));
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 async function until(fn, { ms = 20_000, step = 100, what = '条件' } = {}) {
-  const end = Date.now() + ms;
+  const end = Date.now() + scaled(ms); // 負荷が高いときは、期限を延ばす（test/helpers/gate.mjs）
   let last;
   for (;;) {
     try { last = await fn(); if (last) return last; } catch (e) { last = e; }

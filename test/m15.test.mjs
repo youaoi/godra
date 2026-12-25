@@ -7,6 +7,9 @@ import path from 'node:path';
 import { spawnSync, execFileSync } from 'node:child_process';
 import { commonScope, compileIgnore, diffTrees, flatten, formatDiff, globToRegExp } from '../src/core/treediff.js';
 import { checkName } from '../src/core/snapshots.js';
+import { acquireGate } from './helpers/gate.mjs';
+
+await acquireGate();
 
 const BIN = path.resolve('bin/godra.js');
 const FIXTURE = path.resolve('test/fixtures/snapshot');

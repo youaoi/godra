@@ -7,6 +7,9 @@ import path from 'node:path';
 import { spawn, spawnSync, execFileSync } from 'node:child_process';
 import { Store, fit, page, render } from '../src/mcp/budget.js';
 import { Journal } from '../src/mcp/journal.js';
+import { acquireGate } from './helpers/gate.mjs';
+
+await acquireGate();
 
 const BIN = path.resolve('bin/godra.js');
 const FIX = path.resolve('test/fixtures');

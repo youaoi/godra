@@ -8,6 +8,9 @@ import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { WebSocketServer } from 'ws';
 import { findGodot } from '../src/core/godot.js';
+import { acquireGate } from './helpers/gate.mjs';
+
+await acquireGate();
 
 let godot = null;
 try { godot = findGodot(); } catch { /* 見つからなければ skip */ }

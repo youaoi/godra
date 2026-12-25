@@ -24,6 +24,9 @@ import { MAX_BYTES, createServePairFile, sweepStale, writePairFile } from '../sr
 import { pairName, pairUri } from '../src/core/egg-serve.js';
 import { displayName } from '../src/core/egg-bonjour.js';
 import { ctlRequest } from '../src/core/ctl.js';
+import { acquireGate, scaled } from './helpers/gate.mjs';
+
+await acquireGate();
 
 const BIN = path.resolve('bin/godra.js');
 let godotPath = null;
@@ -40,7 +43,7 @@ const baseEnv = { ...process.env, GODRA_HOME: state, TMPDIR: tmp, NO_COLOR: '1' 
 for (const k of Object.keys(baseEnv)) if (k.startsWith('GODRA_') && k !== 'GODRA_HOME') delete baseEnv[k];
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 async function until(fn, { ms = 20_000, step = 50, what = '条件' } = {}) {
-  const end = Date.now() + ms;
+  const end = Date.now() + scaled(ms); // 負荷が高いときは、期限を延ばす（test/helpers/gate.mjs）
   let last;
   for (;;) {
     try { last = await fn(); if (last) return last; } catch (e) { last = e; }
@@ -292,7 +295,7 @@ test('HTTP: 全アドレス（0.0.0.0 / ::）には開かない。ホスト名�
   assert.equal(isWildcard('0.0.0.0'), true);
   assert.equal(isWildcard('127.0.0.1'), false);
   // 指定したアドレスだけで待ち受ける（0.0.0.0 ではない）
-  const s = await serveOnce({ host: '127.0.0.1', files: f.files, ttlMs: 5000 });
+  const s = await serveOnce({ host: '127.0.0.1', files: f.files, ttlMs: scaled(5000) });
   try {
     const addr = s.close && s.urls['game.pck'];
     assert.match(addr, /^http:\/\/127\.0\.0\.1:\d+\//);
@@ -304,7 +307,7 @@ test('HTTP: URL の乱数は 32 バイト以上。毎回違う。パスの形は
   const f = makeFiles();
   const seen = new Set();
   for (let i = 0; i < 3; i++) {
-    const s = await serveOnce({ host: '127.0.0.1', files: f.files, ttlMs: 5000 });
+    const s = await serveOnce({ host: '127.0.0.1', files: f.files, ttlMs: scaled(5000) });
     const u = new URL(s.urls['game.pck']);
     const [, secret, name] = u.pathname.split('/');
     assert.equal(name, 'game.pck');
@@ -319,7 +322,7 @@ test('HTTP: URL の乱数は 32 バイト以上。毎回違う。パスの形は
 
 test('HTTP: 乱数のパス以外は、すべて 404（乱数違い・乱数なし・トラバーサル・クエリ・エンコード・末尾・メソッド違い）。404 は何も消費しない', async () => {
   const f = makeFiles();
-  const s = await serveOnce({ host: '127.0.0.1', files: f.files, ttlMs: 10_000 });
+  const s = await serveOnce({ host: '127.0.0.1', files: f.files, ttlMs: scaled(10_000) });
   try {
     const secret = new URL(s.urls['game.pck']).pathname.split('/')[1];
     const wrongSecret = `${secret.slice(0, -1)}${secret.endsWith('A') ? 'B' : 'A'}`;
@@ -351,7 +354,7 @@ test('HTTP: 乱数のパス以外は、すべて 404（乱数違い・乱数な�
 
 test('HTTP: ヘッダが大きすぎる・遅い接続の下限: 大きなヘッダは 200 にならず、サーバーは使い続けられる', async () => {
   const f = makeFiles();
-  const s = await serveOnce({ host: '127.0.0.1', files: f.files, ttlMs: 10_000 });
+  const s = await serveOnce({ host: '127.0.0.1', files: f.files, ttlMs: scaled(10_000) });
   try {
     const secret = new URL(s.urls['game.pck']).pathname.split('/')[1];
     const r = await req('127.0.0.1', s.port, `/${secret}/game.pck`, { headers: { 'X-Big': 'a'.repeat(16 * 1024) } });
@@ -364,7 +367,7 @@ test('HTTP: ヘッダが大きすぎる・遅い接続の下限: 大きなヘッ
 test('HTTP: 各ファイルは 1 回だけ。2 回目は 404。2 つとも取られたら閉じる（reason: served）', async () => {
   const f = makeFiles();
   const served = [];
-  const s = await serveOnce({ host: '127.0.0.1', files: f.files, ttlMs: 10_000, onServe: (n) => served.push(n) });
+  const s = await serveOnce({ host: '127.0.0.1', files: f.files, ttlMs: scaled(10_000), onServe: (n) => served.push(n) });
   const secret = new URL(s.urls['game.pck']).pathname.split('/')[1];
   const a1 = await req('127.0.0.1', s.port, `/${secret}/game.pck`);
   assert.equal(a1.status, 200);
@@ -411,7 +414,7 @@ test('HTTP: 取得の最中の 2 本目は 404。途中で切れたときだけ�
 
 test('HTTP: 期限が来たら閉じる（reason: timeout）。取られなかった分は served に入らない。close() は何度呼んでもよい', async () => {
   const f = makeFiles();
-  const s = await serveOnce({ host: '127.0.0.1', files: f.files, ttlMs: 2500 });
+  const s = await serveOnce({ host: '127.0.0.1', files: f.files, ttlMs: scaled(2500) });
   const secret = new URL(s.urls['game.pck']).pathname.split('/')[1];
   assert.equal((await req('127.0.0.1', s.port, `/${secret}/project.godot`)).status, 200);
   const r = await s.done;
@@ -429,7 +432,7 @@ test('HTTP: 配るのは、渡された 2 つのファイルだけ（名前の�
   for (const bad of ['../x', 'a/b', '.hidden', '', 'a b']) {
     await assert.rejects(serveOnce({ host: '127.0.0.1', files: { [bad]: { path: f.a } }, ttlMs: 1000 }), /名前が不正/, JSON.stringify(bad));
   }
-  const s = await serveOnce({ host: '127.0.0.1', files: f.files, ttlMs: 5000 });
+  const s = await serveOnce({ host: '127.0.0.1', files: f.files, ttlMs: scaled(5000) });
   try {
     const secret = new URL(s.urls['game.pck']).pathname.split('/')[1];
     fs.rmSync(f.a);

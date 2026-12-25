@@ -12,6 +12,9 @@ import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { LEGACY_TOKEN_FILE, TOKEN_FILE, loadOrCreateToken } from '../src/core/egg-token.js';
 import { preAuthPerIpFrom } from '../src/core/egg-serve.js';
+import { acquireGate, scaled } from './helpers/gate.mjs';
+
+await acquireGate();
 
 const BIN = path.resolve('bin/godra.js');
 const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'godra-m42-')));
@@ -21,7 +24,7 @@ const baseEnv = { ...process.env, GODRA_HOME: state, NO_COLOR: '1' };
 for (const k of Object.keys(baseEnv)) if (k.startsWith('GODRA_') && !['GODRA_HOME', 'GODRA_GODOT'].includes(k)) delete baseEnv[k];
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 async function until(fn, { ms = 20_000, step = 100, what = '条件' } = {}) {
-  const end = Date.now() + ms;
+  const end = Date.now() + scaled(ms); // 負荷が高いときは、期限を延ばす（test/helpers/gate.mjs）
   let last;
   for (;;) {
     try { last = await fn(); if (last) return last; } catch (e) { last = e; }

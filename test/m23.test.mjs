@@ -13,6 +13,9 @@ import { analyze } from '../src/core/testkit-flaky.js';
 import { decodeVariant, encodeVariant } from '../src/core/testkit-debugger.js';
 import { bridgeBreakpoints } from '../src/core/testkit-covrun.js';
 import { detectFrameworks, resDir } from '../src/core/testkit-unit.js';
+import { acquireGate } from './helpers/gate.mjs';
+
+await acquireGate();
 
 const BIN = path.resolve('bin/godra.js');
 const FIX = path.resolve('test/fixtures/testkit');

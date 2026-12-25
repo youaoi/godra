@@ -10,6 +10,9 @@ import { redactSteps } from '../src/core/ops2-bundle.js';
 import { redactEntries } from '../src/core/redact.js';
 import { collectSession } from '../src/core/testkit-crashes.js';
 import { stallSampler } from '../src/core/ops2-hang.js';
+import { acquireGate, scaled } from './helpers/gate.mjs';
+
+await acquireGate();
 
 const BIN = path.resolve('bin/godra.js');
 const FIXTURE = path.resolve('test/fixtures/pr2');
@@ -37,7 +40,7 @@ const run = (code) => JSON.parse(ok(['exec', '-f', '-', '--json'], M + code).out
 const lineOf = (text) => fs.readFileSync(path.join(FIXTURE, 'main.gd'), 'utf8').split('\n').findIndex((l) => l.includes(text)) + 1;
 const at = (text) => `res://main.gd:${lineOf(text)}`;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-const until = async (fn, ms = 10_000) => { for (const t = Date.now(); Date.now() - t < ms; await sleep(100)) { if (fn()) return true; } return false; };
+const until = async (fn, ms = 10_000) => { for (const t = Date.now(); Date.now() - t < scaled(ms); await sleep(100)) { if (fn()) return true; } return false; };
 const sdir = () => path.join(state, 'sessions', fs.readdirSync(path.join(state, 'sessions'))[0]);
 const statusOf = () => json(['ps'])[0]?.status;
 

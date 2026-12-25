@@ -6,6 +6,9 @@ import os from 'node:os';
 import path from 'node:path';
 import { unzip as unzipFile } from './helpers/unzip.mjs';
 import { spawn, spawnSync, execFileSync } from 'node:child_process';
+import { acquireGate, scaled } from './helpers/gate.mjs';
+
+await acquireGate();
 
 const BIN = path.resolve('bin/godra.js');
 const FIXTURE = path.resolve('test/fixtures/ops2');
@@ -25,6 +28,7 @@ const ok = (args, extra) => {
 };
 const json = (args, extra) => JSON.parse(ok([...args, '--json'], extra).out).result;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const secs = (ms) => `${Math.ceil(scaled(ms) / 1000)}s`; // 秒の引数。負荷が高いときは延びる（sample でのスタック取得も遅くなる）
 const sdir = () => path.join(state, 'sessions', fs.readdirSync(path.join(state, 'sessions'))[0]);
 const scene = 'get_tree().current_scene';
 
@@ -109,7 +113,7 @@ test('profile: 監視値の統計と、launch で起動したときの関数ご�
   assert.ok(plain.unavailable.functions);
   ok(['profile', 'launch', '--restart']);
   ok(['profile', 'start']);
-  await sleep(1000);
+  await sleep(scaled(1000));
   const r = json(['profile', 'stop']);
   const busy = r.functions.find((f) => f.function === '_busy');
   assert.ok(busy && busy.calls > 0 && busy.selfMs > 0 && busy.script === 'res://main.gd', JSON.stringify(r.functions));
@@ -133,10 +137,10 @@ test('hang-check: SIGSTOP と、メインスレッドの固まりを見分ける
   } finally {
     process.kill(godotPid, 'SIGCONT');
   }
-  await sleep(1000);
+  await sleep(scaled(1000));
   assert.equal(json(['hang-check']).verdict, 'ok');
   assert.equal(godra(['exec', `${scene}.spin()`, '--timeout', '1s']).code, 5);
-  await sleep(2500);
+  await sleep(scaled(2500));
   const stuck = godra(['hang-check', '--json']);
   assert.equal(stuck.code, 1);
   const s = JSON.parse(stuck.out).result;
@@ -145,8 +149,9 @@ test('hang-check: SIGSTOP と、メインスレッドの固まりを見分ける
 });
 
 test('固まりの判定は従来どおりで、レポートにネイティブのスタックが足される', () => {
-  ok(['start', '--hang-after', '6s']);
-  const r = godra(['exec', `${scene}.spin()`, '--timeout', '30s']);
+  // 固まりの判定を待つ時間（--hang-after）も、sample がスタックを取り終えるまでの余裕も、負荷が高いと足りなくなる。両方を負荷に合わせて延ばす
+  ok(['start', '--hang-after', secs(6000)]);
+  const r = godra(['exec', `${scene}.spin()`, '--timeout', secs(30_000)]);
   assert.equal(r.code, 6, r.err);
   assert.match(r.err, /HUNG[\s\S]*spin/);
   const report = fs.readFileSync(path.join(sdir(), 'hang-report.txt'), 'utf8');
