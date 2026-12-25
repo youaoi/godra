@@ -1,4 +1,4 @@
-// iPhone（Egg）の待ち受け。Godot は起動せず、iPhone 側のブリッジが逆接続してくるのを待つ。説明は docs/features/ios.md。
+// iPhone（Egg）の待ち受け。Godot は起動せず、iPhone 側のブリッジが逆接続してくるのを待つ。説明は docs/features/egg.md。
 // supervisor は src/supervisor/main.js（p.remote があるとき）。ここでは引数を確かめて、supervisor を起動し、接続先とトークンを画面に出す。
 import fs from 'node:fs';
 import net from 'node:net';
@@ -13,28 +13,32 @@ import { sessionDir } from '../../core/paths.js';
 import { isAlive, readSession, reapStale } from '../../core/session.js';
 import { gitInfo } from '../../core/fleet.js';
 import { intOf, setting } from '../../core/config.js';
-import { loadOrCreateToken } from '../../core/ios-token.js';
-import { DEFAULT_PORT, authFailureLine, bannerLines, checkHost, hostWarnings, pairUri, pairingLines, pickHost, preAuthPerIpFrom, resolveToken } from '../../core/ios-serve.js';
+import { loadOrCreateToken } from '../../core/egg-token.js';
+import { DEFAULT_PORT, authFailureLine, bannerLines, checkHost, hostWarnings, pairUri, pairingLines, pickHost, preAuthPerIpFrom, resolveToken } from '../../core/egg-serve.js';
 
 export const help = [
-  '  ios serve [--port 47600] [--host <addr>] [--token <T>] [--rotate-token] [--no-exec | --allow-exec] [--no-qr] [--show-uri]   iPhone の Godot（Egg）の接続を待ち受ける（Godot は起動しない。接続後は state / exec / input / step などが、普通のセッションとして使える）',
+  '  egg serve [--port 47600] [--host <addr>] [--token <T>] [--rotate-token] [--no-exec | --allow-exec] [--no-qr] [--show-uri]   iPhone の Godot（Egg）の接続を待ち受ける（Godot は起動しない。接続後は state / exec / input / step などが、普通のセッションとして使える）',
   '        --host の既定は Tailscale のアドレス（100.64.0.0/10。無ければ 127.0.0.1）。トークンはどの host でも必須',
-  '        トークンの決め方: --token > 環境変数 GODRA_TOKEN > 保存済みのトークン > 新しく生成して保存。指定したトークン（--token / GODRA_TOKEN）は保存しません。保存先は <GODRA_HOME>/ios-token（0600。1 台の Mac に 1 つ）なので、再起動しても同じトークンが使え、iPhone のペアリングをやり直さずに済みます（保存済みのときは、トークンの文字を画面に出しません。QR には入ります）',
+  '        トークンの決め方: --token > 環境変数 GODRA_TOKEN > 保存済みのトークン > 新しく生成して保存。指定したトークン（--token / GODRA_TOKEN）は保存しません。保存先は <GODRA_HOME>/egg-token（0600。1 台の Mac に 1 つ）なので、再起動しても同じトークンが使え、iPhone のペアリングをやり直さずに済みます（保存済みのときは、トークンの文字を画面に出しません。QR には入ります）',
   '        --rotate-token: 保存済みのトークンを捨てて、新しく生成して保存します（ペアリングが無効になります。端末をなくしたときなどに。--token / GODRA_TOKEN とは併用できません）',
   '        端末（TTY）には、接続先とトークンの QR コードを出します（iPhone のカメラで読むと Egg が開く）。--no-qr で止める。--show-uri で、QR の下に URI（トークンを含む）も出す。--json では、QR の代わりに result.pairUri（トークンを含む。ログに残さないこと）',
-  '        認証前の接続（hello を送る前）は、1 つの相手（IP）につき同時 4 本まで（全体で 16 本）。環境変数 GODRA_IOS_MAX_PRE_AUTH_PER_IP（1〜64）で変えられます',
-  '        --token はプロセス一覧（ps）に見えるので、環境変数 GODRA_TOKEN で渡すことを勧めます。Ctrl-C か godra stop で止まる。詳しくは docs/features/ios.md',
+  '        認証前の接続（hello を送る前）は、1 つの相手（IP）につき同時 4 本まで（全体で 16 本）。環境変数 GODRA_EGG_MAX_PRE_AUTH_PER_IP（1〜64）で変えられます',
+  '        --token はプロセス一覧（ps）に見えるので、環境変数 GODRA_TOKEN で渡すことを勧めます。Ctrl-C か godra stop で止まる。詳しくは docs/features/egg.md',
 ];
 
 const usage = (message, hint) => new GodraError('USAGE', message, { exit: EXIT.USAGE, hint });
 
 export const commands = {
-  ios: async (args) => {
+  // 改名の案内だけ（補完とヘルプには出さない。互換の別名ではない）
+  ios: async () => {
+    throw usage('`godra ios` は `godra egg` に改名しました', 'godra egg serve [--port N] [--host H] [--token T] [--rotate-token] [--no-qr] [--show-uri]（詳しくは godra egg --help）');
+  },
+  egg: async (args) => {
     const { values, positionals } = parse(args, {
       port: { type: 'string' }, host: { type: 'string' }, token: { type: 'string' },
       'rotate-token': { type: 'boolean' }, 'no-exec': { type: 'boolean' }, 'allow-exec': { type: 'boolean' }, 'no-qr': { type: 'boolean' }, 'show-uri': { type: 'boolean' },
     }, true);
-    if (positionals[0] !== 'serve' || positionals.length > 1) throw usage('ios は serve だけです（godra ios serve [--port N] [--host H] [--token T] [--rotate-token] [--no-qr] [--show-uri]）', 'godra ios --help');
+    if (positionals[0] !== 'serve' || positionals.length > 1) throw usage('egg は serve だけです（godra egg serve [--port N] [--host H] [--token T] [--rotate-token] [--no-qr] [--show-uri]）', 'godra egg --help');
     return serve(values);
   },
 };
@@ -50,8 +54,8 @@ async function serve(values) {
   let proj = null;
   try { proj = findProject(); } catch (e) { if (e.code !== 'NO_PROJECT') throw e; }
   const nonce = crypto.randomBytes(6).toString('hex');
-  const id = proj?.id ?? crypto.createHash('sha1').update(`ios:${port || nonce}`).digest('hex').slice(0, 8);
-  const name = proj?.name ?? `ios-${port || id}`;
+  const id = proj?.id ?? crypto.createHash('sha1').update(`egg:${port || nonce}`).digest('hex').slice(0, 8);
+  const name = proj?.name ?? `egg-${port || id}`;
   reapStale(id);
   const existing = readSession(id);
   if (existing && isAlive(existing.pid)) {
@@ -66,7 +70,7 @@ async function serve(values) {
   fs.mkdirSync(sdir, { recursive: true, mode: 0o700 });
   const projectDir = proj?.dir ?? fs.realpathSync(process.cwd());
   const maxPreAuthPerIp = preAuthPerIpFrom(process.env); // 不正な値は、起動する前に USAGE で断る
-  const pingMs = Number(process.env.GODRA_IOS_PING_MS) >= 100 ? Number(process.env.GODRA_IOS_PING_MS) : undefined; // テスト用。既定は 15 秒
+  const pingMs = Number(process.env.GODRA_EGG_PING_MS) >= 100 ? Number(process.env.GODRA_EGG_PING_MS) : undefined; // テスト用。既定は 15 秒
   const params = {
     id, name, projectDir, nonce, git: gitInfo(projectDir), noExec,
     timeoutMs: 15_000, hangAfterMs: 0, ttlMs: 0, // 待ち受けは、操作が無くても止めない。固まりの判定もしない（心拍が無い）
@@ -143,7 +147,7 @@ async function serve(values) {
   const uri = pairUri({ host: host.host, port: listenPort, token: tok.token });
   if (values.json || process.env.GODRA_FORMAT === 'json') {
     process.stdout.write(`${JSON.stringify({ ok: true, result: {
-      id, name, mode: 'ios', url, host: host.host, port: listenPort, hostSource: host.source, tokenSource: tok.source, ...(shown ? { token: shown } : {}), noExec, warnings: notices, pid: child.pid,
+      id, name, mode: 'egg', url, host: host.host, port: listenPort, hostSource: host.source, tokenSource: tok.source, ...(shown ? { token: shown } : {}), noExec, warnings: notices, pid: child.pid,
       ...(values['no-qr'] ? {} : { pairUri: uri }), // トークンを含む。ログに残さないこと
     } })}\n`);
   } else {

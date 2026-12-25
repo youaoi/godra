@@ -107,7 +107,7 @@ test('S5: 書いてよい場所は、プロジェクトの中・一時フォル�
     assert.match(m, /GODRA_MCP_UNRESTRICTED_PATHS/);
   }
   // 状態フォルダの設定・トークン・exec.log（一時フォルダの中にあっても守る）
-  for (const f of ['config.json', 'ios-token', 'sessions/abcd1234/exec.log', 'snapshots/x.json']) assert.match(wp(path.join(state, f)), /状態フォルダの中/, f);
+  for (const f of ['config.json', 'egg-token', 'sessions/abcd1234/exec.log', 'snapshots/x.json']) assert.match(wp(path.join(state, f)), /状態フォルダの中/, f);
   // プロジェクトの中でも、壊してはいけないもの
   for (const f of ['.git/hooks/pre-commit', 'project.godot', 'godra.toml', 'override.cfg']) assert.match(wp(path.join(A, f)), /\.git \/ project\.godot/, f);
 });
@@ -286,7 +286,7 @@ test('S7-2: MCP の input 以下で走らせるシナリオは、step のコマ�
   ]) assert.equal(ok(argv), null, argv.join(' '));
   // MCP では exec 限定・非公開のもの、任意コードにあたるもの
   for (const argv of [
-    ['worktree', 'rm', '--force', 'x'], ['worktree', 'new', 'b'], ['node', 'rm', '/root/Main'], ['node', 'set', '/root/Main', 'x=1'], ['data', 'export', 'out'], ['ios', 'serve', '--host', '0.0.0.0'], ['exec', '1'], ['call', '/root/A', 'm'], ['emit', '/root/A', 's'],
+    ['worktree', 'rm', '--force', 'x'], ['worktree', 'new', 'b'], ['node', 'rm', '/root/Main'], ['node', 'set', '/root/Main', 'x=1'], ['data', 'export', 'out'], ['egg', 'serve', '--host', '0.0.0.0'], ['exec', '1'], ['call', '/root/A', 'm'], ['emit', '/root/A', 's'],
     ['reload'], ['hook', 'h'], ['plugin', 'call', 'a', 'b'], ['unit'], ['test'], ['flaky', 'a.json'], ['minimize', 'a.json'], ['coverage', 'run', 'a.json'], ['clean'], ['prune'], ['init'], ['mcp'], ['completion', 'zsh'], ['determinism', '--steps', 'x'],
     ['expect', 'true'], ['wait_for', '--expr', 'true'], ['step', '--until', 'true'], ['stop', '--all'],
     ['bundle', '-o', 'b.zip', '--include-userdata'], ['bundle', '-o', 'b.zip', '--show-secrets'], ['crashes', '--show-secrets'], ['userdir', '--diff', '--show-secrets'],
@@ -304,7 +304,7 @@ test('S7-2: godra_run / godra_demo / godra_store は、許可外の step を含�
   const bad = (name, steps, extra = {}) => { fs.writeFileSync(path.join(A, `${name}.scenario.json`), JSON.stringify({ godra: 1, ...extra, steps })); return `${name}.scenario.json`; };
   const files = {
     worktree: bad('wt', [['worktree', 'rm', '--force', 'x']]), bundle: bad('bn', [['bundle', '--include-userdata', '--show-secrets', '-o', 'b.zip']]),
-    data: bad('dt', [['data', 'export', 'out']]), ios: bad('io', [['ios', 'serve', '--host', '0.0.0.0']]), crashes: bad('cr', [['crashes', '--show-secrets']]), userdir: bad('ud', [['userdir', '--diff', '--show-secrets']]),
+    data: bad('dt', [['data', 'export', 'out']]), egg: bad('io', [['egg', 'serve', '--host', '0.0.0.0']]), crashes: bad('cr', [['crashes', '--show-secrets']]), userdir: bad('ud', [['userdir', '--diff', '--show-secrets']]),
     start: bad('st', [['input', 'key', 'a']], { start: ['--data', '/tmp/x'] }),
   };
   const c = mcp();

@@ -87,7 +87,11 @@ async function actions(words, prefix) {
 
 const profiles = () => [...new Set([...Object.keys(PROFILES), ...Object.keys(tryOr(() => projectConfig().profiles, {}))])];
 
-async function candidates(words, { commands, help }) {
+// 改名の案内だけのコマンド（候補には出さない）
+const RENAMED = new Set(['ios']);
+
+async function candidates(words, { commands: all, help }) {
+  const commands = all.filter((c) => !RENAMED.has(c));
   const cur = words.at(-1) ?? '';
   const prev = words.length > 1 ? words.at(-2) : '';
   const before = words.slice(0, -1);
@@ -123,6 +127,7 @@ async function candidates(words, { commands, help }) {
   if (['state', 'emit', 'call', 'type_into'].includes(cmd) && n === 0) return live(before, 'node', cur);
   if (cmd === 'expect' && n === 0) return ['node'];
   if (cmd === 'expect' && n === 1 && pos[0] === 'node') return live(before, 'node', cur);
+  if (cmd === 'egg' && n === 0) return ['serve'];
   if (cmd === 'gui' && n === 0) return ['ls', 'extend'];
   if (cmd === 'data' && n === 0) return ['path', 'export'];
   if (cmd === 'completion' && n === 0) return ['bash', 'zsh', 'fish'];

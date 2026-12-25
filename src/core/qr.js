@@ -1,6 +1,6 @@
 // 小さな QR コードのエンコーダー（ISO/IEC 18004）。依存パッケージなし。
 // バイトモード（UTF-8）、誤り訂正レベル M、バージョン 1〜10、マスクは 8 種を試して最小ペナルティ。
-// godra ios serve が、接続情報（ペアリング URI）を端末に出すために使う。
+// godra egg serve が、接続情報（ペアリング URI）を端末に出すために使う。
 import { EXIT, GodraError } from './errors.js';
 
 export const MAX_VERSION = 10;

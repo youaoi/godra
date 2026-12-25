@@ -2,7 +2,7 @@ extends Node
 # godra のゲーム側ブリッジ。override.cfg の [autoload] から読み込まれる。
 # class_name は付けない（symlink を消した後も、グローバルクラスのキャッシュを汚さないため）。
 
-# supervisor（godra ios serve）が、認証に失敗した接続を閉じるときの WebSocket close コード
+# supervisor（godra egg serve）が、認証に失敗した接続を閉じるときの WebSocket close コード
 const CLOSE_UNAUTHORIZED := 4401   # トークン違い・hello の形が不正 = ペアリングが無効。古いトークンで試し続けない
 const CLOSE_HELLO_TIMEOUT := 4408  # hello が間に合わなかった（一時的）
 const CLOSE_TOO_MANY := 4429       # 認証の失敗が続いて、拒否されている（一時的。サーバー側の拒否は 1 分続く）

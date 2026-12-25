@@ -1,4 +1,4 @@
-// M37: ペアリングが無効になったことを、iPhone（Egg）に伝える仕組み（godra ios serve）。
+// M37: ペアリングが無効になったことを、iPhone（Egg）に伝える仕組み（godra egg serve）。
 // サーバー側: 認証に失敗した接続を、close フレームのコード（4401 / 4408 / 4429）付きで閉じる。Mac の画面に、失敗があったことを 1 行出す。
 // クライアント側（bridge/bridge.gd）: 4401 で自動の再接続を止め、シグナル pairing_rejected とメタ godra_pair_state を立てる。4408 / 4429 は間隔を伸ばす。
 // 実際の Godot（Mac の headless）を iPhone の代わりのクライアントにする（m34 と同じ。override.cfg でブリッジを差し込み、GODRA_URL / GODRA_TOKEN / GODRA_KEEP_ALIVE=1 で逆接続させる）。
@@ -17,7 +17,7 @@ import { findGodot, isolatedEnv } from '../src/core/godot.js';
 import { inject, retract } from '../src/core/inject.js';
 import {
   CLOSE_HELLO_TIMEOUT, CLOSE_REASONS, CLOSE_TOO_MANY, CLOSE_UNAUTHORIZED, authFailureLine, closeWith, createNotifier, peerLabel,
-} from '../src/core/ios-serve.js';
+} from '../src/core/egg-serve.js';
 
 const BIN = path.resolve('bin/godra.js');
 let godotPath = null;
@@ -51,21 +51,21 @@ function godra(args, { cwd = root, env = {}, timeout = 60_000 } = {}) {
 }
 
 const running = new Set(); // 後片付け用
-// ios serve を前面で起動する。json: true なら --json（起動時の JSON を読む）。false なら text 出力（生成したトークンを画面から読む）
+// egg serve を前面で起動する。json: true なら --json（起動時の JSON を読む）。false なら text 出力（生成したトークンを画面から読む）
 async function serve({ args = [], env = {}, cwd = root, json = true } = {}) {
-  if (!args.includes('--token') && !env.GODRA_TOKEN) fs.rmSync(path.join(state, 'ios-token'), { force: true }); // 保存済みのトークン（m36 が確かめる）を持ち越さない。この m37 は、起動ごとに生成される前提
-  const child = spawn(process.execPath, [BIN, 'ios', 'serve', '--port', '0', '--host', '127.0.0.1', ...(json ? ['--json'] : []), ...args], { cwd, env: { ...baseEnv, ...env } });
+  if (!args.includes('--token') && !env.GODRA_TOKEN) fs.rmSync(path.join(state, 'egg-token'), { force: true }); // 保存済みのトークン（m36 が確かめる）を持ち越さない。この m37 は、起動ごとに生成される前提
+  const child = spawn(process.execPath, [BIN, 'egg', 'serve', '--port', '0', '--host', '127.0.0.1', ...(json ? ['--json'] : []), ...args], { cwd, env: { ...baseEnv, ...env } });
   const s = { child, port: 0, out: '', err: '', exited: null };
   child.stdout.on('data', (d) => { s.out += d; });
   child.stderr.on('data', (d) => { s.err += d; });
   s.closed = new Promise((r) => child.on('close', (code, signal) => { s.exited = code ?? signal; r(s.exited); }));
   running.add(s);
   if (json) {
-    const first = await Promise.race([until(() => s.out.includes('\n') && s.out.split('\n')[0], { what: 'ios serve の起動' }), s.closed.then(() => null)]);
+    const first = await Promise.race([until(() => s.out.includes('\n') && s.out.split('\n')[0], { what: 'egg serve の起動' }), s.closed.then(() => null)]);
     s.info = JSON.parse(first).result;
     s.id = s.info.id; s.url = s.info.url; s.token = s.info.token; s.port = Number(new URL(s.url).port);
   } else {
-    await until(() => /待ち受けを始めました/.test(s.out) && /セッション: [0-9a-f]{8} /.test(s.out), { what: 'ios serve の起動（text）' });
+    await until(() => /待ち受けを始めました/.test(s.out) && /セッション: [0-9a-f]{8} /.test(s.out), { what: 'egg serve の起動（text）' });
     s.id = /セッション: ([0-9a-f]{8}) /.exec(s.out)[1];
     s.token = /トークン: ([0-9a-f]{64})/.exec(s.out)[1];
     s.port = Number(/接続先:\s+ws:\/\/127\.0\.0\.1:(\d+)/.exec(s.out)[1]);
@@ -153,7 +153,7 @@ test('知らせの間引き: 同じ相手には 1 分に 1 回まで。別の相
 });
 
 test('知らせの 1 行: 相手のアドレスだけ。制御文字などは表示できる文字に直し、長さを切る。トークンの項目は無い', () => {
-  assert.equal(authFailureLine('100.64.0.9'), 'godra ios serve: 認証に失敗した接続がありました（相手: 100.64.0.9）。Egg のトークンが古いかもしれません。QR を読み直してください');
+  assert.equal(authFailureLine('100.64.0.9'), 'godra egg serve: 認証に失敗した接続がありました（相手: 100.64.0.9）。Egg のトークンが古いかもしれません。QR を読み直してください');
   assert.equal(peerLabel('1.2.3.4\n\u001b[31mx'), '1.2.3.4??[31mx');
   assert.equal(peerLabel('a'.repeat(200)).length, 64);
   assert.equal(peerLabel(undefined), 'unknown');
@@ -280,7 +280,7 @@ test('Mac の画面（stderr）に、認証に失敗した接続があったこ�
     await sleep(300);
     const lines = s.err.split('\n').filter((l) => l.includes('認証に失敗'));
     assert.equal(lines.length, 1, `3 回失敗しても、同じ相手には 1 行だけ: ${JSON.stringify(s.err)}`);
-    assert.equal(lines[0], 'godra ios serve: 認証に失敗した接続がありました（相手: 127.0.0.1）。Egg のトークンが古いかもしれません。QR を読み直してください');
+    assert.equal(lines[0], 'godra egg serve: 認証に失敗した接続がありました（相手: 127.0.0.1）。Egg のトークンが古いかもしれません。QR を読み直してください');
     for (const secret of [s.token, ...sent]) {
       assert.ok(!s.err.includes(secret), '知らせに、トークンも送られた値も入らない');
       assert.ok(!s.out.includes(secret) || secret === s.token, '送られた値が stdout にも出ない');
@@ -297,7 +297,7 @@ test('Mac の画面（stderr）に、認証に失敗した接続があったこ�
     const walk = (d) => { for (const f of fs.readdirSync(d, { withFileTypes: true })) { const p = path.join(d, f.name); if (f.isDirectory()) walk(p); else if (f.isFile()) files.push(p); } };
     walk(state);
     for (const f of files) {
-      if (path.basename(f) === 'ios-token') continue; // 保存したトークンそのもの（置き場所の検証は m36）
+      if (path.basename(f) === 'egg-token') continue; // 保存したトークンそのもの（置き場所の検証は m36）
       const body = fs.readFileSync(f);
       for (const secret of [s.token, ...sent]) assert.ok(!body.includes(secret), `${f} にトークン・送られた値が残っている`);
     }
@@ -323,7 +323,7 @@ test('text 出力のときも、知らせは stderr に出る（stdout の表示
 test('端末（TTY）でも、QR の下に知らせが 1 行出る。同じ相手には 1 回まで。トークン（指定したもの）と、送られた値は画面に出ない', { skip: skipTty }, async () => {
   const given = 'Tty-Token_0123456789abcdef!';
   const wrong = 'tty-wrong-token-aaaaaaaaaaaa';
-  const cmd = `stty cols 100; exec ${[process.execPath, BIN, 'ios', 'serve', '--port', '0', '--host', '127.0.0.1'].map(shQuote).join(' ')}`;
+  const cmd = `stty cols 100; exec ${[process.execPath, BIN, 'egg', 'serve', '--port', '0', '--host', '127.0.0.1'].map(shQuote).join(' ')}`;
   const child = spawnInPty(cmd, { cwd: root, env: { ...baseEnv, GODRA_TOKEN: given } });
   const s = { out: '' };
   child.stdout.setEncoding('utf8'); child.stderr.setEncoding('utf8');
@@ -332,7 +332,7 @@ test('端末（TTY）でも、QR の下に知らせが 1 行出る。同じ相�
   const closed = new Promise((r) => child.on('close', r));
   const text = () => s.out.replace(/\r/g, '');
   try {
-    await until(() => text().includes('停止:'), { what: 'ios serve の起動（TTY）' });
+    await until(() => text().includes('停止:'), { what: 'egg serve の起動（TTY）' });
     const id = /セッション: ([0-9a-f]{8}) /.exec(text())[1];
     const port = Number(/ws:\/\/127\.0\.0\.1:(\d+)/.exec(text())[1]);
     assert.ok(text().includes('█') || text().includes('▀'), 'QR が出ている');
@@ -341,7 +341,7 @@ test('端末（TTY）でも、QR の下に知らせが 1 行出る。同じ相�
     await sleep(300);
     const lines = text().split('\n').filter((l) => l.includes('認証に失敗'));
     assert.equal(lines.length, 1);
-    assert.equal(lines[0].trim(), 'godra ios serve: 認証に失敗した接続がありました（相手: 127.0.0.1）。Egg のトークンが古いかもしれません。QR を読み直してください');
+    assert.equal(lines[0].trim(), 'godra egg serve: 認証に失敗した接続がありました（相手: 127.0.0.1）。Egg のトークンが古いかもしれません。QR を読み直してください');
     assert.ok(!text().includes(given) && !text().includes(wrong), '画面に、トークンも送られた値も出ない');
     await godra(['stop', '-s', id]);
     await Promise.race([closed, sleep(10_000)]);

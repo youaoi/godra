@@ -1,5 +1,5 @@
-// godra ios serve が、明示されなかったときに使うトークンの保存と読み出し。
-// 保存先は godra のホーム（GODRA_HOME。既定は ~/.local/state/godra）の直下の ios-token。1 台の Mac に 1 つ（プロジェクトごとではない）。
+// godra egg serve が、明示されなかったときに使うトークンの保存と読み出し。
+// 保存先は godra のホーム（GODRA_HOME。既定は ~/.local/state/godra）の直下の egg-token。1 台の Mac に 1 つ（プロジェクトごとではない）。
 // 秘密なので、ps / セッションのファイル / ログ / bundle / data export に出ない場所に置く（sessions/ と data/ の外）。
 // ・ディレクトリは 0700、ファイルは 0600。書き込みは一時ファイル → 原子的に公開（link / rename）
 // ・無いときは「無ければ作る」（link は、先にあれば EEXIST）。同時に 2 つ起動しても、先に作られた 1 つを、両方が使う
@@ -9,7 +9,8 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { stateDir } from './paths.js';
 
-export const TOKEN_FILE = 'ios-token';
+export const TOKEN_FILE = 'egg-token';
+export const LEGACY_TOKEN_FILE = 'ios-token'; // 以前の名前。egg-token が無く、これだけがあるときは、起動時に egg-token へ引き継ぐ
 export const SAVED_FORMAT = /^[0-9a-f]{64}$/; // 生成するもの（32 バイトの hex）だけを、保存済みとして認める
 
 const posix = process.platform !== 'win32';
@@ -78,16 +79,48 @@ function permissionWarning(file) {
   return [];
 }
 
+// 以前の名前（ios-token）のファイルを、egg-token に引き継ぐ（今ペアリングしている端末のトークンを失わないため）。
+// ・egg-token があれば何もしない（古いファイルにも触らない）。通常のファイルでないもの（シンボリックリンクなど）は引き継がない
+// ・link は、先にあれば EEXIST で失敗するので、egg-token を上書きしない。同じ inode のまま名前だけ変わるので、中身も権限（0600）もそのまま。同時に 2 つ起動しても、片方が先に引き継げば、もう片方は何もしない
+// ・link が使えないファイルシステムでは、egg-token が無いことを確かめて rename する
+// 戻り値: 引き継いだら { from, to }。しなかったら null。失敗は warnings に足す
+function migrateLegacy(file, warnings) {
+  const legacy = path.join(path.dirname(file), LEGACY_TOKEN_FILE);
+  let st;
+  try { st = fs.lstatSync(legacy); } catch { return null; }
+  if (!st.isFile()) return null;
+  try { fs.lstatSync(file); return null; } catch (e) { if (e.code !== 'ENOENT') return null; }
+  try {
+    try { fs.linkSync(legacy, file); } catch (e) {
+      if (e.code === 'EEXIST') return null; // 同時に起動した別の側が、先に引き継いだ
+      if (!['EPERM', 'ENOSYS', 'ENOTSUP', 'EOPNOTSUPP', 'EXDEV', 'EMLINK'].includes(e.code)) throw e;
+      try { fs.lstatSync(file); return null; } catch { /* 無い */ }
+      fs.renameSync(legacy, file);
+      return { from: legacy, to: file };
+    }
+    fs.rmSync(legacy, { force: true });
+    return { from: legacy, to: file };
+  } catch (e) {
+    warnings.push(`以前のトークンのファイル（${LEGACY_TOKEN_FILE}）を ${TOKEN_FILE} に引き継げませんでした（${e.code ?? e.message}）。新しいトークンを作ります。ペアリングをやり直してください: ${legacy}`);
+    return null;
+  }
+}
+
 const saveFailed = (file, e) => `トークンを保存できませんでした（${e.code ?? e.message}: ${file}）。このトークンは、今回の起動だけで使えます`;
 
 // 明示されなかったときのトークン。保存済みなら、それ。無ければ生成して保存する。
 // rotate なら、保存済みを捨てて生成する。ただし保存（commit）は、待ち受けが始まってから（始まらなかったのに、ペアリングが無効になるのを避ける）。
-// 戻り値: { token, source: 'saved' | 'generated', file, warnings, saved, commit() }
+// 既定の保存先のときは、以前の名前（ios-token）が残っていれば、先に egg-token へ引き継ぐ（引き継いだときは、画面に 1 行出す）。
+// 戻り値: { token, source: 'saved' | 'generated', file, warnings, saved, migrated, commit() }
 //   commit() は、rotate のときだけ書き込む（それ以外は何もしない）。警告を足して、saved を更新する
 export function loadOrCreateToken({ rotate = false, file = tokenPath() } = {}) {
   const warnings = [];
-  const out = { token: null, source: 'generated', file, warnings, saved: false, commit() {} };
+  const out = { token: null, source: 'generated', file, warnings, saved: false, migrated: null, commit() {} };
   try { fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 }); } catch { /* 書けなければ、下で保存の失敗になる */ }
+  if (path.basename(file) === TOKEN_FILE) {
+    out.migrated = migrateLegacy(file, warnings);
+    if (out.migrated) warnings.push(`以前のトークンのファイル（${LEGACY_TOKEN_FILE}）を ${TOKEN_FILE} に引き継ぎました（${out.migrated.to}）`);
+  }
 
   if (rotate) {
     out.token = generate();

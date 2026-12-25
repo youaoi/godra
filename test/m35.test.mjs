@@ -1,9 +1,9 @@
-// M35: godra ios serve の QR コード（接続情報のペアリング）。
+// M35: godra egg serve の QR コード（接続情報のペアリング）。
 // - 自前の QR エンコーダー（src/core/qr.js）: 既知のテストベクトル（Reed-Solomon・BCH）、機能パターンの位置、行列を読み戻して元の文字列に戻ること
 // - ペアリング URI と、端末への表示（QR・--no-qr・--show-uri・幅が足りないとき・長すぎるとき・非 TTY・--json）
 // - トークンが、ps・セッションのファイル・ログ・bundle のどこにも出ていないこと
 // 実際のカメラ相当の読み取り（macOS の CoreImage）は、手元でだけ確かめる（test/manual/qr-decode-check.mjs）。ここは CI でも通る範囲。
-// iPhone の Godot は要らない（ios serve は Godot を起動しない）。端末の表示は、script（疑似端末。macOS と Linux）で確かめる。
+// iPhone の Godot は要らない（egg serve は Godot を起動しない）。端末の表示は、script（疑似端末。macOS と Linux）で確かめる。
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -15,7 +15,7 @@ import { spawnInPty, shQuote, skipTty } from './helpers/pty.mjs';
 import {
   MAX_BYTES, blockLayout, capacityBytes, dataCodewords, encode, formatBits, gfMul, penalty, renderTerminal, rsGenerator, rsRemainder, sizeOf, versionBits,
 } from '../src/core/qr.js';
-import { pairUri, pairingLines } from '../src/core/ios-serve.js';
+import { pairUri, pairingLines } from '../src/core/egg-serve.js';
 
 const BIN = path.resolve('bin/godra.js');
 const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'godra-m35-')));
@@ -45,10 +45,10 @@ function godra(args, { env = {}, timeout = 30_000 } = {}) {
 }
 
 const running = new Set();
-// ios serve を起動して、画面の出力がそろうまで待つ。tty のときは疑似端末（script）の中で動かす（macOS と Linux。test/helpers/pty.mjs）
+// egg serve を起動して、画面の出力がそろうまで待つ。tty のときは疑似端末（script）の中で動かす（macOS と Linux。test/helpers/pty.mjs）
 async function serve({ args = [], env = {}, tty = false, cols = 100 } = {}) {
-  fs.rmSync(path.join(state, 'ios-token'), { force: true }); // 保存済みのトークン（m36 が確かめる）を持ち越さない。この m35 は、起動ごとに生成される前提
-  const argv = ['ios', 'serve', '--port', '0', '--host', '127.0.0.1', ...args];
+  fs.rmSync(path.join(state, 'egg-token'), { force: true }); // 保存済みのトークン（m36 が確かめる）を持ち越さない。この m35 は、起動ごとに生成される前提
+  const argv = ['egg', 'serve', '--port', '0', '--host', '127.0.0.1', ...args];
   let child;
   if (tty) {
     const cmd = `stty cols ${cols}; exec ${[process.execPath, BIN, ...argv].map(shQuote).join(' ')}`;
@@ -63,8 +63,8 @@ async function serve({ args = [], env = {}, tty = false, cols = 100 } = {}) {
   s.closed = new Promise((r) => child.on('close', (code, signal) => { s.exited = code ?? signal; r(s.exited); }));
   running.add(s);
   // 起動時の出力は 1 回の書き込みなので、最後の行（text は「停止:」、json は改行）が来れば、そろっている
-  await until(() => s.exited !== null || (s.out.startsWith('{') ? s.out.includes('\n') : s.out.includes('停止:')), { what: 'ios serve の起動' });
-  if (s.exited !== null) throw new Error(`ios serve が終わりました: ${s.out}${s.err}`);
+  await until(() => s.exited !== null || (s.out.startsWith('{') ? s.out.includes('\n') : s.out.includes('停止:')), { what: 'egg serve の起動' });
+  if (s.exited !== null) throw new Error(`egg serve が終わりました: ${s.out}${s.err}`);
   for (let last = -1; last !== s.out.length;) { last = s.out.length; await sleep(250); } // 疑似端末は、小分けに届くことがある。止まるまで待つ
   s.text = () => s.out.replace(/\r/g, '').replace(/^[\x04\x08]+/, '');
   s.id = s.out.startsWith('{') ? JSON.parse(s.out.split('\n')[0]).result.id : /セッション: ([0-9a-f]{8}) /.exec(s.text())?.[1];
@@ -494,7 +494,7 @@ test('TTY: --show-uri で QR の下に URI。--no-qr で QR なし。幅が足�
   } finally { await d.stop(); }
 });
 
-// トークンと URI が、ps・セッションのファイル・ログ・bundle のどこにも残っていないことを確かめる（servers は、起動済みの ios serve）
+// トークンと URI が、ps・セッションのファイル・ログ・bundle のどこにも残っていないことを確かめる（servers は、起動済みの egg serve）
 async function assertNoLeak(servers, given) {
   const enc = encodeURIComponent(given);
   const hits = [];
@@ -542,7 +542,7 @@ test('トークン（と URI）が、ps・セッションのファイル・ロ�
 });
 
 test('help に --no-qr / --show-uri と、pairUri がトークンを含むことが書かれている', async () => {
-  const r = await godra(['ios', '--help']);
+  const r = await godra(['egg', '--help']);
   assert.equal(r.code, 0, r.err);
   assert.ok(r.out.includes('--no-qr') && r.out.includes('--show-uri') && r.out.includes('result.pairUri'));
   assert.ok(r.out.includes('トークンを含む') && r.out.includes('ログに残さないこと'));

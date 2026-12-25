@@ -1,4 +1,4 @@
-// godra ios serve の部品。Godot を起動せず、iPhone（Egg）側のブリッジが逆接続してくるのを待つ。
+// godra egg serve の部品。Godot を起動せず、iPhone（Egg）側のブリッジが逆接続してくるのを待つ。
 // ネットワークに公開するので、待ち受けアドレス・トークン・認証前の接続の扱いは、ここで一箇所にまとめて確かめられるようにする。
 import os from 'node:os';
 import net from 'node:net';
@@ -188,20 +188,20 @@ export function createNotifier({ intervalMs = AUTH_NOTICE_INTERVAL_MS, maxEntrie
 // Mac に出す 1 行。相手のアドレス以外（トークン・相手が送った値）は入れない
 export const peerLabel = (addr) => String(addr ?? 'unknown').replace(/[^\x21-\x7e]/g, '?').slice(0, 64);
 export function authFailureLine(addr) {
-  return `godra ios serve: 認証に失敗した接続がありました（相手: ${peerLabel(addr)}）。Egg のトークンが古いかもしれません。QR を読み直してください`;
+  return `godra egg serve: 認証に失敗した接続がありました（相手: ${peerLabel(addr)}）。Egg のトークンが古いかもしれません。QR を読み直してください`;
 }
 
 // 接続元の表記を揃える（::ffff:1.2.3.4 → 1.2.3.4）
 export const addrOfSocket = (socket) => String(socket?.remoteAddress ?? 'unknown').replace(/^::ffff:/i, '');
 export const peerOf = (req) => addrOfSocket(req?.socket);
 
-// IP ごとの認証前の上限の決め方。環境変数 GODRA_IOS_MAX_PRE_AUTH_PER_IP（1〜64）。空なら既定。範囲外・数字でないものは USAGE（黙って既定に戻さない）
+// IP ごとの認証前の上限の決め方。環境変数 GODRA_EGG_MAX_PRE_AUTH_PER_IP（1〜64）。空なら既定。範囲外・数字でないものは USAGE（黙って既定に戻さない）
 export function preAuthPerIpFrom(env = process.env) {
-  const raw = env.GODRA_IOS_MAX_PRE_AUTH_PER_IP;
+  const raw = env.GODRA_EGG_MAX_PRE_AUTH_PER_IP;
   if (raw === undefined || raw === '') return MAX_PRE_AUTH_PER_IP;
   const n = /^\d+$/.test(String(raw)) ? Number(raw) : NaN;
   if (!Number.isSafeInteger(n) || n < 1 || n > MAX_PRE_AUTH_PER_IP_LIMIT) {
-    throw new GodraError('USAGE', `GODRA_IOS_MAX_PRE_AUTH_PER_IP は 1〜${MAX_PRE_AUTH_PER_IP_LIMIT} の整数で指定してください（今: ${JSON.stringify(raw)}）`, {
+    throw new GodraError('USAGE', `GODRA_EGG_MAX_PRE_AUTH_PER_IP は 1〜${MAX_PRE_AUTH_PER_IP_LIMIT} の整数で指定してください（今: ${JSON.stringify(raw)}）`, {
       exit: EXIT.USAGE, hint: `認証前の接続（hello を送る前）を、1 つの相手（IP）が同時に持てる数です。既定は ${MAX_PRE_AUTH_PER_IP}`,
     });
   }
@@ -290,7 +290,7 @@ function tokenLines({ token, tokenSource, tokenFile, tokenSaved, rotated }) {
 }
 
 export function bannerLines({ url, token, tokenSource, tokenFile, tokenSaved = false, rotated = false, sessionId, name, notices }) {
-  const lines = ['godra ios serve: 待ち受けを始めました（Godot は起動しません）'];
+  const lines = ['godra egg serve: 待ち受けを始めました（Godot は起動しません）'];
   for (const n of notices) lines.push(`注意: ${n}`);
   lines.push(
     `  接続先:   ${url}`,

@@ -1,6 +1,6 @@
 // MCP の input 以下の権限で走らせるシナリオの step の許可リスト。
 // godra_run / godra_demo / godra_store / godra_determinism は、シナリオ（JSON のファイル）の中の step を、godra の CLI として呼ぶ。
-// 何も絞らないと、MCP では exec 限定にしているコマンド（worktree rm --force、bundle --include-userdata、data export、ios serve など）を、
+// 何も絞らないと、MCP では exec 限定にしているコマンド（worktree rm --force、bundle --include-userdata、data export、egg serve など）を、
 // シナリオ経由で呼べてしまう。そこで、MCP から走らせるときだけ（mcp/helpers.js が GODRA_SCENARIO_RESTRICT=1 を渡す）、
 // 「MCP の input 以下で、同じ名前の tool として使えるコマンド」に限る。CLI から直接 godra run するときは、制限しない（利用者が自分で動かす）。
 // 検査は src/core/scenario.js の loadScenario が、読んだその場で行う（検査と実行の間に、ファイルを差し替えられない）。

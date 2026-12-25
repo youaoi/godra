@@ -1,5 +1,5 @@
-// M39: 外部監査の指摘（godra ios serve・supervisor・ブリッジ）の修正。
-//  S3: userdir_info の dir を検証する（ios では断る。ローカルでも、期待する場所の外は走査しない）。shotkit は、指定したパスを読む
+// M39: 外部監査の指摘（godra egg serve・supervisor・ブリッジ）の修正。
+//  S3: userdir_info の dir を検証する（egg では断る。ローカルでも、期待する場所の外は走査しない）。shotkit は、指定したパスを読む
 //  S6: 認証前の接続の上限を IP ごとに絞る（1 台が全体の枠を使い切れない）。拒否中の相手の接続も絞る
 //  S9: 起動の待機中の SIGINT / SIGTERM で、supervisor を孤児にせず、トークン入りのファイルを残さない
 //  C3: コマンド名は、自分のプロパティだけ（toString などは UNKNOWN_CMD）
@@ -20,7 +20,7 @@ import { inject, retract } from '../src/core/inject.js';
 import { ctlRequest } from '../src/core/ctl.js';
 import {
   MAX_BLOCKED_PER_IP, MAX_PRE_AUTH, MAX_PRE_AUTH_PER_IP, createPreAuthTracker, preAuthPerIpFrom,
-} from '../src/core/ios-serve.js';
+} from '../src/core/egg-serve.js';
 import { USERDIR_ALLOW_ENV, allowedRoots, checkUserDir } from '../src/core/userdir-guard.js';
 import { dataHome } from '../src/core/paths.js';
 import { capture } from '../src/core/shotkit.js';
@@ -67,19 +67,19 @@ after(async () => {
   fs.rmSync(root, { recursive: true, force: true });
 });
 
-// ios serve を前面で起動する（--json）。host は、IPv4 と IPv6 の両方で受けるときは '::'
+// egg serve を前面で起動する（--json）。host は、IPv4 と IPv6 の両方で受けるときは '::'
 async function serve({ host = '127.0.0.1', env = {}, args = [] } = {}) {
   const port = await freePort();
-  const child = spawn(process.execPath, [BIN, 'ios', 'serve', '--port', String(port), '--host', host, '--json', ...args], { cwd: root, env: { ...baseEnv, ...env } });
+  const child = spawn(process.execPath, [BIN, 'egg', 'serve', '--port', String(port), '--host', host, '--json', ...args], { cwd: root, env: { ...baseEnv, ...env } });
   const s = { child, port, out: '', err: '', exited: null };
   child.stdout.on('data', (d) => { s.out += d; });
   child.stderr.on('data', (d) => { s.err += d; });
   s.closed = new Promise((r) => child.on('close', (code, signal) => { s.exited = code ?? signal; r(s.exited); }));
   running.add(s);
-  const first = await Promise.race([until(() => s.out.includes('\n') && s.out.split('\n')[0], { what: 'ios serve の起動' }), s.closed.then(() => null)]);
-  if (!first) throw new Error(`ios serve が起動しませんでした: ${s.err}`);
+  const first = await Promise.race([until(() => s.out.includes('\n') && s.out.split('\n')[0], { what: 'egg serve の起動' }), s.closed.then(() => null)]);
+  if (!first) throw new Error(`egg serve が起動しませんでした: ${s.err}`);
   s.info = JSON.parse(first).result;
-  s.id = s.info.id; s.token = s.info.token ?? fs.readFileSync(path.join(state, 'ios-token'), 'utf8').trim();
+  s.id = s.info.id; s.token = s.info.token ?? fs.readFileSync(path.join(state, 'egg-token'), 'utf8').trim();
   s.session = () => { try { return JSON.parse(fs.readFileSync(path.join(state, 'sessions', s.id, 'session.json'), 'utf8')); } catch { return null; } };
   s.stop = async () => {
     if (s.exited === null) { await godra(['stop', '-s', s.id]); await Promise.race([s.closed, sleep(10_000)]); }
@@ -122,13 +122,13 @@ test('認証前の枠: 拒否中（blocked）の相手は、全体の枠を使�
   assert.equal(typeof t.enter('9.9.9.9', { blocked: true }), 'function');
 });
 
-test('GODRA_IOS_MAX_PRE_AUTH_PER_IP: 既定 4。1〜64 の整数で変えられる。それ以外は USAGE（黙って既定に戻さない）', () => {
+test('GODRA_EGG_MAX_PRE_AUTH_PER_IP: 既定 4。1〜64 の整数で変えられる。それ以外は USAGE（黙って既定に戻さない）', () => {
   assert.equal(preAuthPerIpFrom({}), 4);
-  assert.equal(preAuthPerIpFrom({ GODRA_IOS_MAX_PRE_AUTH_PER_IP: '' }), 4);
-  assert.equal(preAuthPerIpFrom({ GODRA_IOS_MAX_PRE_AUTH_PER_IP: '1' }), 1);
-  assert.equal(preAuthPerIpFrom({ GODRA_IOS_MAX_PRE_AUTH_PER_IP: '64' }), 64);
+  assert.equal(preAuthPerIpFrom({ GODRA_EGG_MAX_PRE_AUTH_PER_IP: '' }), 4);
+  assert.equal(preAuthPerIpFrom({ GODRA_EGG_MAX_PRE_AUTH_PER_IP: '1' }), 1);
+  assert.equal(preAuthPerIpFrom({ GODRA_EGG_MAX_PRE_AUTH_PER_IP: '64' }), 64);
   for (const bad of ['0', '65', '-1', '2.5', 'abc', '4 ', '１']) {
-    assert.throws(() => preAuthPerIpFrom({ GODRA_IOS_MAX_PRE_AUTH_PER_IP: bad }), (e) => e.code === 'USAGE' && /GODRA_IOS_MAX_PRE_AUTH_PER_IP/.test(e.message), bad);
+    assert.throws(() => preAuthPerIpFrom({ GODRA_EGG_MAX_PRE_AUTH_PER_IP: bad }), (e) => e.code === 'USAGE' && /GODRA_EGG_MAX_PRE_AUTH_PER_IP/.test(e.message), bad);
   }
 });
 
@@ -197,7 +197,7 @@ function fakeBridge(url, token, { onCmd } = {}) {
   return c;
 }
 
-test('S3: ios（remote）のセッションでは userdir は WRONG_MODE。偽のクライアントが /etc を返そうとしても、ブリッジには聞かず、基準も作らない', async () => {
+test('S3: egg（remote）のセッションでは userdir は WRONG_MODE。偽のクライアントが /etc を返そうとしても、ブリッジには聞かず、基準も作らない', async () => {
   const s = await serve();
   let c;
   try {
@@ -458,13 +458,13 @@ test('S6: TCP だけつないで HTTP を送らない接続（upgrade が済ま�
   } finally { socks.forEach((r) => r.k.destroy()); legit?.ws.terminate(); await s.stop(); }
 });
 
-test('S6: GODRA_IOS_MAX_PRE_AUTH_PER_IP で上限を変えられる（2 にすると 3 本目から断る）。不正な値は、起動前に USAGE', async () => {
-  const bad = await godra(['ios', 'serve', '--port', '0', '--host', '127.0.0.1'], { env: { GODRA_IOS_MAX_PRE_AUTH_PER_IP: '0' } });
+test('S6: GODRA_EGG_MAX_PRE_AUTH_PER_IP で上限を変えられる（2 にすると 3 本目から断る）。不正な値は、起動前に USAGE', async () => {
+  const bad = await godra(['egg', 'serve', '--port', '0', '--host', '127.0.0.1'], { env: { GODRA_EGG_MAX_PRE_AUTH_PER_IP: '0' } });
   assert.equal(bad.code, 2);
-  assert.match(bad.err, /GODRA_IOS_MAX_PRE_AUTH_PER_IP/);
+  assert.match(bad.err, /GODRA_EGG_MAX_PRE_AUTH_PER_IP/);
   assert.ok(!fs.existsSync(path.join(state, 'sessions')) || fs.readdirSync(path.join(state, 'sessions')).every((id) => !fs.existsSync(path.join(state, 'sessions', id, 'session.json'))), '何も起動していない');
 
-  const s = await serve({ env: { GODRA_IOS_MAX_PRE_AUTH_PER_IP: '2' } });
+  const s = await serve({ env: { GODRA_EGG_MAX_PRE_AUTH_PER_IP: '2' } });
   const socks = [];
   try {
     for (let i = 0; i < 6; i++) {
@@ -536,7 +536,7 @@ for (const sig of ['SIGINT', 'SIGTERM']) {
     // supervisor の起動を遅らせて、待機ループの中にいる時間をつくる（NODE_OPTIONS で、起動時に 2 秒止める）
     const delay = path.join(root, 's9-delay.cjs');
     fs.writeFileSync(delay, `if (process.argv.includes('__supervise')) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 2500);\n`);
-    const child = spawn(process.execPath, [BIN, 'ios', 'serve', '--port', String(port), '--host', '127.0.0.1', '--json'], {
+    const child = spawn(process.execPath, [BIN, 'egg', 'serve', '--port', String(port), '--host', '127.0.0.1', '--json'], {
       cwd: root, env: { ...baseEnv, GODRA_HOME: home, NODE_OPTIONS: `--require ${delay}` },
     });
     let out = ''; let err = '';
