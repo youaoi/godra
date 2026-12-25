@@ -33,18 +33,29 @@
 - MCP permissions: `sessions`/`limits`/`crashes`/`crop`/`color`/`annotate` are usable at `read`; mutating `watch`/`signals`/`loads` actions and `userdir snapshot` now need `input`.
 - Supervisor commands and MCP resources no longer resolve inherited properties (`toString`, `__proto__`); they return `UNKNOWN_CMD` / `NOT_FOUND`. An oversized WebSocket frame, or a multi-byte token of the same length, could crash the supervisor (fixed).
 - `egg serve` stops the supervisor and removes the token parameter file when interrupted during startup.
+- Security (MCP): scenarios run under the MCP `input` permission can no longer reach internal subcommands (`coverage|profile __collect`, `debug __serve|__launch`) or bypass `--data isolated` / `--godot` restrictions through `debug start`, `profile launch` and `coverage start`; `debug`/`profile`/`coverage` are allow-listed, and the debug hub validates the session id.
+- Security (MCP): the path guard resolves relative dangling symlinks from the real location of their parent directory (a write could escape into the state dir or out of the project). Default output locations (`godra_record`, `godra_test`, `godra_flaky`, `godra_minimize`) and `godra_save_scenario` refuse `.git` and the state directory.
+- MCP permissions: `godra_unit` and `godra_init --force` require `exec`; `godra_snapshot` `action: save` requires `input`.
+- `userdir`: with `--data shared`, only Godot's `user://` location is accepted (macOS `~/Library/Application Support/Godot/app_userdata`, Linux `$XDG_DATA_HOME|~/.local/share` + `godot/app_userdata`, Windows `%APPDATA%/Godot/app_userdata`, plus the single folder named by `custom_user_dir_name` when `use_custom_user_dir=true`), not the whole OS app-data directory. The state directory (`GODRA_HOME`) and its parents are always refused (except the session's own isolated data); `GODRA_USERDIR_ALLOW` still adds other locations.
+- `egg` address classification: `127.example.com` is no longer treated as loopback, every spelling of the wildcard address (`::0`, `0::`, `::ffff:0.0.0.0`) is recognised, and non-canonical numeric hosts (`0`, `127.1`) are rejected.
+- `egg serve` / `egg push` hardening: 426 responses close the connection with an absolute per-connection deadline; non-proto-1 JSON no longer triggers the `--legacy-auth` hint; the one-time HTTP link checks its secret in constant time first and has a per-connection idle timeout and per-IP limit (`GODRA_EGG_HTTP_IDLE_MS`, `GODRA_EGG_HTTP_PER_IP`; 0 disables); `egg pair --file --force` replaces the file atomically; `--qr-host tailscale` fails with USAGE when Tailscale is absent.
+- `godra doctor` warns (without failing) when the state directory is group/world-accessible or owned by another user.
 
 ### Fixed
 
-- The npm package no longer ships `docs/dev/` (an internal working note containing local paths); `scripts/check-pack.mjs` fails CI if internal files leak into the tarball.
+- The npm package no longer ships `docs/dev/` (internal working notes containing local paths); `scripts/check-pack.mjs` fails CI if internal files or any personal local path (`/Users/<name>`, `/home/<name>`, `C:\Users\<name>`) leak into the tarball.
 - `socketPath` sizes the socket by its real file name, so `godra debug start` works with long `GODRA_HOME` paths (sockets fall back to `/tmp/godra-<uid>/`).
 - `session.json` updates are serialized with a lock file, so concurrent writers (supervisor and debug hub) can't lose updates.
 - `determinism` runs inherit the user's `config.json`; malformed ctl replies no longer crash the CLI (`DEAD`); `prune` no longer rescans the session directory per log file; the GUI slot check uses `>=`; `godra_bundle -o` with a leading `-`.
 - Bridge: `retry_pairing` no longer waits for a half-open connection to close; the bridge's `OS.add_logger` loggers are removed on exit.
+- Bridge: the reconnect back-off is no longer reset before authentication completes, and the breakpoint-poll path now performs the challenge/response check.
+- The supervisor lock falls back to exclusive-create on filesystems without hard links, and any lock failure is reported as a structured error instead of a silent `DEAD`; the GUI lease lock only removes a lock it still owns.
+- `godot.log`, `import.log` and `supervisor.log` are created `0600` and the isolated data directory `0700`; `--import` spawn failures are reported as `IMPORT_FAILED` instead of hanging.
+- `save --force` no longer loses the previous save if replacing fails; `minimize` creates its temp file exclusively and removes its exit listener. `runGodra` does not spawn when given an already-aborted signal.
 
 ### CI / release / docs
 
-- Publishing now requires the full CI matrix (Ubuntu + macOS, Node 20/22) and a package-content check to pass first; npm is pinned (11.6.2); `vX.Y.Z-rc.N`-style tags publish to the `next` dist-tag and a prerelease GitHub Release instead of `latest`.
+- Publishing now requires the full CI matrix (Ubuntu + macOS, Node 20/22) and a package-content check to pass first; npm is pinned (11.6.2, installed with `--ignore-scripts`); `vX.Y.Z-rc.N`-style tags publish to the `next` dist-tag and a prerelease GitHub Release instead of `latest`.
 - Action: every invocation writes JUnit/artifacts to its own temp directory, and `args` / `scenarios` accept quoted values with spaces (no `eval`).
 - Tests: GUI tests are reported as skipped (not passed) under `GODRA_SKIP_GUI=1`; weak assertions and silent `unzip` checks were replaced; PTY tests also run on Linux; fewer `freePort` races.
 - README (en/ja) documents `godra egg serve` and the correct config precedence (flag > env > profile > `godra.toml` > `config.json` > default).

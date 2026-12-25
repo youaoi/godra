@@ -270,7 +270,7 @@ GDScript の無限ループは、ゲームのメインスレッドを止めま�
 - **設計との差**: GUI は既定で 1 つです（`GODRA_MAX_GUI` で 1〜16 に増やせます。[features/parallel.md](features/parallel.md)）。待ち行列（`--wait`）は先着順で、公平性の保証は簡易です。`ps --all` は無く、`stop --all` は起動中のすべてのセッションを止めます。
 - **`--merge-override`**: 既存の `override.cfg` を session dir に退避し、`[autoload]` の直後（無ければ末尾）に 1 行足したものを置き、hello の直後に元へ戻します。戻すのは godra の印が残っているときだけで、誰かが書き換えていたら戻さずに退避を残します。supervisor を `kill -9` しても、次の `ps` / `clean` が journal から戻します。
 - **TTL**: `--ttl`（既定 30 分、`0` で無効）。ping 以外のコマンドで延びます。切れると自分で止まり、次のコマンドが exit 6 `IDLE_TTL` で理由を 1 回だけ知らせます。
-- **`doctor` / `clean`**: `doctor` は Node・Godot（4 系）・状態ディレクトリ・このプロジェクトの残骸を確認し、問題があれば exit 1。`clean` は journal に従って戻し、godra の印が無い `override.cfg` には触りません。`clean --all` は止まったセッションのログも消します。
+- **`doctor` / `clean`**: `doctor` は Node・Godot（4 系）・状態ディレクトリ（権限が緩い、または他人の所有なら警告。成否は変えない）・このプロジェクトの残骸を確認し、問題があれば exit 1。`clean` は journal に従って戻し、godra の印が無い `override.cfg` には触りません。`clean --all` は止まったセッションのログも消します。
 - **`godra mcp`**: stdio の MCP サーバです。各 tool は CLI を `--json` で呼ぶだけで、ロジックを持ちません（`src/mcp/server.js`）。tool ごとに `cwd`（プロジェクトの絶対パス）を取ります。`godra_shot` は PNG を画像として返します。
 - **強制終了の繰り返し**: supervisor / Godot / 両方を順に `kill -9` する開始〜終了を繰り返し、`override.cfg`・symlink・孤児の Godot・`git status` がすべて 0 であることを確かめます。既定は 30 回で、`GODRA_KILL_N=100` の 100 回でも通ることを確かめました。
 
