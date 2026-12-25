@@ -1,7 +1,7 @@
-// M36: godra ios serve のトークンの使い回し（--token > GODRA_TOKEN > 保存済み > 生成して保存、--rotate-token）。
+// M36: godra egg serve のトークンの使い回し（--token > GODRA_TOKEN > 保存済み > 生成して保存、--rotate-token）。
 // - 単体: 保存・権限（0600 / 0700）・壊れた / 短い / 形が違う / 権限が緩い / シンボリックリンク・同時に作る・rotate の遅延書き込み
 // - CLI: 再起動しても同じトークンで hello が通る、指定したトークンは保存しない、rotate、画面（text / json）、競合、漏えい
-// iPhone の Godot は要らない（ios serve は Godot を起動しない。ws の偽ブリッジで hello → ready を送る）。
+// iPhone の Godot は要らない（egg serve は Godot を起動しない。ws の偽ブリッジで hello → ready を送る）。
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -12,11 +12,11 @@ import { spawn } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
 import WebSocket from 'ws';
 import { assertBundleClean } from './helpers/unzip.mjs';
-import { loadOrCreateToken, SAVED_FORMAT, TOKEN_FILE } from '../src/core/ios-token.js';
-import { resolveToken } from '../src/core/ios-serve.js';
+import { loadOrCreateToken, SAVED_FORMAT, TOKEN_FILE } from '../src/core/egg-token.js';
+import { resolveToken } from '../src/core/egg-serve.js';
 
 const BIN = path.resolve('bin/godra.js');
-const TOKEN_MODULE = pathToFileURL(path.resolve('src/core/ios-token.js')).href;
+const TOKEN_MODULE = pathToFileURL(path.resolve('src/core/egg-token.js')).href;
 const posix = process.platform !== 'win32';
 const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'godra-m36-')));
 const state = path.join(root, 'state');
@@ -49,9 +49,9 @@ function godra(args, { env = {}, cwd = root, timeout = 30_000 } = {}) {
 }
 
 const running = new Set();
-// ios serve を前面で起動する。json は 1 行（--json）、text は「停止:」の行までを読む。起動に失敗したら info は null（exited にコード）
+// egg serve を前面で起動する。json は 1 行（--json）、text は「停止:」の行までを読む。起動に失敗したら info は null（exited にコード）
 async function serve({ args = [], env = {}, json = true, cwd = root, port = '0' } = {}) {
-  const argv = ['ios', 'serve', '--port', String(port), '--host', '127.0.0.1', ...(json ? ['--json'] : []), ...args];
+  const argv = ['egg', 'serve', '--port', String(port), '--host', '127.0.0.1', ...(json ? ['--json'] : []), ...args];
   const child = spawn(process.execPath, [BIN, ...argv], { cwd, env: { ...baseEnv, ...env } });
   const s = { child, out: '', err: '', exited: null };
   child.stdout.setEncoding('utf8'); child.stderr.setEncoding('utf8');
@@ -59,7 +59,7 @@ async function serve({ args = [], env = {}, json = true, cwd = root, port = '0' 
   child.stderr.on('data', (d) => { s.err += d; });
   s.closed = new Promise((r) => child.on('close', (code, signal) => { s.exited = code ?? signal; r(s.exited); }));
   running.add(s);
-  await until(() => s.exited !== null || (json ? s.out.includes('\n') : s.out.includes('停止:')), { what: 'ios serve の起動' });
+  await until(() => s.exited !== null || (json ? s.out.includes('\n') : s.out.includes('停止:')), { what: 'egg serve の起動' });
   if (s.exited === null) {
     s.info = json ? JSON.parse(s.out.split('\n')[0]).result : null;
     s.id = s.info?.id ?? /セッション: ([0-9a-f]{8}) /.exec(s.out)?.[1];
@@ -388,11 +388,11 @@ test('--rotate-token: 保存済みを捨てて作り直す（古いトークン�
 
   // 併用はエラー（待ち受けは始まらず、保存済みは変わらない）
   const keep = saved();
-  const bad1 = await godra(['ios', 'serve', '--port', '0', '--host', '127.0.0.1', '--rotate-token', '--token', 'x'.repeat(20), '--json']);
+  const bad1 = await godra(['egg', 'serve', '--port', '0', '--host', '127.0.0.1', '--rotate-token', '--token', 'x'.repeat(20), '--json']);
   assert.equal(bad1.code, 2, bad1.err);
   assert.equal(JSON.parse(bad1.err).error.code, 'USAGE');
   assert.match(JSON.parse(bad1.err).error.message, /--rotate-token.*--token/);
-  const bad2 = await godra(['ios', 'serve', '--port', '0', '--host', '127.0.0.1', '--rotate-token', '--json'], { env: { GODRA_TOKEN: 'y'.repeat(20) } });
+  const bad2 = await godra(['egg', 'serve', '--port', '0', '--host', '127.0.0.1', '--rotate-token', '--json'], { env: { GODRA_TOKEN: 'y'.repeat(20) } });
   assert.equal(bad2.code, 2, bad2.err);
   assert.match(JSON.parse(bad2.err).error.message, /GODRA_TOKEN/);
   assert.equal(saved(), keep);
@@ -408,7 +408,7 @@ test('--rotate-token は、待ち受けが始まってから書く（始まら�
   const busy = net.createServer();
   await new Promise((r) => busy.listen(0, '127.0.0.1', r));
   try {
-    const r = await godra(['ios', 'serve', '--port', String(busy.address().port), '--host', '127.0.0.1', '--rotate-token', '--json']);
+    const r = await godra(['egg', 'serve', '--port', String(busy.address().port), '--host', '127.0.0.1', '--rotate-token', '--json']);
     assert.equal(r.code, 7, r.err);
     assert.equal(JSON.parse(r.err).error.code, 'PORT_IN_USE');
     assert.equal(saved(), keep, '失敗した起動で、トークンが入れ替わった');
@@ -421,7 +421,7 @@ test('--rotate-token は、待ち受けが始まってから書く（始まら�
   const first = await serve({ cwd: proj });
   try {
     assert.equal(first.info.tokenSource, 'saved');
-    const dup = await godra(['ios', 'serve', '--port', '0', '--host', '127.0.0.1', '--rotate-token', '--json'], { cwd: proj });
+    const dup = await godra(['egg', 'serve', '--port', '0', '--host', '127.0.0.1', '--rotate-token', '--json'], { cwd: proj });
     assert.equal(dup.code, 7, dup.err);
     assert.equal(JSON.parse(dup.err).error.code, 'ALREADY_RUNNING');
     assert.equal(saved(), keep);
@@ -465,7 +465,7 @@ test('権限が緩い・壊れている・短い保存済みトークンは、�
   } finally { await t.stop(); }
 });
 
-test('2 つの ios serve を同時に起動しても、別々のトークンにならない（生成するのは 1 つ、もう片方は保存済みを使う）', async () => {
+test('2 つの egg serve を同時に起動しても、別々のトークンにならない（生成するのは 1 つ、もう片方は保存済みを使う）', async () => {
   for (let round = 0; round < 2; round++) {
     resetToken();
     const [a, b] = await Promise.all([serve(), serve()]);
@@ -499,7 +499,7 @@ test('トークンのファイルの中身が、ps・セッションのファイ
     assert.equal((await godra(['exec', '1 + 1', '-s', s.id], { cwd: proj })).code, 0);
     assert.equal((await godra(['state', '-s', s.id], { cwd: proj })).code, 0);
 
-    // state のどのファイルに、トークンが入っているか: ios-token の 1 つだけ
+    // state のどのファイルに、トークンが入っているか: egg-token の 1 つだけ
     const hits = [];
     const walk = (d) => {
       for (const f of fs.readdirSync(d, { withFileTypes: true })) {
@@ -509,7 +509,7 @@ test('トークンのファイルの中身が、ps・セッションのファイ
       }
     };
     walk(state);
-    assert.deepEqual(hits, [TOKEN_FILE], 'トークンは、ios-token の中だけにある');
+    assert.deepEqual(hits, [TOKEN_FILE], 'トークンは、egg-token の中だけにある');
     assert.ok(fs.existsSync(path.join(state, 'sessions', s.id, 'supervisor.log')));
     assert.ok(fs.existsSync(path.join(state, 'sessions', s.id, 'exec.log')), 'exec.log ができている（確認）');
     assert.ok(!fs.readdirSync(path.join(state, 'sessions', s.id)).some((f) => /^start-/.test(f)), '起動のパラメータのファイルは消えている');
@@ -553,9 +553,9 @@ test('トークンのファイルの中身が、ps・セッションのファイ
   } finally { await s.stop(); }
 });
 
-test('help（ios --help）に、トークンの決め方・保存先・--rotate-token が書かれている', async () => {
-  const r = await godra(['ios', '--help']);
+test('help（egg --help）に、トークンの決め方・保存先・--rotate-token が書かれている', async () => {
+  const r = await godra(['egg', '--help']);
   assert.equal(r.code, 0, r.err);
-  for (const w of ['--rotate-token', '保存済みのトークン', 'ios-token', '0600', '保存しません']) assert.ok(r.out.includes(w), w);
+  for (const w of ['--rotate-token', '保存済みのトークン', 'egg-token', '0600', '保存しません']) assert.ok(r.out.includes(w), w);
   assert.ok(r.out.indexOf('--token >') >= 0 || r.out.includes('--token > 環境変数 GODRA_TOKEN > 保存済みのトークン'));
 });

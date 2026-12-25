@@ -170,15 +170,15 @@ godra marks --wait checkpoint
 ### iPhone
 
 ```sh
-godra ios serve                 # waits for a Godot on an iPhone to connect back; prints a QR code in a terminal
-godra ios serve --show-uri      # also print the pairing URI under the QR
-godra ios serve --rotate-token  # make a new token (the saved one is reused by default)
+godra egg serve                 # waits for a Godot on an iPhone to connect back; prints a QR code in a terminal
+godra egg serve --show-uri      # also print the pairing URI under the QR
+godra egg serve --rotate-token  # make a new token (the saved one is reused by default)
 godra ps                        # the connected iPhone is a normal session: state, exec, input, step, freeze …
 ```
 
-`godra ios serve` starts no Godot; it only listens for the game on the iPhone. Scan the QR with the phone's camera to pair (the app fills in the address and token), or enter them by hand. The token is saved (`ios-token` under the state directory, `0600`) and reused on the next start, so you pair once; `--rotate-token` makes a new one. The token is shown only when it is newly generated, and it is never written to logs, `ps`, session files or `bundle`.
+`godra egg serve` starts no Godot; it only listens for the game on the iPhone. Scan the QR with the phone's camera to pair (the app fills in the address and token), or enter them by hand. The token is saved (`egg-token` under the state directory, `0600`) and reused on the next start, so you pair once; `--rotate-token` makes a new one. The token is shown only when it is newly generated, and it is never written to logs, `ps`, session files or `bundle`.
 
-When pairing is rejected, the server closes the connection with a code the game can act on: `4401` (wrong token or malformed `hello`; the bridge stops retrying and signals `pairing_rejected`, and `retry_pairing(url, token)` resumes), `4408` (no `hello` within 5 s) and `4429` (too many failures from one address; both are temporary and retried with a longer interval). On the Mac, a rejected connection is reported once per peer on the `ios serve` screen. Details, the `--host` / `--token` / `--no-exec` options and the bridge-side API — [ios.md](docs/features/ios.md).
+When pairing is rejected, the server closes the connection with a code the game can act on: `4401` (wrong token or malformed `hello`; the bridge stops retrying and signals `pairing_rejected`, and `retry_pairing(url, token)` resumes), `4408` (no `hello` within 5 s) and `4429` (too many failures from one address; both are temporary and retried with a longer interval). On the Mac, a rejected connection is reported once per peer on the `egg serve` screen. Details, the `--host` / `--token` / `--no-exec` options and the bridge-side API — [egg.md](docs/features/egg.md).
 
 ## Safety
 

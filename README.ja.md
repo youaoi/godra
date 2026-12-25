@@ -159,15 +159,15 @@ godra marks --wait checkpoint
 ### iPhone
 
 ```sh
-godra ios serve                 # iPhone の Godot が逆接続してくるのを待つ。端末なら QR コードを出す
-godra ios serve --show-uri      # QR の下に、ペアリング用の URI も出す
-godra ios serve --rotate-token  # トークンを作り直す（既定は、保存済みのトークンを使い回す）
+godra egg serve                 # iPhone の Godot が逆接続してくるのを待つ。端末なら QR コードを出す
+godra egg serve --show-uri      # QR の下に、ペアリング用の URI も出す
+godra egg serve --rotate-token  # トークンを作り直す（既定は、保存済みのトークンを使い回す）
 godra ps                        # つながった iPhone は、ふつうのセッション: state / exec / input / step / freeze など
 ```
 
-`godra ios serve` は Godot を起動せず、iPhone のゲームが接続してくるのを待つだけです。iPhone のカメラで QR を読むとペアリングできます（アプリに接続先とトークンが入ります）。手で入れることもできます。トークンは保存され（状態フォルダの `ios-token`、`0600`）、次の起動でも同じものを使うので、ペアリングは 1 回で済みます。`--rotate-token` で作り直せます。トークンの文字は、新しく生成したときだけ画面に出します。ログ・`ps`・セッションのファイル・`bundle` には書きません。
+`godra egg serve` は Godot を起動せず、iPhone のゲームが接続してくるのを待つだけです。iPhone のカメラで QR を読むとペアリングできます（アプリに接続先とトークンが入ります）。手で入れることもできます。トークンは保存され（状態フォルダの `egg-token`、`0600`）、次の起動でも同じものを使うので、ペアリングは 1 回で済みます。`--rotate-token` で作り直せます。トークンの文字は、新しく生成したときだけ画面に出します。ログ・`ps`・セッションのファイル・`bundle` には書きません。
 
-ペアリングが無効なときは、サーバーが、ゲーム側が判断できる close コードを付けて接続を閉じます。`4401`（トークン違い、または `hello` の形が不正。ブリッジは再接続を止めて `pairing_rejected` を出し、`retry_pairing(url, token)` で再開します）、`4408`（5 秒以内に `hello` が来ない）、`4429`（同じ相手の失敗が続いた。この 2 つは一時的で、間隔を伸ばしてつなぎ直します）。Mac 側の `ios serve` の画面にも、拒否した接続を、相手ごとに 1 回だけ知らせます。詳しい説明（`--host` / `--token` / `--no-exec` などのオプション、ブリッジ側の API）: [ios.md](docs/features/ios.md)。
+ペアリングが無効なときは、サーバーが、ゲーム側が判断できる close コードを付けて接続を閉じます。`4401`（トークン違い、または `hello` の形が不正。ブリッジは再接続を止めて `pairing_rejected` を出し、`retry_pairing(url, token)` で再開します）、`4408`（5 秒以内に `hello` が来ない）、`4429`（同じ相手の失敗が続いた。この 2 つは一時的で、間隔を伸ばしてつなぎ直します）。Mac 側の `egg serve` の画面にも、拒否した接続を、相手ごとに 1 回だけ知らせます。詳しい説明（`--host` / `--token` / `--no-exec` などのオプション、ブリッジ側の API）: [egg.md](docs/features/egg.md)。
 
 ## 安全性
 

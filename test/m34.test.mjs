@@ -1,4 +1,4 @@
-// M34: godra ios serve — iPhone（Egg）の待ち受け。Godot は起動せず、後から逆接続してくるブリッジを受ける。
+// M34: godra egg serve — iPhone（Egg）の待ち受け。Godot は起動せず、後から逆接続してくるブリッジを受ける。
 // 実際の Godot（Mac の headless）を iPhone の代わりのクライアントにする（override.cfg でブリッジを差し込み、GODRA_URL / GODRA_TOKEN / GODRA_KEEP_ALIVE=1 で逆接続させる）。
 // 認証・上限・つなぎ直しのように、Godot が要らないものは、ws の偽ブリッジで確かめる。
 import { test, after } from 'node:test';
@@ -14,7 +14,7 @@ import { findGodot, isolatedEnv } from '../src/core/godot.js';
 import { inject, retract } from '../src/core/inject.js';
 import {
   checkHost, createLimiter, hostWarnings, isTailscaleAddress, makeTokenCheck, parseHello, pickHost, resolveToken, tailscaleFromCli, tailscaleFromInterfaces,
-} from '../src/core/ios-serve.js';
+} from '../src/core/egg-serve.js';
 
 const BIN = path.resolve('bin/godra.js');
 let godotPath = null;
@@ -51,18 +51,18 @@ const json = (r) => JSON.parse(r.out).result;
 const errJson = (r) => JSON.parse(r.err).error;
 
 const running = new Set(); // 後片付け用
-// ios serve を前面で起動して、起動時の JSON（--json）を読む
+// egg serve を前面で起動して、起動時の JSON（--json）を読む
 async function serve({ args = [], env = {}, cwd = root, host = '127.0.0.1', port } = {}) {
   port ??= 0; // --port 0（OS に選ばせる）。実際の port は、起動時の JSON の url から読む（freePort の、取得→閉じる→再バインドの競合を避ける）
-  fs.rmSync(path.join(state, 'ios-token'), { force: true }); // 保存済みのトークン（m36 が確かめる）を持ち越さない。この m34 は、起動ごとに生成される前提
-  const child = spawn(process.execPath, [BIN, 'ios', 'serve', '--port', String(port), ...(host ? ['--host', host] : []), '--json', ...args], { cwd, env: { ...baseEnv, ...env } });
+  fs.rmSync(path.join(state, 'egg-token'), { force: true }); // 保存済みのトークン（m36 が確かめる）を持ち越さない。この m34 は、起動ごとに生成される前提
+  const child = spawn(process.execPath, [BIN, 'egg', 'serve', '--port', String(port), ...(host ? ['--host', host] : []), '--json', ...args], { cwd, env: { ...baseEnv, ...env } });
   const s = { child, port, out: '', err: '', exited: null };
   child.stdout.on('data', (d) => { s.out += d; });
   child.stderr.on('data', (d) => { s.err += d; });
   s.closed = new Promise((r) => child.on('close', (code, signal) => { s.exited = code ?? signal; r(s.exited); }));
   running.add(s);
   const first = await Promise.race([
-    until(() => s.out.includes('\n') && s.out.split('\n')[0], { ms: 20_000, what: 'ios serve の起動' }),
+    until(() => s.out.includes('\n') && s.out.split('\n')[0], { ms: 20_000, what: 'egg serve の起動' }),
     s.closed.then(() => null),
   ]);
   s.info = first ? JSON.parse(first).result : null;
@@ -212,23 +212,23 @@ test('制限: 同じ相手の失敗が 1 分に 10 回で、その相手を 1 �
 
 // ------------------------------------------------------------ CLI の確認
 
-test('ios の使い方の誤りと、ポート使用中は、理由つきで止まる（使用中のポート番号を含む）', async () => {
-  assert.equal((await godra(['ios'])).code, 2);
-  assert.equal((await godra(['ios', 'start'])).code, 2);
-  assert.equal((await godra(['ios', 'serve', '--port', 'abc'])).code, 2);
-  assert.equal((await godra(['ios', 'serve', '--port', '70000'])).code, 2);
-  assert.equal((await godra(['ios', 'serve', '--host', 'bad host'])).code, 2);
-  const weak = await godra(['ios', 'serve', '--token', 'short', '--port', '0', '--host', '127.0.0.1']);
+test('egg の使い方の誤りと、ポート使用中は、理由つきで止まる（使用中のポート番号を含む）', async () => {
+  assert.equal((await godra(['egg'])).code, 2);
+  assert.equal((await godra(['egg', 'start'])).code, 2);
+  assert.equal((await godra(['egg', 'serve', '--port', 'abc'])).code, 2);
+  assert.equal((await godra(['egg', 'serve', '--port', '70000'])).code, 2);
+  assert.equal((await godra(['egg', 'serve', '--host', 'bad host'])).code, 2);
+  const weak = await godra(['egg', 'serve', '--token', 'short', '--port', '0', '--host', '127.0.0.1']);
   assert.equal(weak.code, 2);
   assert.match(weak.err, /トークン/);
-  assert.match((await godra(['ios', '--help'])).out, /ios serve .*--token/);
+  assert.match((await godra(['egg', '--help'])).out, /egg serve .*--token/);
 
   // 使用中のポート
   const busy = net.createServer();
   await new Promise((r) => busy.listen(0, '127.0.0.1', r));
   const port = busy.address().port;
   try {
-    const r = await godra(['ios', 'serve', '--port', String(port), '--host', '127.0.0.1', '--json']);
+    const r = await godra(['egg', 'serve', '--port', String(port), '--host', '127.0.0.1', '--json']);
     assert.equal(r.code, 7);
     const e = errJson(r);
     assert.equal(e.code, 'PORT_IN_USE');
@@ -281,7 +281,7 @@ test('--host を省くと Tailscale か 127.0.0.1。0.0.0.0 は警告つき。�
   } finally { await flag.stop(); }
 
   // 前面では、トークンを人が読める形で出す（生成したとき）
-  const text = spawn(process.execPath, [BIN, 'ios', 'serve', '--port', '0', '--host', '127.0.0.1'], { env: baseEnv });
+  const text = spawn(process.execPath, [BIN, 'egg', 'serve', '--port', '0', '--host', '127.0.0.1'], { env: baseEnv });
   let out = '';
   text.stdout.on('data', (d) => { out += d; });
   try {
@@ -354,7 +354,7 @@ test('接続後は普通のセッション: ps に出て、-s で指定でき、
     const ps = json(await godra(['ps', '--json']));
     assert.equal(ps.length, 1);
     assert.equal(ps[0].id, s.id);
-    assert.equal(ps[0].mode, 'ios');
+    assert.equal(ps[0].mode, 'egg');
     assert.equal(ps[0].status, 'ready');
     assert.ok(fs.statSync(s.session().sock).isSocket());
     assert.equal(s.session().listen.port, s.port);
@@ -430,7 +430,7 @@ test('認証の失敗が続く相手は、一定時間、正しいトークン�
 });
 
 test('生存確認（ping）: 返事のない接続は閉じ、返事のある接続は保つ', async () => {
-  const s = await serve({ env: { GODRA_IOS_PING_MS: '300' } });
+  const s = await serve({ env: { GODRA_EGG_PING_MS: '300' } });
   try {
     const alive = fakeBridge(s.url, s.token);
     await until(statusIs(s, 'ready'), { what: 'ready' });
@@ -595,7 +595,7 @@ async function startProxy(targetPort) {
 }
 
 test('Godot の実クライアント: 接続後に state / exec / freeze + step / input が使え、つなぎ直し（回線切断・クライアント再起動）をまたいで同じセッションで通る', { skip: skipGodot, timeout: 240_000 }, async () => {
-  const s = await serve({ env: { GODRA_IOS_PING_MS: '300' } }); // ping は短くしても、実際の Godot が pong を返して接続を保つ
+  const s = await serve({ env: { GODRA_EGG_PING_MS: '300' } }); // ping は短くしても、実際の Godot が pong を返して接続を保つ
   const proxy = await startProxy(s.port);
   const url = `ws://127.0.0.1:${proxy.port}`;
   let client;
@@ -668,7 +668,7 @@ test('Godot の実クライアント: 接続後に state / exec / freeze + step 
       for (const f of fs.readdirSync(d, { withFileTypes: true })) {
         const p = path.join(d, f.name);
         if (f.isDirectory()) walk(p);
-        else if (f.isFile() && f.name !== 'ios-token' && fs.readFileSync(p).includes(s.token)) hits.push(p); // ios-token は、保存したトークンそのもの（置き場所の検証は m36）
+        else if (f.isFile() && f.name !== 'egg-token' && fs.readFileSync(p).includes(s.token)) hits.push(p); // egg-token は、保存したトークンそのもの（置き場所の検証は m36）
       }
     };
     walk(state);

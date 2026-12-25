@@ -1,4 +1,4 @@
-// 手元でだけ使う確認（CI のテストではない）: godra ios serve の QR が、本物の読み取りで読めるか。
+// 手元でだけ使う確認（CI のテストではない）: godra egg serve の QR が、本物の読み取りで読めるか。
 // macOS の CoreImage（CIDetector の QR 検出。iPhone のカメラ読み取りと同じ系統）で、QR の PNG を読み、元の文字列と一致するかを確かめる。
 //   node test/manual/qr-decode-check.mjs        … swift が必要（macOS）
 // 画像は 2 通り作る: (1) 行列を白地に黒で描いたもの、(2) 端末に出す文字（█ ▀ ▄ とスペース）を、暗い背景の端末のとおり（█ は明るく、スペースは暗く）に描いたもの。
@@ -9,7 +9,7 @@ import path from 'node:path';
 import zlib from 'node:zlib';
 import { spawnSync } from 'node:child_process';
 import { capacityBytes, encode, renderTerminal } from '../../src/core/qr.js';
-import { pairUri } from '../../src/core/ios-serve.js';
+import { pairUri } from '../../src/core/egg-serve.js';
 
 const crcTable = new Int32Array(256).map((_, n) => { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; return c; });
 const crc = (b) => { let c = -1; for (const x of b) c = crcTable[(c ^ x) & 255] ^ (c >>> 8); return (c ^ -1) >>> 0; };

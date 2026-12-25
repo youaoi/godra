@@ -79,7 +79,7 @@ CLI の動きは変わりません（exec のサンドボックスは、MCP か�
 
 ### 1.4 ファイルを書くパスの検査（0.2.x の修正）
 
-`input` の権限でも、`out` などの引数でファイルを書く tool は多くあります（`godra_monkey` `godra_film` `godra_matrix` `godra_annotate` の `wireframe`、`godra_demo` `godra_store`、`godra_record`（`stop`）、`godra_shot` の `update` / `diffOut`、`godra_bundle`、`godra_run` / `godra_test` の `artifacts`、`godra_minimize`、`godra_worktree_new` の `path`）。以前は、プロジェクトの外の絶対パスや、既存のファイルの上に、そのまま書けました。たとえばエージェントがプロンプトインジェクションを受けると、`$GODRA_HOME/config.json`（設定）や `ios-token`、ホームの設定ファイルを壊せます。
+`input` の権限でも、`out` などの引数でファイルを書く tool は多くあります（`godra_monkey` `godra_film` `godra_matrix` `godra_annotate` の `wireframe`、`godra_demo` `godra_store`、`godra_record`（`stop`）、`godra_shot` の `update` / `diffOut`、`godra_bundle`、`godra_run` / `godra_test` の `artifacts`、`godra_minimize`、`godra_worktree_new` の `path`）。以前は、プロジェクトの外の絶対パスや、既存のファイルの上に、そのまま書けました。たとえばエージェントがプロンプトインジェクションを受けると、`$GODRA_HOME/config.json`（設定）や `egg-token`、ホームの設定ファイルを壊せます。
 
 そこで、**ツールを呼ぶ共通の入口**（`src/mcp/server.js` の `execTool`）で、ファイルを書く引数を、tool ごとの表（`src/mcp/pathguard.js` の `WRITE_PROPS`）に沿って検査します。コアの関数（`src/core/*`）は変えていません。
 
@@ -102,13 +102,13 @@ CLI の動きは変わりません（exec のサンドボックスは、MCP か�
 
 ### 1.5 シナリオを MCP から走らせるときの許可リスト（0.2.x の修正）
 
-`godra_run` / `godra_demo` / `godra_store` / `godra_determinism`（シナリオのファイルを渡せるもの）は、シナリオの中の各 step を、godra の CLI として呼びます。何も絞らないと、**MCP では `exec` 限定にしているコマンドが、シナリオ経由で呼べてしまいます**（`worktree rm --force`、`bundle --include-userdata --show-secrets`、`data export`、`crashes --show-secrets`、`userdir --diff --show-secrets`、`ios serve --host 0.0.0.0` など）。
+`godra_run` / `godra_demo` / `godra_store` / `godra_determinism`（シナリオのファイルを渡せるもの）は、シナリオの中の各 step を、godra の CLI として呼びます。何も絞らないと、**MCP では `exec` 限定にしているコマンドが、シナリオ経由で呼べてしまいます**（`worktree rm --force`、`bundle --include-userdata --show-secrets`、`data export`、`crashes --show-secrets`、`userdir --diff --show-secrets`、`egg serve --host 0.0.0.0` など）。
 
 そこで、`exec` の権限が**無い**ときだけ、シナリオを読む `loadScenario` が、step のコマンドを許可リスト（`src/mcp/scenario-guard.js`）に照らします（MCP のサーバが、CLI を呼ぶときに `GODRA_SCENARIO_RESTRICT=1` を渡します。読むのは 1 回なので、検査したあとに、ファイルを差し替えることはできません）。
 
 - **使えるコマンド**: `start` `stop` `state` `find` `logs` `freeze` `thaw` `step` `input` `shot` `crop` `annotate` `color` `press` `type_into` `wait_for` `expect node` `marks` `ps` `ui` `why` `focus` `scenes` `timers` `perf` `physics` `audio` `watch` `signals` `loads` `userdir` `snapshot` `diff` `rng` `clock` `speed` `net` `leaks` `hang-check` `log-query` `textcheck` `label` `save` `restore` `rewind` `film` `matrix` `monkey` `bundle` `crashes` `gui` `doctor` `limits` `config` `debug` `break` `continue` `stepover` `stepin` `stepout` `locals` `profile` `coverage`（`start` / `report` / `stop`）。つまり、**MCP の `input` 以下で、同じ名前の tool として使えるコマンド**です。
 - **使えない引数**: `stop --all`、`step --until` / `--report`、`wait_for --expr`、`userdir --show-secrets`、`bundle --show-secrets` / `--include-userdata`、`crashes --show-secrets`、`start --data`（`isolated` 以外）。`expect` は `expect node` だけです。
-- **使えないコマンド**: 上にないもの全部（`exec` `call` `emit` `reload` `hook` `plugin` `unit` `test` `flaky` `minimize` `determinism` `node` `worktree` `data` `ios` `clean` `prune` `init` `mcp` `completion`）。
+- **使えないコマンド**: 上にないもの全部（`exec` `call` `emit` `reload` `hook` `plugin` `unit` `test` `flaky` `minimize` `determinism` `node` `worktree` `data` `egg` `clean` `prune` `init` `mcp` `completion`）。
 - 出力先（`shot -o` / `--diff-out`、`shot --compare … --update` の基準画像、`crop` `annotate` `film` `matrix` `bundle` の `-o`、`monkey --out`）は、§1.4 と同じ検査を通ります（相対パスは、シナリオのあるフォルダが基準）。
 - 許可外は、`loadScenario` の `USAGE`（exit 2）で、**Godot を起動する前に**断ります。理由には、「`exec` の権限なら通る」と書きます。**CLI から直接 `godra run` するときは、これまでどおり制限しません**（利用者が自分で動かすので）。`GODRA_MCP_PERMISSION=exec`（サンドボックスなし）の MCP も、制限しません。
 - `--no-exec` の事前拒否（`godra run --no-exec` など）は、`exec` / `unit` / `--until` / `--report` に加えて、`call` / `emit` / `reload` / `hook <名前>` / `plugin call` / `expect <式>` / `wait_for --expr` も、始める前に断ります（以前は、Godot を起動して途中まで進めてから、supervisor に断られていました）。

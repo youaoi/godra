@@ -19,10 +19,10 @@ import { nativeStack, procStat, stallSampler } from '../core/ops2-hang.js';
 import {
   AUTH_MAX_PAYLOAD, AUTH_TIMEOUT_MS, CLOSE_HELLO_TIMEOUT, CLOSE_TOO_MANY, CLOSE_UNAUTHORIZED, MAX_PRE_AUTH, MAX_PRE_AUTH_PER_IP, PRE_AUTH_MAX_PAYLOAD,
   addrOfSocket, closeWith, createLimiter, createNotifier, createPreAuthTracker, makeTokenCheck, parseHello, peerLabel, peerOf, raisePayloadLimit,
-} from '../core/ios-serve.js';
+} from '../core/egg-serve.js';
 import { checkUserDir } from '../core/userdir-guard.js';
 
-// p.remote があれば iPhone 待ち受け（godra ios serve）: Godot は起動せず、{ host, port, token } で待ち受けて、
+// p.remote があれば iPhone 待ち受け（godra egg serve）: Godot は起動せず、{ host, port, token } で待ち受けて、
 // 後から（何度でも）逆接続してくるブリッジをつなぎ直す。それ以外は、Godot を子プロセスとして起動する
 export async function supervise(arg) {
   // 引数は ps に見えるので、パラメータは 0600 のファイルで受け取って、読んだらすぐ消す
@@ -163,7 +163,7 @@ export async function supervise(arg) {
     // remote はネットワークに公開するので、認証前は小さい maxPayload（4KB）と 5 秒の期限で読み、失敗が続く相手は一定時間拒否する
     const limiter = remote ? createLimiter() : null;
     const notifier = remote ? createNotifier() : null;
-    // 認証に失敗した接続があったことを、前面の `godra ios serve`（IPC）とログに知らせる。同じ相手には 1 分に 1 回まで。
+    // 認証に失敗した接続があったことを、前面の `godra egg serve`（IPC）とログに知らせる。同じ相手には 1 分に 1 回まで。
     // 知らせるのは相手のアドレスだけ（トークンも、相手が送った値も入れない）
     const noteAuthFailure = (addr, code) => {
       if (!notifier.allow(addr)) return;
@@ -191,7 +191,7 @@ export async function supervise(arg) {
         httpServer.once('error', rej);
         httpServer.listen({ host: remote.host, port: remote.port }, () => { httpServer.off('error', rej); res(); });
       }).catch((e) => {
-        if (e.code === 'EADDRINUSE') throw Object.assign(new Error(`ポート ${remote.port} は使用中です（${remote.host}:${remote.port} で、別のプロセスが待ち受けています）`), { code: 'PORT_IN_USE', exit: EXIT.CONFLICT, hint: '--port で別のポートを指定してください。別の godra ios serve が動いていないかは godra ps で確認できます' });
+        if (e.code === 'EADDRINUSE') throw Object.assign(new Error(`ポート ${remote.port} は使用中です（${remote.host}:${remote.port} で、別のプロセスが待ち受けています）`), { code: 'PORT_IN_USE', exit: EXIT.CONFLICT, hint: '--port で別のポートを指定してください。別の godra egg serve が動いていないかは godra ps で確認できます' });
         if (e.code === 'EADDRNOTAVAIL' || e.code === 'EACCES') throw Object.assign(new Error(`${remote.host}:${remote.port} で待ち受けられません（${e.code}）`), { code: 'LISTEN_FAILED', exit: EXIT.USAGE, hint: '--host に、このマシンのアドレス（Tailscale の 100.x.y.z、127.0.0.1 など）を指定してください' });
         throw e;
       });
@@ -384,7 +384,7 @@ export async function supervise(arg) {
     sock = socketPath(p.id);
     if (remote) {
       writeSession(p.id, {
-        id: p.id, name: p.name, project: p.projectDir, pid: process.pid, mode: 'ios', realtime: true, git: p.git,
+        id: p.id, name: p.name, project: p.projectDir, pid: process.pid, mode: 'egg', realtime: true, git: p.git,
         listen: { host: remote.host, port }, ports: { ws: port }, status: 'waiting', startedAt: new Date().toISOString(), sock,
       });
     } else {
