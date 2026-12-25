@@ -7,6 +7,7 @@ import { findProject } from './project.js';
 import { sessionDir } from './paths.js';
 import { listSessions } from './session.js';
 import { SCENARIO_VERSION } from './scenario.js';
+import { writeJsonAtomic } from './fsutil.js';
 
 // 記録するコマンド（読み取りだけの state / find / logs / ps / data / gui / config / doctor / clean は記録しない）。
 // start は、最初の step の前なら、シナリオの start になる。stop は記録しない（シナリオが終わりに止める）。
@@ -26,9 +27,7 @@ export function readMeta(id) {
 
 function writeMeta(id, meta) {
   const f = metaFile(id);
-  const tmp = `${f}.${process.pid}.tmp`;
-  fs.writeFileSync(tmp, JSON.stringify(meta, null, 2), { mode: 0o600 });
-  fs.renameSync(tmp, f);
+  writeJsonAtomic(f, meta, { mode: 0o600 });
 }
 
 export function readLines(id) {

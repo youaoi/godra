@@ -5,6 +5,7 @@ import path from 'node:path';
 import { EXIT, GodraError } from './errors.js';
 import { ctlRequest } from './ctl.js';
 import { decodePng, encodePng } from './png.js';
+import { writeAtomic } from './fsutil.js';
 
 export const usage = (message, hint) => new GodraError('USAGE', message, { exit: EXIT.USAGE, hint });
 
@@ -89,12 +90,7 @@ export const restoreScreen = (s) => bridge(s, 'shotkit_restore');
 
 // --- 出力先
 
-export function writeFile(file, buf) {
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  const tmp = `${file}.${process.pid}.tmp`;
-  fs.writeFileSync(tmp, buf);
-  fs.renameSync(tmp, file);
-}
+export const writeFile = (file, buf) => writeAtomic(file, buf, { mkdir: true }); // 成果物。権限は既定のまま
 
 export const withTmp = async (fn) => {
   const dir = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), 'godra-shotkit-'));

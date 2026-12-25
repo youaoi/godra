@@ -8,6 +8,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { EXIT, GodraError } from './errors.js';
 import { SAVED_FORMAT, tokenPath } from './egg-token.js';
+import { writeFileExclusive } from './fsutil.js';
 
 export const EXTENSION = '.godraegg';
 export const FILE_NAME = `godra-egg${EXTENSION}`;
@@ -25,8 +26,7 @@ export function writePairFile(dir, uri, { force = false } = {}) {
   fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
   const file = path.join(dir, FILE_NAME);
   try {
-    fs.writeFileSync(file, uri, { mode: 0o600, flag: force ? 'w' : 'wx' });
-    if (posix) fs.chmodSync(file, 0o600); // umask や既存のファイルに関係なく 0600
+    writeFileExclusive(file, uri, { mode: 0o600, force, chmod: true }); // umask や既存のファイルに関係なく 0600
   } catch (e) {
     if (e.code === 'EEXIST') throw new GodraError('EXISTS', `${file} は既にあります`, { exit: EXIT.CONFLICT, hint: '--force で上書きします（中身は、新しいペアリング情報になります）' });
     throw new GodraError('WRITE_FAILED', `ペアリングのファイルを書けませんでした（${e.code ?? e.message}: ${file}）`, { exit: EXIT.GAME });

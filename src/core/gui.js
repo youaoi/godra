@@ -5,9 +5,10 @@ import path from 'node:path';
 import { EXIT, GodraError } from './errors.js';
 import { stateDir, sessionDir } from './paths.js';
 import { isAlive, readSession, stopSession } from './session.js';
-import { parseDuration, sleep } from './time.js';
+import { parseDuration, sleep, sleepSync } from './time.js';
 import { duration } from '../cli/format.js';
 import { intOf, setting } from './config.js';
+import { readJson, writeJsonAtomic, writeTemp } from './fsutil.js';
 
 const dir = () => path.join(stateDir(), 'gui');
 const leaseFile = (slot = 0) => path.join(dir(), slot ? `lease-${slot}.json` : 'lease.json');
@@ -36,8 +37,7 @@ export function checkGrace(g) {
 
 // --- ファイルロック（短い読み書きの間だけ）。持ち主の PID を書き、死んでいれば奪う。
 const tryCreateLock = (lock) => {
-  const tmp = `${lock}.${process.pid}.tmp`;
-  fs.writeFileSync(tmp, String(process.pid), { mode: 0o600 });
+  const tmp = writeTemp(lock, String(process.pid), { mode: 0o600 });
   try {
     fs.linkSync(tmp, lock); // 中身が入った状態で現れる
     return true;
@@ -66,7 +66,7 @@ export function withLock(fn) {
       continue;
     }
     if (Date.now() - t0 > 8000) throw new GodraError('LOCK', 'GUI の貸出ロックを取れませんでした', { exit: EXIT.CONFLICT });
-    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 25);
+    sleepSync(25);
   }
   try {
     return fn();
@@ -75,8 +75,7 @@ export function withLock(fn) {
   }
 }
 
-const readJson = (f, d) => { try { return JSON.parse(fs.readFileSync(f, 'utf8')); } catch { return d; } };
-const writeJson = (f, v) => { const tmp = `${f}.${process.pid}.tmp`; fs.writeFileSync(tmp, JSON.stringify(v, null, 2)); fs.renameSync(tmp, f); };
+const writeJson = (f, v) => writeJsonAtomic(f, v); // 権限は既定のまま（貸出の状態だけ）
 
 export const SCENARIO_RE = /^[A-Za-z0-9][A-Za-z0-9._ -]{0,63}$/;
 export function checkScenario(name) {

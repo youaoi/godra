@@ -3,13 +3,13 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import { spawn } from 'node:child_process';
-import { packageRoot, sessionDir, stateDir } from './paths.js';
+import { sessionDir, stateDir } from './paths.js';
 import { EXIT, GodraError } from './errors.js';
 import { ctlRequest } from './ctl.js';
 import { setting } from './config.js';
 import { readSession } from './session.js';
 import { NAME_RE } from './snapshots.js';
+import { plain, runGodra } from './subproc.js';
 import { diffTrees, flatten } from './treediff.js';
 import { bootDir, copyTree, readStartParams } from './timectl.js';
 
@@ -103,16 +103,7 @@ function checkReplayable(meta, { noExec, allowSharedData }) {
   }
 }
 
-export function runCli(args, env, cwd) {
-  return new Promise((resolve) => {
-    const child = spawn(process.execPath, [path.join(packageRoot(), 'bin', 'godra.js'), ...args], { cwd, env, stdio: ['ignore', 'pipe', 'pipe'] });
-    let out = '';
-    let err = '';
-    child.stdout.on('data', (d) => { out += d; });
-    child.stderr.on('data', (d) => { err += d; });
-    child.on('close', (code) => resolve({ code, out: out.trim(), err: err.trim() }));
-  });
-}
+export const runCli = async (args, env, cwd) => plain(await runGodra(args, { cwd, env }));
 
 export function cliError(r, what) {
   try {

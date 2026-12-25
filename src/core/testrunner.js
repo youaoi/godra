@@ -2,12 +2,13 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { spawn, spawnSync, execFile } from 'node:child_process';
+import { spawnSync, execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { cloneArgs } from './fleet-cache.js';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { GodraError, EXIT } from './errors.js';
-import { packageRoot } from './paths.js';
+import { godraBin as defaultBin, runGodra } from './subproc.js';
+import { sleepSync } from './time.js';
 import { clip, failureDetail, failureMessage } from './testreport.js';
 
 // シナリオの実行は src/core/scenario.js（runScenario / loadScenario）。
@@ -59,8 +60,6 @@ function rmRetrySync(dir) {
     sleepSync(250);
   }
 }
-
-const sleepSync = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 
 // 起動の途中の supervisor と Godot は、session.json がまだ無く、stop では止められない。clone 中の cp も同じ。
 // 残すと、消したあとで作業場所を作り直す（プロセスも残る）ので、この作業場所を引数に持つものを止める。
@@ -152,14 +151,8 @@ export async function copyProject(projectDir, dst, skip = []) {
   return 'copy';
 }
 
-function runQuiet(bin, args, env, cwd, timeoutMs) {
-  return new Promise((resolve) => {
-    const child = spawn(process.execPath, [bin, ...args], { env, cwd, stdio: 'ignore' });
-    const t = setTimeout(() => child.kill('SIGKILL'), timeoutMs);
-    child.on('error', () => { clearTimeout(t); resolve(); });
-    child.on('close', () => { clearTimeout(t); resolve(); });
-  });
-}
+// 結果は見ない（出力は捨てる）。終わるまで待つ
+const runQuiet = (bin, args, env, cwd, timeoutMs) => runGodra(args, { bin, env, cwd, timeoutMs }).then(() => {});
 
 async function removeWorkdir(wd, bin) {
   // 残っているセッション（失敗して止められなかったもの）を、このジョブの状態ディレクトリの分だけ止めてから消す
@@ -301,7 +294,7 @@ function writeFailureFiles(r, dir) {
 // scenarios: discover() の結果。opts: { projectDir, jobs, retries, bail, timeoutMs, artifactsDir, originCwd, onResult, noExec }
 export async function runSuite(scenarios, opts) {
   const mod = await loadScenarioModule();
-  const godraBin = path.join(packageRoot(), 'bin', 'godra.js');
+  const godraBin = defaultBin();
   let bailed = false;
   const full = { ...opts, godraBin, bailRequested: () => opts.bail && bailed };
   const ctx = { mod, opts: full, slugs: new Set(), originCwd: opts.originCwd ?? process.cwd() };

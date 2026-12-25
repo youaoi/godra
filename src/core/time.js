@@ -7,3 +7,5 @@ export function parseDuration(s, flag = '値') {
 }
 
 export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+// 同期で待つ（ロックの取り合いなど、短い間だけ）。待てない環境では、そのまま進める
+export const sleepSync = (ms) => { try { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms); } catch { /* 待てなければ、そのまま進める */ } };

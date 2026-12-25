@@ -5,6 +5,8 @@ import { retract } from './inject.js';
 import { ctlRequest } from './ctl.js';
 import { GodraError, EXIT } from './errors.js';
 import { startTimeOf } from './godot.js';
+import { writeJsonAtomic as atomicJson } from './fsutil.js';
+import { sleepSync } from './time.js';
 
 export function isAlive(pid) {
   if (!pid) return false;
@@ -31,14 +33,7 @@ export function readSession(id) {
   }
 }
 
-// 読む側に、書き込みの途中（空・半端な JSON）を見せないように、一時ファイルに書いて rename する
-export function writeJsonAtomic(file, data) {
-  const tmp = `${file}.${process.pid}.tmp`;
-  fs.writeFileSync(tmp, JSON.stringify(data, null, 2), { mode: 0o600 });
-  fs.renameSync(tmp, file);
-}
-
-const sleepSync = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+export const writeJsonAtomic = (file, data) => atomicJson(file, data, { mode: 0o600 }); // 互換のための再エクスポート（本体は fsutil.js）
 
 // 読む → 合わせる → 書く、を、複数のプロセスが同時に行っても更新が消えないようにする、排他ロック（<file>.lock を wx で作る）。
 // 持ち主が死んでいる・古すぎるロックは、掃除して奪う。待ちは短く区切り、上限（waitMs）を超えたら奪う（壊れたロックで永久に待たない）

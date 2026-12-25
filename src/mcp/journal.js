@@ -8,6 +8,7 @@ import { findProject } from '../core/project.js';
 import { NAME_RE, RECORDED } from '../core/record.js';
 import { SCENARIO_VERSION, loadScenario } from '../core/scenario.js';
 import { flatArgv } from './helpers.js';
+import { writeAtomic } from '../core/fsutil.js';
 
 const MAX_STEPS = 2000;
 const bad = (message, hint) => new GodraError('USAGE', message, { exit: EXIT.USAGE, hint });
@@ -95,11 +96,7 @@ function insideProject(dir, file) {
 }
 
 // 一時ファイルに書いて差し替える。置き先が symlink でも、その先（プロジェクトの外かもしれない）には書かない
-function replaceFile(file, body) {
-  const tmp = `${file}.${process.pid}.tmp`;
-  fs.writeFileSync(tmp, body, { mode: 0o600, flag: 'wx' });
-  fs.renameSync(tmp, file);
-}
+const replaceFile = (file, body) => writeAtomic(file, body, { mode: 0o600 });
 
 // ファイルを指すオプション。シナリオの step は、シナリオのあるフォルダで動くので、そこからの相対パスに直す
 const PATH_OPTS = ['seed', 'share-cache', 'compare', 'diff-out', 'out'];

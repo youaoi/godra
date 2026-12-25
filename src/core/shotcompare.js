@@ -5,6 +5,7 @@ import { GodraError, EXIT } from './errors.js';
 import { decodePng, encodePng, PngError } from './png.js';
 import { compareImages, parseMask } from './imgdiff.js';
 import { intOf } from './config.js';
+import { writeAtomic } from './fsutil.js';
 
 // フラグの値を読む（撮る前に呼んで、おかしければ、撮る前に exit 2 にする）
 export function readCompareOptions(values) {
@@ -32,13 +33,6 @@ export function readCompareOptions(values) {
   return opts;
 }
 
-function writeFileAtomic(file, buf) {
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  const tmp = `${file}.${process.pid}.tmp`;
-  fs.writeFileSync(tmp, buf);
-  fs.renameSync(tmp, file);
-}
-
 const pct = (r) => `${(r * 100).toFixed(r > 0 && r < 0.0001 ? 4 : 2)}%`;
 
 // 撮った画像（actualPath）を、基準と比べる。一致なら { data, text }、そうでなければ GodraError を投げる
@@ -46,7 +40,7 @@ export function finishCompare(opts, actualPath) {
   const actualBuf = fs.readFileSync(actualPath);
   if (opts.update) {
     const existed = fs.existsSync(opts.baseline);
-    writeFileAtomic(opts.baseline, actualBuf);
+    writeAtomic(opts.baseline, actualBuf, { mkdir: true });
     return { data: { ok: true, updated: true, created: !existed, baseline: opts.baseline }, text: `基準画像を${existed ? '更新' : '作成'}しました: ${opts.baseline}` };
   }
   if (!fs.existsSync(opts.baseline)) {
@@ -72,7 +66,7 @@ export function finishCompare(opts, actualPath) {
   }
   let diffNote = '';
   if (opts.diffOut && r.diff) {
-    writeFileAtomic(opts.diffOut, encodePng(r.diff));
+    writeAtomic(opts.diffOut, encodePng(r.diff), { mkdir: true });
     diffNote = `\n  差分画像: ${opts.diffOut}（違うピクセルを赤で塗っています）`;
   }
   if (r.sizeMismatch) {

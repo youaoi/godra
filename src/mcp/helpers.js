@@ -1,8 +1,7 @@
 // MCP の tool 定義で使う道具（server.js と src/mcp/tools/*.js、resources.js から読む）
 import fs from 'node:fs';
 import path from 'node:path';
-import { spawn } from 'node:child_process';
-import { packageRoot } from '../core/paths.js';
+import { runGodra } from '../core/subproc.js';
 import { rawExec } from '../core/mcpperm.js';
 
 export const str = (description) => ({ type: 'string', description });
@@ -41,22 +40,10 @@ const envFor = (cmd) => {
 };
 
 // CLI を --json で 1 回呼ぶ。失敗しても投げず、{ ok, code, result | error: { code, message, hint } } を返す
-export function runCli(argv, { cwd: dir, stdin } = {}) {
-  return new Promise((resolve) => {
-    const child = spawn(process.execPath, [path.join(packageRoot(), 'bin', 'godra.js'), ...flatArgv(argv, ['--json'])], {
-      cwd: dir || process.cwd(), env: envFor(argv[0]), stdio: [stdin === undefined ? 'ignore' : 'pipe', 'pipe', 'pipe'],
-    });
-    const out = [];
-    const err = [];
-    child.stdout.on('data', (d) => out.push(d));
-    child.stderr.on('data', (d) => err.push(d));
-    child.on('error', (e) => resolve({ ok: false, code: 1, error: { message: e.message } }));
-    child.on('close', (code) => resolve(readResult(code, Buffer.concat(out).toString('utf8').trim(), Buffer.concat(err).toString('utf8').trim())));
-    // CLI が stdin を読まずに先に終わる（セッションが無いなど）と、書き込みが EPIPE になる。
-    // 拾わないとサーバごと落ちる。結果は終了コードと stderr で分かるので、ここでは何もしない。
-    child.stdin?.on('error', () => {});
-    child.stdin?.end(stdin);
-  });
+export async function runCli(argv, { cwd: dir, stdin } = {}) {
+  const r = await runGodra(flatArgv(argv, ['--json']), { cwd: dir || process.cwd(), env: envFor(argv[0]), stdin });
+  if (r.error) return { ok: false, code: 1, error: { message: r.error.message } };
+  return readResult(r.code, r.out, r.err);
 }
 
 function readResult(code, out, err) {

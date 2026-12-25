@@ -9,6 +9,7 @@ import { isAlive, readSession, writeSession } from './session.js';
 import { encodeVariant } from './testkit-debugger.js';
 import { TYPE_NAMES, decodePacket, displayValue, objectIds } from './debug-variant.js';
 import { lastInputs, logTail, saveDump } from './debug-dump.js';
+import { readJson, writeJsonAtomic as atomicJson } from './fsutil.js';
 
 export const PAUSED = 'paused-at-breakpoint';
 export const debugDir = (id) => path.join(sessionDir(id), 'debug');
@@ -21,15 +22,9 @@ const SCOPES = ['local', 'member', 'global'];
 const DUMP_FRAMES = 5;
 const TREE = { path: '/root', depth: 6, max: 200 };
 
-export function readJson(file) {
-  try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return null; }
-}
+export { readJson }; // 互換のための再エクスポート（本体は fsutil.js）
 
-export function writeJson(file, value) {
-  const tmp = `${file}.${process.pid}.tmp`;
-  fs.writeFileSync(tmp, JSON.stringify(value), { mode: 0o600 });
-  fs.renameSync(tmp, file);
-}
+export const writeJson = (file, value) => atomicJson(file, value, { mode: 0o600, space: 0 });
 
 // godra 自身のスクリプト（ブリッジ、exec で渡したコード）。ここでは止めない
 const isOwn = (file) => !file.startsWith('res://') || file.startsWith('res://.godra_bridge/');
