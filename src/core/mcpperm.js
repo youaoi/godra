@@ -12,6 +12,7 @@ const READ = new Set([
   'godra_snapshot', 'godra_diff', 'godra_ui', 'godra_why', 'godra_expect',
   'godra_perf', 'godra_physics', 'godra_audio', 'godra_userdir', 'godra_loads',
   'godra_watch', 'godra_signals', 'godra_focus', 'godra_scenes', 'godra_timers',
+  'godra_sessions', 'godra_limits', 'godra_crashes', 'godra_crop', 'godra_color', 'godra_annotate',
 ]);
 
 // tool は使えても、もっと広い権限が要る引数・値
@@ -19,6 +20,12 @@ const NARROW = {
   godra_shot: { props: { update: 'input', diffOut: 'input' } }, // 任意の場所のファイルを書き換える
   godra_snapshot: { props: { force: 'input' }, values: { action: { rm: 'input' } } }, // 保存済みのものを消す・上書きする
   godra_expect: { props: { timeout: 'input', frames: 'input' } }, // 凍結中のゲームを進める
+  godra_annotate: { props: { wireframe: 'input' } }, // 任意の場所の SVG を書く
+  // ゲームの中にフックを置く・外す、状態のファイルを書くもの。見る（list / log / diff）だけなら read
+  godra_watch: { values: { action: { add: 'input', stop: 'input', clear: 'input' } } },
+  godra_signals: { values: { action: { on: 'input', stop: 'input', clear: 'input' } } },
+  godra_loads: { values: { action: { start: 'input', stop: 'input' } } },
+  godra_userdir: { values: { action: { snapshot: 'input' } } }, // 基準のファイルを書く
 };
 
 // 明示された値だけを返す（既定値は undefined）。「allowExec=0 と書いてある」と「何も書いていない」を区別する

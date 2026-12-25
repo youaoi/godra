@@ -1,1 +1,1 @@
-{ "commands": { "sandbox_eval": { "exec": true } } }
+{ "commands": { "sandbox_eval": { "exec": false } } }

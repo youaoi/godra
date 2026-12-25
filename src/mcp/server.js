@@ -4,16 +4,17 @@ import fs from 'node:fs';
 import path from 'node:path';
 import readline from 'node:readline';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { packageRoot } from '../core/paths.js';
+import { packageRoot, sessionDir } from '../core/paths.js';
 import { intOf, setting } from '../core/config.js';
 import { ctlRequest } from '../core/ctl.js';
 import { EXIT } from '../core/errors.js';
 import { findProject } from '../core/project.js';
 import { denied, permission, sandboxAllow, sandboxed, visible } from '../core/mcpperm.js';
-import { str, num, bool, amount, f, pos, cwd, errorText, imageContent, runCli } from './helpers.js';
+import { str, num, bool, amount, f, pos, cwd, errorText, imageContent, noExecArgs, runCli } from './helpers.js';
 import { KINDS } from '../core/input-kinds.js';
 import { Store, changes, render, summarize } from './budget.js';
 import { Journal } from './journal.js';
+import { isArtifactFile, pathProblem } from './pathguard.js';
 import { TEMPLATES, listResources, readResource } from './resources.js';
 import { getPrompt, listPrompts } from './prompts.js';
 
@@ -24,7 +25,7 @@ export const TOOLS = {
   godra_start: {
     description: 'Godot を起動して ready まで待つ（既定は headless。--gui は貸出つき）',
     props: { scene: str('res://… のシーン'), gui: bool('GUI で起動'), scenario: str('GUI 貸出のシナリオ名'), expect: str('想定時間（例 3m）'), frozen: bool('凍結して起動'), restart: bool('起動中なら再起動'), seed: str('ユーザーデータのシード（godra data export で作ったフォルダ）。同意ダイアログなどを済ませた状態から始める'), mergeOverride: bool('既存の override.cfg を退避して追記'), ttl: str('無操作で自動停止（既定 30m、0 で無効）'), rngSeed: num('乱数の種を固定する（0 以上の整数）'), clock: str('ゲームに見える日時を偽装する（ISO 日時か now）'), net: bool('マルチプレイヤーの接続を最初から包む（godra_net 用）'), shareCache: str('.godot/ のインポートキャッシュを複製する元の worktree'), label: str('ラベル（k=v をカンマ区切り。例 task=42,owner=a）'), name: str('セッションの名前') },
-    argv: (a) => ['start', ...(a.scene ? [f('scene', a.scene)] : []), ...(a.gui ? ['--gui'] : []), ...(a.scenario ? [f('scenario', a.scenario)] : []), ...(a.expect ? [f('expect', a.expect)] : []), ...(a.frozen ? ['--frozen'] : []), ...(a.restart ? ['--restart'] : []), ...(a.seed ? [f('seed', a.seed)] : []), ...(a.mergeOverride ? ['--merge-override'] : []), ...(permission() === 'exec' ? [] : ['--no-exec']), ...(a.ttl ? [f('ttl', a.ttl)] : []), ...(a.rngSeed !== undefined ? [f('rng-seed', a.rngSeed)] : []), ...(a.clock ? [f('clock', a.clock)] : []), ...(a.net ? ['--net'] : []), ...(a.shareCache ? [f('share-cache', a.shareCache)] : []), ...String(a.label ?? '').split(',').filter(Boolean).map((l) => f('label', l)), ...(a.name ? [f('name', a.name)] : [])],
+    argv: (a) => ['start', ...(a.scene ? [f('scene', a.scene)] : []), ...(a.gui ? ['--gui'] : []), ...(a.scenario ? [f('scenario', a.scenario)] : []), ...(a.expect ? [f('expect', a.expect)] : []), ...(a.frozen ? ['--frozen'] : []), ...(a.restart ? ['--restart'] : []), ...(a.seed ? [f('seed', a.seed)] : []), ...(a.mergeOverride ? ['--merge-override'] : []), ...noExecArgs(), ...(a.ttl ? [f('ttl', a.ttl)] : []), ...(a.rngSeed !== undefined ? [f('rng-seed', a.rngSeed)] : []), ...(a.clock ? [f('clock', a.clock)] : []), ...(a.net ? ['--net'] : []), ...(a.shareCache ? [f('share-cache', a.shareCache)] : []), ...String(a.label ?? '').split(',').filter(Boolean).map((l) => f('label', l)), ...(a.name ? [f('name', a.name)] : [])],
   },
   godra_state: {
     description: 'ノードツリー・プロパティ・watch グループの状態を読む',
@@ -179,6 +180,8 @@ async function execTool(name, args = {}) {
   const problem = denied(name, t, isObject ? args : {}) ?? validate(t, args, propsOf(name, t)) ?? t.check?.(args);
   if (problem) return usage(problem);
   const dir = cwdOf(args);
+  const pathBad = pathProblem(name, args, dir); // ファイルを書く引数は、書いてよい場所だけ（src/mcp/pathguard.js）
+  if (pathBad) return usage(pathBad);
   // CLI を呼び、成功した操作を記録する
   const cli = async (argv, { stdin, cwd: at = dir } = {}) => {
     const ticket = journal.ticket();
@@ -202,7 +205,10 @@ async function shot(t, args, cli) {
   try {
     const r = await cli(t.argv(args, tmpDir && path.join(tmpDir, 'shot.png')));
     if (!r.ok || want === 'path') return r;
-    const img = imageContent(r.result.path);
+    // 読むのは、自分が頼んだ一時ファイル、または godra の成果物のフォルダの中だけ（ブリッジが返した path を、そのまま読まない）
+    const own = tmpDir && path.join(tmpDir, 'shot.png');
+    const trusted = own ?? (typeof r.result.path === 'string' && isArtifactFile(r.result.path) ? r.result.path : null);
+    const img = trusted ? imageContent(trusted) : { note: '返されたパスが godra の成果物のフォルダの外なので、画像を添えていません' };
     const { path: file, ...rest } = r.result;
     return { ...r, result: { ...(tmpDir ? rest : r.result), ...(img.note ? { note: img.note } : {}) }, images: img.content ? [img.content] : [] }; // 一時ファイルのパスは、消えるので返さない
   } finally {
@@ -210,12 +216,23 @@ async function shot(t, args, cli) {
   }
 }
 
-// サンドボックスの式の評価。CLI には無いコマンドなので、supervisor に直接送る（--no-exec の判定と exec.log は、supervisor が行う）
+// サンドボックスの式の評価。CLI には無いコマンドなので、supervisor に直接送る。
+// サンドボックスのときは、起動系の tool がすべて --no-exec を付ける（helpers.js の noExecArgs）。sandbox_eval は、--no-exec のセッションでも通る
+// （bridge/ext/sandbox.json は exec: false。許可リスト方式の式だけで、任意の GDScript ではない）。そのぶん、exec.log への記録は、ここで行う
+function logSandbox(id, code, allow) {
+  const file = path.join(sessionDir(id), 'exec.log');
+  try { if (fs.statSync(file).size > 5 * 1024 * 1024) fs.renameSync(file, `${file}.1`); } catch { /* まだ無い */ }
+  fs.appendFileSync(file, `${new Date().toISOString()} sandbox_eval ${JSON.stringify({ code, allow })}\n`, { mode: 0o600 });
+}
+
 async function sandboxEval(code, dir) {
   try {
     const { liveSession } = await import('../cli/main.js');
-    const s = liveSession(findProject(dir));
-    return { ok: true, code: 0, result: await ctlRequest(s.sock, 'sandbox_eval', { code, allow: sandboxAllow() }, 15_000) };
+    const proj = findProject(dir);
+    const s = liveSession(proj);
+    const allow = sandboxAllow();
+    try { logSandbox(proj.id, code, allow); } catch { /* 記録できなくても、式は読み取りだけ */ }
+    return { ok: true, code: 0, result: await ctlRequest(s.sock, 'sandbox_eval', { code, allow }, 15_000) };
   } catch (e) {
     return { ok: false, code: e.exit ?? EXIT.GAME, error: { code: e.code, message: e.message, hint: e.hint } };
   }

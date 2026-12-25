@@ -1,6 +1,5 @@
 // デバッグ 2・運用。CLI の src/cli/cmd/ops2.js を呼ぶだけ。
-import { str, num, bool, f, pos } from '../helpers.js';
-import { permission } from '../../core/mcpperm.js';
+import { str, num, bool, f, pos, noExecArgs } from '../helpers.js';
 
 export const tools = {
   godra_profile: {
@@ -8,7 +7,7 @@ export const tools = {
     props: { action: { type: 'string', enum: ['launch', 'start', 'stop', 'run', 'report'], description: '操作' }, duration: str('run の長さ（既定 3s）'), top: num('関数の件数（既定 20）'), sort: { type: 'string', enum: ['self', 'total', 'calls'], description: '関数の並び順' }, restart: bool('launch: 起動中なら再起動') },
     required: ['action'],
     argv: (a) => (a.action === 'launch'
-      ? ['profile', 'launch', ...(a.restart ? ['--restart'] : []), ...(permission() === 'exec' ? [] : ['--no-exec'])]
+      ? ['profile', 'launch', ...(a.restart ? ['--restart'] : []), ...noExecArgs()]
       : ['profile', a.action, ...(a.duration ? [pos(a.duration)] : []), ...(a.top !== undefined ? [f('top', a.top)] : []), ...(a.sort ? [f('sort', a.sort)] : [])]),
   },
   godra_leaks: {
@@ -45,6 +44,6 @@ export const tools = {
     description: 'バグ報告に添付する zip を作る（ログ・状態・入力の記録・画像・環境）。打った文字と user:// は既定で入れない',
     props: { out: str('出力先（.zip）'), includeUserdata: { ...bool('user data・打った文字・式も入れる'), perm: 'exec' }, noShot: bool('画像を入れない') },
     required: ['out'],
-    argv: (a) => ['bundle', '-o', a.out, ...(a.includeUserdata ? ['--include-userdata'] : []), ...(a.noShot ? ['--no-shot'] : [])],
+    argv: (a) => ['bundle', f('o', a.out), ...(a.includeUserdata ? ['--include-userdata'] : []), ...(a.noShot ? ['--no-shot'] : [])],
   },
 };

@@ -143,7 +143,7 @@ test('分類していない tool は read では使えない。perm: read と書
 
 test('input: シナリオの途中で start し直しても、任意コードは動かない', async () => {
   fs.writeFileSync(path.join(A, 'hole.scenario.json'), JSON.stringify({ godra: 1, start: [], steps: [['start', '--restart'], ['expect', 'get_tree().root.get_node("GameState").add_score(1) == 8']] }));
-  for (const env of [{}, { GODRA_MCP_PERMISSION: 'exec', GODRA_MCP_SANDBOX: '1' }]) assert.match(await mcp(env).err('godra_run', { file: 'hole.scenario.json' }), /EXEC_DISABLED/);
+  for (const env of [{}, { GODRA_MCP_PERMISSION: 'exec', GODRA_MCP_SANDBOX: '1' }]) assert.match(await mcp(env).err('godra_run', { file: 'hole.scenario.json' }), /EXEC_DISABLED|任意のコードを実行する step|MCP の input 以下/); // 事前に断る（0.2.x）。起動してから supervisor が断る、より前
 });
 
 test('PERMISSION=exec: 以前の環境変数なしで、任意の GDScript が使える', async () => {
@@ -197,10 +197,11 @@ test('サンドボックス: SANDBOX_ALLOW で自分のメソッドを足せる�
   for (const code of ['GameState.add_score(1)', 'scene.queue_free()', 'GameState.call("add_score", 1)']) assert.match(await c.err('godra_exec', { code }), /SANDBOX_DENIED/, code);
 });
 
-test('サンドボックスの式も、--no-exec のセッションでは supervisor が断る', async () => {
+test('サンドボックスの式は、--no-exec のセッションでも通る。素の exec は、supervisor が断る（0.2.x: 起動系の tool は、サンドボックスでも --no-exec を付ける）', async () => {
   assert.equal(godra(['start', '--no-exec', '--frozen']).code, 0);
   const c = mcp({ GODRA_MCP_PERMISSION: 'exec', GODRA_MCP_SANDBOX: '1' });
-  assert.match(await c.err('godra_exec', { code: '1' }), /exit 4[\s\S]*EXEC_DISABLED/);
+  assert.equal((await c.ok('godra_exec', { code: '1 + 1' })).value, 2);
+  assert.match(godra(['exec', '1']).err, /EXEC_DISABLED|--no-exec/);
 });
 
 // ---------------------------------------------------------------- act

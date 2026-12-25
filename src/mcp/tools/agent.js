@@ -5,13 +5,12 @@
 //   cwd / limit / store / journal
 import path from 'node:path';
 import { EXIT, GodraError } from '../../core/errors.js';
-import { permission } from '../../core/mcpperm.js';
 import { findProject } from '../../core/project.js';
 import { readSession } from '../../core/session.js';
 import { dumpCurrent } from '../../core/snapshots.js';
 import { diffTrees, flatten } from '../../core/treediff.js';
 import { page } from '../budget.js';
-import { str, num, bool, f, pos, amount } from '../helpers.js';
+import { str, num, bool, f, pos, amount, noExecArgs } from '../helpers.js';
 
 const done = (result) => ({ ok: true, code: 0, result });
 // 失敗も、読み取れる JSON で返す（candidates など、次の一手に要るものを入れる）
@@ -222,7 +221,7 @@ async function ab(a, { cli, invoke }) {
   try {
     // --- 起動（既定）。凍結して始めると、同じ入力が同じフレームに届く
     if (a.start !== false) {
-      const argv = ['start', '--frozen', ...(a.scene ? [f('scene', a.scene)] : []), ...(a.restart ? ['--restart'] : []), ...(permission() === 'exec' ? [] : ['--no-exec'])];
+      const argv = ['start', '--frozen', ...(a.scene ? [f('scene', a.scene)] : []), ...(a.restart ? ['--restart'] : []), ...noExecArgs()];
       const r = await both((s) => cli([...argv, ...(a.seed ? [f('seed', path.resolve(s.cwd, a.seed))] : [])], at(s)));
       sides.forEach((s, i) => { s.started = r[i].ok; });
       const bad = r.findIndex((x) => !x.ok);

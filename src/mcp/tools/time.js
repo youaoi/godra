@@ -1,7 +1,7 @@
-import { str, num, float, bool, f, pos, allowExec } from '../helpers.js';
+import { str, num, float, bool, f, pos, noExecArgs } from '../helpers.js';
 
 const strs = (description) => ({ type: 'array', items: { type: 'string' }, description });
-const safe = () => (allowExec() ? [] : ['--no-exec']); // 記録やシナリオに exec が含まれるものは、ALLOW_EXEC が無ければ断る
+const safe = noExecArgs; // 記録やシナリオに exec が含まれるものは、ALLOW_EXEC が無ければ断る
 const opt = (name, v) => (v === undefined ? [] : [f(name, v)]);
 
 export const tools = {
