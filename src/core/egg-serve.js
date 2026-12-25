@@ -8,6 +8,7 @@ import { execFileSync } from 'node:child_process';
 import { EXIT, GodraError } from './errors.js';
 import { encode, renderTerminal } from './qr.js';
 import { ID_FORMAT } from './egg-id.js';
+import { isLoopbackAddress, isNumericAlias, isUnspecified } from './netaddr.js';
 
 export const DEFAULT_PORT = 47600;
 export const PRE_AUTH_MAX_PAYLOAD = 4 * 1024; // hello は小さい。認証前の接続には、これ以上を読ませない
@@ -30,11 +31,11 @@ export function isTailscaleAddress(ip) {
   return o.every((n) => n <= 255) && o[0] === 100 && o[1] >= 64 && o[1] <= 127;
 }
 
-export function isLoopback(host) {
-  return host === 'localhost' || host === '::1' || /^127\./.test(host);
-}
+// このマシンの中だけのアドレスか（localhost・127.0.0.0/8・::1・::ffff:127.x.y.z）。127.example.com のようなホスト名は、含めない
+export const isLoopback = (host) => isLoopbackAddress(host);
 
-export const isAnyAddress = (host) => host === '0.0.0.0' || host === '::';
+// 全アドレスでの待ち受けか（0.0.0.0・::・::0・0::・::ffff:0.0.0.0 など、どの書き方でも）
+export const isAnyAddress = (host) => isUnspecified(host);
 
 // LAN のアドレスか: プライベート IPv4（10/8、172.16/12、192.168/16）とリンクローカル（169.254/16、fe80::/10）、IPv6 の ULA（fc00::/7）
 export function isLanAddress(host) {
@@ -180,16 +181,40 @@ export function pickQrHost(listeners, want) {
   return hit;
 }
 
+// egg serve が動いていないときの、egg pair --file の接続先（動いているときは、待ち受けているアドレスから pickQrHost が選ぶ）。
+// want: undefined | 'tailscale' | 'lan' | 'loopback' | <アドレス>。host（--host）があればそれ。
+// 明示した指定（--qr-host tailscale / lan）は、見つからなければ USAGE にする（黙って 127.0.0.1 に変えない。端末から届かないファイルができる）。
+// 指定が無いときだけ、pickHost の既定（Tailscale、無ければ 127.0.0.1）
+export async function pickPairHost({ host, want, interfaces = os.networkInterfaces(), tailscaleRun, defaultAddress } = {}) {
+  if (want === 'lan') {
+    const l = lanFromInterfaces(interfaces, defaultAddress === undefined ? await defaultRouteAddress() : defaultAddress);
+    if (!l) throw new GodraError('USAGE', 'LAN のアドレス（プライベート IPv4）が見つかりません', { exit: EXIT.USAGE, hint: '--host にアドレスを直接指定してください' });
+    return { host: l.host, source: 'lan', via: l.via };
+  }
+  if (want === 'tailscale') {
+    const ts = tailscaleFromInterfaces(interfaces) ?? tailscaleFromCli(tailscaleRun);
+    if (!ts) throw new GodraError('USAGE', 'Tailscale のアドレスが見つかりません（--qr-host tailscale）', { exit: EXIT.USAGE, hint: '--host にアドレスを直接指定するか、--qr-host を外してください（外すと、Tailscale が無いときは 127.0.0.1 になります）' });
+    return { host: ts.host, source: 'tailscale', via: ts.via };
+  }
+  if (want === 'loopback') return { host: '127.0.0.1', source: 'loopback' };
+  if (want !== undefined) { checkHost(want); return { host: want, source: 'flag' }; }
+  return pickHost({ host, interfaces, tailscaleRun });
+}
+
 export function checkHost(host) {
   if (typeof host !== 'string' || host.trim() === '' || !(net.isIP(host) || /^[A-Za-z0-9]([A-Za-z0-9.-]{0,251}[A-Za-z0-9])?$/.test(host))) {
     throw new GodraError('USAGE', `--host が読めません: ${JSON.stringify(host)}`, { exit: EXIT.USAGE, hint: 'IP アドレス（例 100.101.102.103、127.0.0.1）かホスト名を指定してください' });
+  }
+  // 0・127.1・2130706433 のような書き方は、OS が IPv4 として読んで、全アドレスや loopback になる。上の判定が見分けられないので、a.b.c.d の形だけを受け付ける
+  if (isNumericAlias(host)) {
+    throw new GodraError('USAGE', `--host が読めません: ${JSON.stringify(host)}（IP アドレスは a.b.c.d の形で書いてください）`, { exit: EXIT.USAGE, hint: '例: 127.0.0.1、100.101.102.103。全アドレスは 0.0.0.0（推奨しません）' });
   }
 }
 
 // 起動時に出す警告。127.0.0.1 と Tailscale のアドレス以外は、暗号化されていない ws:// が、そのネットワークに見える
 export function hostWarnings(host) {
   if (isLoopback(host) || isTailscaleAddress(host)) return [];
-  if (host === '0.0.0.0' || host === '::') {
+  if (isAnyAddress(host)) {
     return [`--host ${host} は、このマシンのすべてのネットワークで待ち受けます。同じネットワークの全員から接続を試せます（トークンで守られます）。トークンは送られませんが、通信の内容は暗号化されません。信頼できるネットワークだけで使ってください`];
   }
   return [`${host} は Tailscale のアドレスではありません。同じネットワークの全員から接続を試せます（トークンで守られます）。トークンは送られませんが、通信の内容は暗号化されません。信頼できるネットワークだけで使ってください`];

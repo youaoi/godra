@@ -55,7 +55,11 @@ export function projectDirOf(input) {
 
 // 一時の export_presets.cfg。iOS 向け（Egg が動く先。テクスチャの形式が端末に合う）、全部の resource と、よく使うデータのファイルを含める。暗号化はしない
 export function presetText({ include = DEFAULT_INCLUDE } = {}) {
-  const quote = (s) => `"${String(s).replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`;
+  // 改行と NUL は、INI の行を増やせてしまう（--include 'x"\nscript=…' で、任意の設定行を足せる）。引用では守れないので、受け付けない
+  const quote = (s) => {
+    if (/[\r\n\0]/.test(String(s))) throw new GodraError('USAGE', `--include に、改行・NUL は使えません: ${JSON.stringify(String(s))}`, { exit: EXIT.USAGE, hint: '例: --include "*.json,*.csv"（カンマ区切り）' });
+    return `"${String(s).replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`;
+  };
   return [
     '[preset.0]', '',
     `name=${quote(PRESET_NAME)}`, 'platform="iOS"', 'runnable=false', 'dedicated_server=false', 'custom_features=""',
@@ -102,11 +106,16 @@ export function makeWorkDir(prefix = 'godra-egg-push-') {
 function runGodot(godot, args, { env, logFile, timeoutMs, running }) {
   return new Promise((resolve) => {
     const out = fs.openSync(logFile, 'a', 0o600);
-    const child = spawn(godot, args, { env, stdio: ['ignore', out, out] });
+    let closedFd = false;
+    const closeOut = () => { if (!closedFd) { closedFd = true; try { fs.closeSync(out); } catch { /* 閉じている */ } } }; // error と exit の両方で呼ばれても、1 回だけ
+    let child;
+    try { child = spawn(godot, args, { env, stdio: ['ignore', out, out] }); } catch (e) { closeOut(); resolve({ code: null, signal: null, error: e }); return; }
+    closeOut(); // 子は fd を引き継いだので、こちらの分は、起動した直後に閉じてよい
     if (running) running.child = child;
     const timer = setTimeout(() => { try { child.kill('SIGKILL'); } catch { /* 終わっている */ } }, timeoutMs);
-    child.on('error', (e) => { clearTimeout(timer); fs.closeSync(out); resolve({ code: null, signal: null, error: e }); });
-    child.on('exit', (code, signal) => { clearTimeout(timer); fs.closeSync(out); resolve({ code, signal }); if (running) running.child = null; });
+    const release = () => { if (running?.child === child) running.child = null; };
+    child.on('error', (e) => { clearTimeout(timer); release(); resolve({ code: null, signal: null, error: e }); });
+    child.on('exit', (code, signal) => { clearTimeout(timer); release(); resolve({ code, signal }); });
   });
 }
 
@@ -120,7 +129,7 @@ export async function exportPack({ projectDir, workDir, godot, usePresetName = n
   // 取り込み（.godot）がまだ無いときだけ、先に行う（初めてのプロジェクトで、取り込み前の資源を出さないため）
   if (!fs.existsSync(path.join(projectDir, '.godot'))) {
     onStatus('プロジェクトをはじめて取り込みます（時間がかかることがあります）');
-    try { await runImport(bin, projectDir, env, path.join(workDir, 'import.log')); } catch (e) {
+    try { await runImport(bin, projectDir, env, path.join(workDir, 'import.log'), undefined, running); } catch (e) {
       throw new GodraError('IMPORT_FAILED', e.message, { exit: e.exit ?? EXIT.DEAD, hint: `ログ: ${path.join(workDir, 'import.log')}\n${tailLines(path.join(workDir, 'import.log'), 6)}` });
     }
   }

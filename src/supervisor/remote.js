@@ -12,6 +12,8 @@ import {
 } from '../core/egg-serve.js';
 import { appendSupervisorLog } from './log.js';
 
+export const PRE_AUTH_ABSOLUTE_MS = AUTH_TIMEOUT_MS + 2000; // 認証前の接続の、TCP の接続からの絶対の期限（hello の期限 5 秒の 4408 を、先に返せる余裕）
+
 // 認証前の制限の道具と、待ち受けるアドレス（remote でなければ、使わない値）
 export function setupRemote(ctx) {
   const { remote } = ctx;
@@ -45,17 +47,24 @@ export async function listenRemote(ctx) {
   ctx.wss = new WebSocketServer({ noServer: true, maxPayload: PRE_AUTH_MAX_PAYLOAD });
   ctx.wss.on('error', () => { /* 待ち受けの失敗は、下の listen で受ける */ });
   const listenOne = async (host, port, kind = classifyHost(host)) => {
-    const server = http.createServer((req, res) => { res.writeHead(426, { 'content-type': 'text/plain' }); res.end('WebSocket only\n'); });
+    // WebSocket 以外の要求（426）は、1 回で閉じる。HTTP の keep-alive で、認証前の枠を、使い続けさせない
+    const server = http.createServer((req, res) => { res.writeHead(426, { 'content-type': 'text/plain', connection: 'close' }); res.end('WebSocket only\n'); });
     server.headersTimeout = AUTH_TIMEOUT_MS; // HTTP の upgrade が済まない接続も、数秒で切る
     server.requestTimeout = AUTH_TIMEOUT_MS;
+    server.keepAliveTimeout = 0;
     server.maxConnections = 64;
     server.on('connection', (sock) => {
       sock.on('error', () => {});
       // 拒否中の相手は、理由（4429）を返す分だけ許す。数が多ければ、upgrade を待たずに、すぐ切る
       const entry = preAuth.enter(addrOfSocket(sock), { blocked: limiter.blocked(addrOfSocket(sock)) });
       if (typeof entry !== 'function') { sock.destroy(); return; }
-      sock.godraLeavePreAuth = entry;
-      sock.once('close', entry);
+      // TCP の接続からの絶対の期限。要求の単位の期限（上の headersTimeout など）は、要求を送るたびに数え直されるので、
+      // 何も送らない・ゆっくり送り続ける接続が、枠を持ち続けられる。hello の期限（AUTH_TIMEOUT_MS。4408 を返す）より少し後に、必ず切る。認証が通れば（枠を返せば）外す
+      const absolute = setTimeout(() => sock.destroy(), PRE_AUTH_ABSOLUTE_MS);
+      absolute.unref?.();
+      const leave = () => { clearTimeout(absolute); entry(); };
+      sock.godraLeavePreAuth = leave;
+      sock.once('close', leave);
     });
     // どのリスナー（アドレスの種類）に来た接続かを、req に付ける（proto 1 を受けるかを、リスナーごとに決める。bridge-link.js）
     server.on('upgrade', (req, socket, head) => { req.godraListener = { host, kind }; ctx.wss.handleUpgrade(req, socket, head, (ws) => ctx.wss.emit('connection', ws, req)); });

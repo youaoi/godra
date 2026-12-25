@@ -48,13 +48,16 @@ export function isolatedEnv(home) {
   return { ...process.env, HOME: home, XDG_DATA_HOME: path.join(home, '.local', 'share') };
 }
 
-export function runImport(godot, projectDir, env, logFile, timeoutMs = 300_000) {
+// running を渡すと、running.child に子を入れる（呼ぶ側が、Ctrl-C などの中断のときに止められる。egg push の初回の取り込み）
+export function runImport(godot, projectDir, env, logFile, timeoutMs = 300_000, running) {
   return new Promise((resolve, reject) => {
     const out = fs.openSync(logFile, 'a');
     const child = spawn(godot, ['--headless', '--path', projectDir, '--import'], { env, stdio: ['ignore', out, out] });
+    if (running) running.child = child;
     const timer = setTimeout(() => child.kill('SIGKILL'), timeoutMs);
     child.on('exit', (code, signal) => {
       clearTimeout(timer);
+      if (running?.child === child) running.child = null;
       fs.closeSync(out);
       if (code === 0) resolve();
       else reject(new GodraError('IMPORT_FAILED', `--import が失敗しました（code=${code ?? signal}）`, { exit: EXIT.DEAD, hint: `ログ: ${logFile}` }));

@@ -35,7 +35,7 @@ function inspect(file) {
 }
 
 // 0600 の一時ファイルに書く（同じフォルダ。link / rename が同じファイルシステムの中で済むように。umask に関係なく 0600）
-const writeTemp = (file, id) => writeTempFile(file, `${id}\n`, { mode: 0o600, chmod: true });
+const writeTemp = (file, id) => writeTempFile(file, `${id}\n`, { mode: 0o600, chmod: true, mkdir: 0o700 }); // 親フォルダが無ければ 0700 で作る
 
 // 戻り値: { id, created: bool, warnings: [文字列] }
 // 書けないとき（読み取り専用の状態フォルダなど）は、投げる。呼ぶ側が「広告できません」にする
