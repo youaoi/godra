@@ -332,6 +332,10 @@ test('startAdvertise: beginStop のあとに子が終わっても、再起動し
   assert.deepEqual(notices, []);
 });
 
+// 統合テストが見る偽の子（macOS は dns-sd、Linux は avahi-publish-service。egg serve が、その OS で起動するもの）
+const SVC = process.platform === 'linux' ? 'avahi-publish-service' : 'dns-sd';
+const recs = () => records(SVC);
+
 // ---------------------------------------------------------------- 統合: egg serve
 
 test('egg serve --bonjour: 偽の dns-sd に正しい引数が渡り、TXT は v / id / name だけ（トークンは入らない）。--json に bonjour が出て、トークンは含まれない', { timeout: 90_000 }, async () => {
@@ -345,8 +349,8 @@ test('egg serve --bonjour: 偽の dns-sd に正しい引数が渡り、TXT は v
     assert.equal(b.reason, undefined);
     assert.equal(fs.readFileSync(path.join(state, 'egg-id'), 'utf8').trim(), b.id);
     if (posix) assert.equal(mode(path.join(state, 'egg-id')), 0o600);
-    const [rec] = records();
-    assert.deepEqual(rec.argv, ['-R', b.name, SERVICE_TYPE, 'local', String(s.port), 'v=1', `id=${b.id}`, `name=${displayName()}`]);
+    const [rec] = recs();
+    assert.deepEqual(rec.argv, buildCommand({ platform: process.platform, port: s.port, instance: b.name, txt: ['v=1', `id=${b.id}`, `name=${displayName()}`] }).args); // macOS は dns-sd -R、Linux は avahi-publish-service
     assert.ok(alive(rec.pid));
     // トークン（保存済みの 64 文字の hex）は、広告にも --json の bonjour にも、画面にも出ない
     assert.equal(JSON.stringify(rec).includes(s.token), false);
@@ -375,7 +379,7 @@ test('egg serve の画面: 広告中の行、広告しない理由の行（127.0
   const b = await serve({ json: false, args: [] }); // 127.0.0.1 の既定
   try {
     assert.match(b.out, /Bonjour: ループバック（127\.0\.0\.1）では Bonjour は届きません。同じ Wi-Fi でつなぐなら --lan（または --host <LAN のアドレス>）/);
-    assert.equal(records().length, 0);
+    assert.equal(recs().length, 0);
     assert.match(fs.readFileSync(path.join(state, 'egg-id'), 'utf8').trim(), ID_FORMAT, 'ID は、広告しなくても、ペアリング URI の id=（M50）のために作る');
   } finally { await b.stop(); }
 
@@ -385,20 +389,20 @@ test('egg serve の画面: 広告中の行、広告しない理由の行（127.0
     assert.equal(c.info.bonjour.name, null);
     assert.equal(c.info.bonjour.id, null);
     assert.match(c.info.bonjour.reason, /--no-bonjour/);
-    assert.equal(records().length, 0);
+    assert.equal(recs().length, 0);
   } finally { await c.stop(); }
 });
 
 test('egg serve: GODRA_EGG_BONJOUR=1 で 127.0.0.1 でも広告、=0 で --host が LAN でも止める。--bonjour と --no-bonjour の併用・不正な環境変数は USAGE（起動しない）', { timeout: 90_000 }, async () => {
   reset();
   const a = await serve({ args: [], env: { GODRA_EGG_BONJOUR: '1' } });
-  try { assert.equal(a.info.bonjour.advertised, true); assert.equal(records().length, 1); } finally { await a.stop(); }
+  try { assert.equal(a.info.bonjour.advertised, true); assert.equal(recs().length, 1); } finally { await a.stop(); }
   resetLog();
   const b = await serve({ args: ['--bonjour'], env: { GODRA_EGG_BONJOUR: '0' } }); // フラグが勝つ
   try { assert.equal(b.info.bonjour.advertised, true); } finally { await b.stop(); }
   resetLog();
   const c = await serve({ args: [], env: { GODRA_EGG_BONJOUR: '0' } });
-  try { assert.equal(c.info.bonjour.advertised, false); assert.match(c.info.bonjour.reason, /GODRA_EGG_BONJOUR=0/); assert.equal(records().length, 0); } finally { await c.stop(); }
+  try { assert.equal(c.info.bonjour.advertised, false); assert.match(c.info.bonjour.reason, /GODRA_EGG_BONJOUR=0/); assert.equal(recs().length, 0); } finally { await c.stop(); }
 
   const both = await godra(['egg', 'serve', '--port', '0', '--host', '127.0.0.1', '--bonjour', '--no-bonjour', '--json']);
   assert.equal(both.code, 2);
@@ -415,7 +419,7 @@ test('egg serve: dns-sd が無い・失敗するときは、理由を出して�
   const a = await serve({ env: { PATH: emptyBin } });
   try {
     assert.equal(a.info.bonjour.advertised, false);
-    assert.match(a.info.bonjour.reason, /広告できません（dns-sd が見つかりません）/);
+    assert.match(a.info.bonjour.reason, new RegExp(`広告できません（${SVC} が見つかりません）`));
     const r = await godra(['ps', '--json']);
     assert.ok(JSON.parse(r.out).result.sessions?.some?.((x) => x.id === a.id) ?? r.out.includes(a.id), 'serve は動いている');
   } finally { await a.stop(); }
@@ -426,14 +430,14 @@ test('egg serve: dns-sd が無い・失敗するときは、理由を出して�
     assert.match(b.info.bonjour.reason, /広告できません/);
     assert.equal(b.exited, null);
   } finally { await b.stop(); }
-  for (const x of records()) assert.equal(alive(x.pid), false);
+  for (const x of recs()) assert.equal(alive(x.pid), false);
 });
 
 // 終了の経路ごとに、子（偽の dns-sd）が止まること。記録した pid で確かめる
 async function stopsOn(label, how) {
   reset();
   const s = await serve();
-  const [rec] = records();
+  const [rec] = recs();
   assert.ok(alive(rec.pid), `${label}: 始めは動いている`);
   await how(s);
   await Promise.race([s.closed, sleep(15_000)]);
@@ -463,10 +467,10 @@ test('egg serve: 広告の子が途中で死んでも serve は続く（1 回だ
   const s = await serve({ env: fakeEnv({ FAKE_MODE: 'die', FAKE_DIE_MS: '200' }) });
   try {
     await until(() => /広告が止まりました/.test(s.err), { what: '断念の 1 行' });
-    assert.equal(records().length, 2);
+    assert.equal(recs().length, 2);
     assert.equal(s.exited, null, 'serve は続いている');
   } finally { await s.stop(); }
-  for (const x of records()) assert.equal(alive(x.pid), false);
+  for (const x of recs()) assert.equal(alive(x.pid), false);
 });
 
 // ---------------------------------------------------------------- C: 複数のアドレスで同時に待ち受ける（--host a,b / --lan / --qr-host）
@@ -768,13 +772,13 @@ test('Bonjour は、LAN のアドレスで待ち受けているとき、既定�
   const s = await serve({ host: null, args: ['--host', '127.0.0.1', '--lan'] });
   try {
     assert.equal(s.info.bonjour.advertised, true, s.info.bonjour.reason);
-    assert.equal(records().length, 1);
-    assert.deepEqual(records()[0].argv.slice(2, 5), ['_godra-egg._tcp', 'local', String(s.port)]);
+    assert.equal(recs().length, 1);
+    for (const part of ['_godra-egg._tcp', String(s.port)]) assert.ok(recs()[0].argv.includes(part), `${part} が引数にある`);
     assert.ok(!s.info.warnings.some((w) => /届きません/.test(w)), 'LAN があるので、「届きません」の注意は出ない');
   } finally { await s.stop(); }
   resetLog();
   const t = await serve({ host: null, args: ['--host', '127.0.0.1,::1'] });
-  try { assert.equal(t.info.bonjour.advertised, false); assert.equal(records().length, 0); } finally { await t.stop(); }
+  try { assert.equal(t.info.bonjour.advertised, false); assert.equal(recs().length, 0); } finally { await t.stop(); }
 });
 
 // ---------------------------------------------------------------- 実機（macOS の dns-sd）

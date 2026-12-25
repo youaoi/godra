@@ -324,7 +324,10 @@ test('S3: --data <パス> のセッションは、そのパスの中だけ。--d
   const f2 = path.join(root, 'userdir-shared.txt');
   const s2 = await startFake('shared', { data: 'shared', dirFile: f2 });
   try {
-    fs.writeFileSync(f2, path.join(os.homedir(), 'Library', 'Application Support', 'Godot', 'app_userdata', 'm39-not-exist'));
+    // 実際の置き場は、OS ごとに違う（macOS: Library/Application Support/Godot、Linux: $XDG_DATA_HOME か ~/.local/share の godot）
+    const xdg = process.env.XDG_DATA_HOME && path.isAbsolute(process.env.XDG_DATA_HOME) ? process.env.XDG_DATA_HOME : path.join(os.homedir(), '.local', 'share');
+    const realUserData = process.platform === 'darwin' ? path.join(os.homedir(), 'Library', 'Application Support', 'Godot', 'app_userdata') : path.join(xdg, 'godot', 'app_userdata');
+    fs.writeFileSync(f2, path.join(realUserData, 'm39-not-exist'));
     assert.equal((await userdir(s2, '--snapshot')).code, 0, 'shared: 実際の置き場の下は通る');
     for (const bad of ['/etc', path.join(os.homedir(), '.ssh'), os.homedir()]) {
       fs.writeFileSync(f2, bad);
