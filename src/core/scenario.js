@@ -2,10 +2,9 @@
 // 形式は docs/features/scenario.md。record が書き出すものも、同じ形。
 import fs from 'node:fs';
 import path from 'node:path';
-import { spawn } from 'node:child_process';
 import { EXIT, GodraError } from './errors.js';
 import { findProject } from './project.js';
-import { packageRoot } from './paths.js';
+import { godraBin as defaultBin, runGodra } from './subproc.js';
 import { isExpectNode, positionalsOf, restrictedStepProblem } from '../mcp/scenario-guard.js';
 
 export const SCENARIO_VERSION = 1;
@@ -97,30 +96,10 @@ export function stepLabel(step) {
 }
 
 // godra の CLI を 1 回呼ぶ。終了コードと出力を返す（失敗しても投げない）
-function runCli(argv, { cwd, env, godraBin, timeoutMs, signal }) {
-  const t0 = Date.now();
-  return new Promise((resolve) => {
-    let out = '';
-    let err = '';
-    let done = false;
-    let timedOut = false;
-    const child = spawn(process.execPath, [godraBin, ...argv], { cwd, env, stdio: ['ignore', 'pipe', 'pipe'] });
-    const finish = (code, extra = '') => {
-      if (done) return;
-      done = true;
-      clearTimeout(timer);
-      signal?.removeEventListener('abort', onAbort);
-      resolve({ code, out: clip(out.trim()), err: clip(`${err.trim()}${extra ? `${err.trim() ? '\n' : ''}${extra}` : ''}`), durationMs: Date.now() - t0, timedOut });
-    };
-    const kill = () => { try { child.kill('SIGKILL'); } catch { /* 既に終わった */ } };
-    const timer = setTimeout(() => { timedOut = true; kill(); }, timeoutMs);
-    const onAbort = () => kill();
-    signal?.addEventListener('abort', onAbort, { once: true });
-    child.stdout.on('data', (d) => { if (out.length < OUT_LIMIT * 4) out += d; });
-    child.stderr.on('data', (d) => { if (err.length < OUT_LIMIT * 4) err += d; });
-    child.on('error', (e) => finish(null, e.message));
-    child.on('close', (code, sig) => finish(code ?? null, timedOut ? `${timeoutMs}ms でタイムアウトしました` : sig ? `signal ${sig}` : ''));
-  });
+async function runCli(argv, { cwd, env, godraBin, timeoutMs, signal }) {
+  const r = await runGodra(argv, { cwd, env, bin: godraBin, timeoutMs, signal, captureLimit: OUT_LIMIT * 4 });
+  const extra = r.error ? r.error.message : r.timedOut ? `${timeoutMs}ms でタイムアウトしました` : r.signal ? `signal ${r.signal}` : '';
+  return { code: r.error ? null : r.code ?? null, out: clip(r.out), err: clip(`${r.err}${extra ? `${r.err ? '\n' : ''}${extra}` : ''}`), durationMs: r.durationMs, timedOut: r.timedOut };
 }
 
 // ---- --no-exec -------------------------------------------------------------
@@ -183,7 +162,7 @@ export function failureText(s) {
 // projectDir: シナリオの置き場所ではなく、このプロジェクトのセッションに向けて流す（determinism）。
 export async function runScenario(file, { cwd = process.cwd(), env = process.env, godraBin, artifactsDir, timeoutMs = 300_000, keep = false, noExec = false, sessionNoExec = false, signal, projectDir } = {}) {
   const sc = loadScenario(path.resolve(cwd, file));
-  const bin = godraBin ?? path.join(packageRoot(), 'bin', 'godra.js');
+  const bin = godraBin ?? defaultBin();
   const merged = { ...process.env, ...env, NO_COLOR: '1' };
   const stepEnv = noExec ? noExecEnv(merged) : merged;
   delete stepEnv.GODRA_FORMAT; // 出力は人間向けの形で受ける

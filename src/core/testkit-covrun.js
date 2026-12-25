@@ -4,20 +4,15 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { EXIT, GodraError } from './errors.js';
 import { sq } from './shellquote.js';
+import { readJson, writeAtomic as atomic } from './fsutil.js';
 import { packageRoot, sessionDir } from './paths.js';
 import { createCollector } from './testkit-debugger.js';
 
 export const coverageDir = (id) => path.join(sessionDir(id), 'coverage');
 
-export function writeAtomic(file, text) {
-  const tmp = `${file}.${process.pid}.tmp`;
-  fs.writeFileSync(tmp, text, { mode: 0o600 });
-  fs.renameSync(tmp, file);
-}
+export const writeAtomic = (file, text) => atomic(file, text, { mode: 0o600 });
 
-export function readJson(file) {
-  try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return null; }
-}
+export { readJson }; // 互換のための再エクスポート（本体は fsutil.js）
 
 // bridge.gd の、止める行（起動の最初と、終了の直前）。行番号は、実行のたびにソースから探す
 export function bridgeBreakpoints(source = fs.readFileSync(path.join(packageRoot(), 'bridge', 'bridge.gd'), 'utf8')) {

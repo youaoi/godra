@@ -4,6 +4,7 @@ import path from 'node:path';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { EXIT, GodraError } from './errors.js';
 import { sessionDir } from './paths.js';
+import { writeJsonAtomic as atomicJson } from './fsutil.js';
 
 const usage = (message, hint) => new GodraError('USAGE', message, { exit: EXIT.USAGE, hint });
 
@@ -72,10 +73,7 @@ export function updateLabels(id, set = [], remove = []) {
   for (const k of remove) next.delete(k);
   for (const [k, v] of set) next.set(k, v);
   const labels = Object.fromEntries(next);
-  fs.mkdirSync(sessionDir(id), { recursive: true, mode: 0o700 });
-  const tmp = `${labelsFile(id)}.${process.pid}.tmp`;
-  fs.writeFileSync(tmp, JSON.stringify(labels), { mode: 0o600 });
-  fs.renameSync(tmp, labelsFile(id));
+  atomicJson(labelsFile(id), labels, { mode: 0o600, space: 0, mkdir: 0o700 }); // 親フォルダ（セッション）は 0700
   return labels;
 }
 

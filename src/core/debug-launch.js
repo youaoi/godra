@@ -4,10 +4,11 @@ import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { EXIT, GodraError } from './errors.js';
 import { sq } from './shellquote.js';
-import { packageRoot, stateDir } from './paths.js';
+import { stateDir } from './paths.js';
+import { godraBin } from './subproc.js';
 import { configFile, debugDir, hubFile, readJson, writeJson, DEFAULT_CONFIG } from './debug-hub.js';
 
-export const BIN = () => path.join(packageRoot(), 'bin', 'godra.js');
+export const BIN = godraBin;
 
 // 設定をまっさらにして、代わりの実行ファイルを書く。--version と --import は、そのまま本物に通す
 export function prepareLaunch(id, godot, config) {

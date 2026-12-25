@@ -10,16 +10,14 @@ import { stateDir } from './paths.js';
 import { isAlive, listSessions } from './session.js';
 import { bytesText, procStats } from './fleet.js';
 import { parseDuration, sleep } from './time.js';
+import { parseBytes } from './bytes.js';
+import { writeJsonAtomic as atomicJson } from './fsutil.js';
 
 const dir = () => path.join(stateDir(), 'fleet');
 const queueFile = () => path.join(dir(), 'queue.json');
 const reserveFile = () => path.join(dir(), 'reserved.json');
 
-export function parseBytes(text, flag) {
-  const m = /^(\d+(?:\.\d+)?)\s*([KMG])?i?B?$/i.exec(String(text).trim());
-  if (!m) throw new GodraError('USAGE', `${flag} は 512M や 4G の形で指定してください（指定: ${JSON.stringify(text)}）`, { exit: EXIT.USAGE });
-  return Math.round(Number(m[1]) * 1024 ** (['', 'K', 'M', 'G'].indexOf((m[2] ?? '').toUpperCase())));
-}
+export { parseBytes }; // 互換のための再エクスポート（本体は bytes.js）
 
 export function limits() {
   return {
@@ -30,7 +28,7 @@ export function limits() {
 }
 
 const readList = (f) => { try { const v = JSON.parse(fs.readFileSync(f, 'utf8')); return Array.isArray(v) ? v : []; } catch { return []; } };
-const writeList = (f, v) => { fs.mkdirSync(dir(), { recursive: true, mode: 0o700 }); const tmp = `${f}.${process.pid}.tmp`; fs.writeFileSync(tmp, JSON.stringify(v), { mode: 0o600 }); fs.renameSync(tmp, f); };
+const writeList = (f, v) => atomicJson(f, v, { mode: 0o600, space: 0, mkdir: 0o700 });
 const waiting = () => readList(queueFile()).filter((w) => isAlive(w.pid) && w.until > Date.now());
 const reserved = () => readList(reserveFile()).filter((r) => isAlive(r.pid));
 

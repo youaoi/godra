@@ -1,11 +1,11 @@
 // godra worktree / label / limits
 import fs from 'node:fs';
 import path from 'node:path';
-import { spawn } from 'node:child_process';
 import { parse, target } from '../main.js';
 import { EXIT, GodraError } from '../../core/errors.js';
 import { findProject } from '../../core/project.js';
-import { dataHome, packageRoot, projectId, sessionDir } from '../../core/paths.js';
+import { dataHome, projectId, sessionDir } from '../../core/paths.js';
+import { runGodra } from '../../core/subproc.js';
 import { isActive, listSessions, stopSession } from '../../core/session.js';
 import { findGodot, isolatedEnv, runImport } from '../../core/godot.js';
 import { setting } from '../../core/config.js';
@@ -31,21 +31,13 @@ const PASS_VALUE = ['import', 'scene', 'data', 'seed', 'godot', 'timeout', 'scen
 const PASS_BOOL = ['gui', 'fresh', 'frozen', 'realtime', 'no-exec', 'allow-exec', 'no-steal', 'steal', 'merge-override', 'no-merge-override'];
 const PATH_VALUES = new Set(['seed', 'godot']); // start は新しい worktree で動くので、絶対パスにして渡す
 
-function runStart(argv, cwd) {
-  return new Promise((resolve, reject) => {
-    const child = spawn(process.execPath, [path.join(packageRoot(), 'bin', 'godra.js'), ...argv], { cwd, stdio: ['ignore', 'pipe', 'pipe'] });
-    let out = '';
-    let err = '';
-    child.stdout.on('data', (d) => { out += d; });
-    child.stderr.on('data', (d) => { err += d; });
-    child.on('error', reject);
-    child.on('close', (code) => {
-      const last = (s) => { try { return JSON.parse(s.trim().split('\n').pop()); } catch { return null; } };
-      if (code === 0) return resolve(last(out)?.result);
-      const e = last(err)?.error;
-      reject(new GodraError(e?.code ?? 'ERROR', e?.message ?? (err.trim() || 'start に失敗しました'), { exit: code ?? EXIT.GAME, hint: e?.hint }));
-    });
-  });
+async function runStart(argv, cwd) {
+  const r = await runGodra(argv, { cwd });
+  if (r.error) throw r.error;
+  const last = (s) => { try { return JSON.parse(s.split('\n').pop()); } catch { return null; } };
+  if (r.code === 0) return last(r.out)?.result;
+  const e = last(r.err)?.error;
+  throw new GodraError(e?.code ?? 'ERROR', e?.message ?? (r.err || 'start に失敗しました'), { exit: r.code ?? EXIT.GAME, hint: e?.hint });
 }
 
 async function worktreeNew(values, positionals) {

@@ -4,6 +4,7 @@ import path from 'node:path';
 import { stateDir } from './paths.js';
 import { GodraError, EXIT } from './errors.js';
 import { ctlRequest } from './ctl.js';
+import { writeJsonAtomic as atomicJson } from './fsutil.js';
 
 export const NAME_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 export const CURRENT = 'current';
@@ -43,10 +44,7 @@ export function save(id, name, snap, { force = false } = {}) {
     throw new GodraError('EXISTS', `スナップショット ${name} は既にあります`, { exit: EXIT.CONFLICT, hint: '--force で上書きします' });
   }
   ensureDir(id);
-  const tmp = `${file}.${process.pid}.tmp`;
-  fs.writeFileSync(tmp, JSON.stringify(snap), { mode: 0o600 });
-  fs.renameSync(tmp, file);
-  fs.chmodSync(file, 0o600);
+  atomicJson(file, snap, { mode: 0o600, space: 0, chmod: true }); // 0600（umask や既存のファイルに関係なく）
   return file;
 }
 

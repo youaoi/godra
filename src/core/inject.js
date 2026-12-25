@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { GodraError, EXIT } from './errors.js';
+import { writeAtomic } from './fsutil.js';
 
 const MARKER = '; godra-managed';
 const LINK = '.godra_bridge';
@@ -9,17 +10,8 @@ const LINK = '.godra_bridge';
 // override.cfg と .godra_bridge の symlink を置く。置いた内容は journal に残す。
 const lstat = (f) => { try { return fs.lstatSync(f); } catch { return null; } };
 
-// 同じフォルダの一時ファイルに書いてから rename する（途中で止まっても中途半端な内容が残らない）
-function writeAtomic(file, data, mode = 0o644) {
-  const tmp = `${file}.godra-${process.pid}.tmp`;
-  try {
-    fs.writeFileSync(tmp, data, { mode, flag: 'wx' });
-    fs.renameSync(tmp, file);
-  } catch (e) {
-    fs.rmSync(tmp, { force: true });
-    throw e;
-  }
-}
+// 同じフォルダの一時ファイルに書いてから rename する（途中で止まっても中途半端な内容が残らない）。一時ファイルは override.cfg.godra-*.tmp（ensureExcluded が除外する名前）
+const put = (file, data, mode) => writeAtomic(file, data, { mode, tag: 'godra-' });
 
 // mergeOverride: 既存の override.cfg（godra のものでない）を退避し、[autoload] に 1 行足したものを置く。
 export function inject({ projectDir, bridgeDir, sessionId, journalFile, mergeOverride = false }) {
@@ -54,14 +46,14 @@ export function inject({ projectDir, bridgeDir, sessionId, journalFile, mergeOve
 
   const backupFile = original ? `${journalFile}.override.orig` : undefined;
   const journal = { projectDir, overrideFile, linkFile, bridgeDir, sessionId, pid: process.pid, backupFile, backupMode: original?.mode, at: new Date().toISOString() };
-  writeAtomic(journalFile, JSON.stringify(journal, null, 2));
-  if (original) writeAtomic(backupFile, original.body, 0o600);
+  put(journalFile, JSON.stringify(journal, null, 2), 0o600); // パスと pid だけで秘密ではないが、セッションの記録なので他のユーザーには見せない
+  if (original) put(backupFile, original.body, 0o600);
 
   ensureExcluded(projectDir);
   fs.symlinkSync(bridgeDir, linkFile, 'dir');
   const entry = `GodraBridge="*res://${LINK}/bridge.gd"`;
   const head = `${MARKER} id=${sessionId} pid=${process.pid}\n`;
-  writeAtomic(overrideFile, head + (original ? mergeAutoload(original.body, entry) : `[autoload]\n\n${entry}\n`), original?.mode ?? 0o644);
+  put(overrideFile, head + (original ? mergeAutoload(original.body, entry) : `[autoload]\n\n${entry}\n`), original?.mode ?? 0o644);
   return journal;
 }
 
@@ -80,7 +72,7 @@ export function retract(journalFile) {
     const mine = body.startsWith(MARKER) && (journal.pid === undefined || new RegExp(`\\bpid=${journal.pid}(\\s|$)`).test(body.split('\n', 1)[0]));
     if (mine) {
       if (journal.backupFile && fs.existsSync(journal.backupFile)) {
-        writeAtomic(journal.overrideFile, fs.readFileSync(journal.backupFile), journal.backupMode ?? 0o644);
+        put(journal.overrideFile, fs.readFileSync(journal.backupFile), journal.backupMode ?? 0o644);
         fs.rmSync(journal.backupFile, { force: true });
       } else {
         fs.rmSync(journal.overrideFile);

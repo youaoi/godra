@@ -6,6 +6,7 @@ import path from 'node:path';
 import { stateDir, sessionDir } from './paths.js';
 import { isActive } from './session.js';
 import { fileConfig } from './config.js';
+import { bytesOf } from './bytes.js';
 
 const DAY = 24 * 60 * 60 * 1000;
 
@@ -17,12 +18,7 @@ function option(env, key, fallback) {
   return v === undefined || v === '' ? fallback : v;
 }
 
-// "20M" / "1G" / 数値 → バイト。0 は「制限しない」。読めなければ既定
-export function bytesOf(v, fallback) {
-  const m = /^(\d+(?:\.\d+)?)\s*([kKmMgG])?[bB]?$/.exec(String(v).trim());
-  if (!m) return fallback;
-  return Math.round(Number(m[1]) * { k: 1024, m: 1024 ** 2, g: 1024 ** 3 }[m[2]?.toLowerCase()] || Number(m[1]));
-}
+export { bytesOf }; // 互換のための再エクスポート（本体は bytes.js）
 
 const number = (v, fallback) => (Number.isFinite(Number(v)) && Number(v) >= 0 ? Number(v) : fallback);
 

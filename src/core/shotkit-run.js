@@ -1,8 +1,7 @@
 // demo / store のための、シナリオの再生。runScenario は step の間に撮れないので、loadScenario で読んで、ここで 1 step ずつ CLI を呼ぶ。
 import path from 'node:path';
-import { spawn } from 'node:child_process';
 import { EXIT, GodraError } from './errors.js';
-import { packageRoot } from './paths.js';
+import { plain, runGodra } from './subproc.js';
 import { findProject } from './project.js';
 import { loadScenario, noExecEnv, noExecProblem, noExecStartArgs, stepLabel } from './scenario.js';
 
@@ -20,16 +19,7 @@ export function cli(argv, { cwd, timeoutMs = 300_000, noExec = false }) {
   const env = noExec ? noExecEnv({ ...process.env, NO_COLOR: '1' }) : { ...process.env, NO_COLOR: '1' };
   if (noExec && argv[0] === 'start') argv = ['start', ...noExecStartArgs(argv.slice(1))];
   delete env.GODRA_FORMAT;
-  return new Promise((resolve) => {
-    let out = '';
-    let err = '';
-    const child = spawn(process.execPath, [path.join(packageRoot(), 'bin', 'godra.js'), ...argv], { cwd, env, stdio: ['ignore', 'pipe', 'pipe'] });
-    const timer = setTimeout(() => child.kill('SIGKILL'), timeoutMs);
-    child.stdout.on('data', (d) => { out += d; });
-    child.stderr.on('data', (d) => { err += d; });
-    child.on('error', (e) => { clearTimeout(timer); resolve({ code: 1, out, err: e.message }); });
-    child.on('close', (code) => { clearTimeout(timer); resolve({ code: code ?? 1, out: out.trim(), err: err.trim() }); });
-  });
+  return runGodra(argv, { cwd, env, timeoutMs }).then((r) => ({ ...plain(r), code: r.code ?? 1 }));
 }
 
 export function stepError(step, index, r) {

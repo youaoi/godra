@@ -6,6 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { stateDir } from './paths.js';
+import { linkNoReplace, writeTemp as writeTempFile } from './fsutil.js';
 
 export const ID_FILE = 'egg-id';
 export const ID_FORMAT = /^[0-9a-f]{32}$/;
@@ -33,15 +34,8 @@ function inspect(file) {
   return { state: 'ok', id };
 }
 
-// 0600 の一時ファイルに書く（同じフォルダ。link / rename が同じファイルシステムの中で済むように）
-function writeTemp(file, id) {
-  const tmp = `${file}.tmp-${process.pid}-${crypto.randomBytes(4).toString('hex')}`;
-  try {
-    fs.writeFileSync(tmp, `${id}\n`, { mode: 0o600, flag: 'wx' });
-    if (posix) fs.chmodSync(tmp, 0o600); // umask に関係なく 0600
-  } catch (e) { fs.rmSync(tmp, { force: true }); throw e; }
-  return tmp;
-}
+// 0600 の一時ファイルに書く（同じフォルダ。link / rename が同じファイルシステムの中で済むように。umask に関係なく 0600）
+const writeTemp = (file, id) => writeTempFile(file, `${id}\n`, { mode: 0o600, chmod: true });
 
 // 戻り値: { id, created: bool, warnings: [文字列] }
 // 書けないとき（読み取り専用の状態フォルダなど）は、投げる。呼ぶ側が「広告できません」にする
@@ -55,11 +49,11 @@ export function loadOrCreateId({ file = idPath() } = {}) {
   try {
     if (first.state === 'missing') {
       // 無ければ作る。同時に 2 つ起動しても、先に作られた 1 つを両方が使う（link は、先にあれば EEXIST）
-      try { fs.linkSync(tmp, file); return { id, created: true, warnings }; } catch (e) {
-        if (e.code === 'EEXIST') {
-          const again = inspect(file);
-          if (again.state === 'ok') return { id: again.id, created: false, warnings };
-        } else if (!['EPERM', 'ENOSYS', 'ENOTSUP', 'EOPNOTSUPP', 'EXDEV', 'EMLINK'].includes(e.code)) throw e;
+      const linked = linkNoReplace(tmp, file);
+      if (linked === 'linked') return { id, created: true, warnings };
+      if (linked === 'exists') {
+        const again = inspect(file);
+        if (again.state === 'ok') return { id: again.id, created: false, warnings };
       }
     }
     fs.renameSync(tmp, file); // 既にあるものを置き換える（置き換え先がシンボリックリンクでも、リンクごと）

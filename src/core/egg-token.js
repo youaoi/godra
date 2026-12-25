@@ -8,6 +8,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { stateDir } from './paths.js';
+import { sleepSync } from './time.js';
+import { linkNoReplace, writeAtomic, writeTemp as writeTempFile } from './fsutil.js';
 
 export const TOKEN_FILE = 'egg-token';
 export const LEGACY_TOKEN_FILE = 'ios-token'; // 以前の名前。egg-token が無く、これだけがあるときは、起動時に egg-token へ引き継ぐ
@@ -15,7 +17,6 @@ export const SAVED_FORMAT = /^[0-9a-f]{64}$/; // 生成するもの（32 バイ�
 
 const posix = process.platform !== 'win32';
 const generate = () => crypto.randomBytes(32).toString('hex');
-const sleepSync = (ms) => { try { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms); } catch { /* 待てなければ、そのまま進める */ } };
 const octal = (mode) => (mode & 0o777).toString(8).padStart(4, '0');
 
 export const tokenPath = () => path.join(stateDir(), TOKEN_FILE);
@@ -37,24 +38,15 @@ function inspect(file) {
   return { state: 'ok', token };
 }
 
-// 0600 の一時ファイルに書いて返す（同じフォルダ。link / rename が、同じファイルシステムの中で済むように）
-function writeTemp(file, token) {
-  const tmp = `${file}.tmp-${process.pid}-${crypto.randomBytes(4).toString('hex')}`;
-  try {
-    fs.writeFileSync(tmp, `${token}\n`, { mode: 0o600, flag: 'wx' });
-    if (posix) fs.chmodSync(tmp, 0o600); // umask に関係なく 0600
-  } catch (e) { fs.rmSync(tmp, { force: true }); throw e; }
-  return tmp;
-}
+// 0600 の一時ファイルに書いて返す（同じフォルダ。link / rename が、同じファイルシステムの中で済むように。umask に関係なく 0600）
+const writeTemp = (file, token) => writeTempFile(file, `${token}\n`, { mode: 0o600, chmod: true });
 
 // 無ければ作る。先に作られていたら false（作った側のものを読む）
 function createExclusive(file, token) {
   const tmp = writeTemp(file, token);
   try {
-    try { fs.linkSync(tmp, file); return true; } catch (e) {
-      if (e.code === 'EEXIST') return false;
-      if (!['EPERM', 'ENOSYS', 'ENOTSUP', 'EOPNOTSUPP', 'EXDEV', 'EMLINK'].includes(e.code)) throw e;
-    }
+    const linked = linkNoReplace(tmp, file);
+    if (linked !== 'unsupported') return linked === 'linked';
     // ハードリンクが使えないファイルシステム: wx で排他的に作る（読む側は、空のファイルを少し待つ）
     let fd;
     try { fd = fs.openSync(file, 'wx', 0o600); } catch (e) { if (e.code === 'EEXIST') return false; throw e; }
@@ -65,8 +57,7 @@ function createExclusive(file, token) {
 
 // 既にあるものを置き換える（rename は、置き換え先がシンボリックリンクでも、リンクごと置き換える）
 function replace(file, token) {
-  const tmp = writeTemp(file, token);
-  try { fs.renameSync(tmp, file); } catch (e) { fs.rmSync(tmp, { force: true }); throw e; }
+  writeAtomic(file, `${token}\n`, { mode: 0o600, chmod: true });
 }
 
 // 作ったあとの権限を確かめる（chmod が効かないファイルシステムでは、緩いままになる）
@@ -91,9 +82,9 @@ function migrateLegacy(file, warnings) {
   if (!st.isFile()) return null;
   try { fs.lstatSync(file); return null; } catch (e) { if (e.code !== 'ENOENT') return null; }
   try {
-    try { fs.linkSync(legacy, file); } catch (e) {
-      if (e.code === 'EEXIST') return null; // 同時に起動した別の側が、先に引き継いだ
-      if (!['EPERM', 'ENOSYS', 'ENOTSUP', 'EOPNOTSUPP', 'EXDEV', 'EMLINK'].includes(e.code)) throw e;
+    const linked = linkNoReplace(legacy, file);
+    if (linked === 'exists') return null; // 同時に起動した別の側が、先に引き継いだ
+    if (linked === 'unsupported') {
       try { fs.lstatSync(file); return null; } catch { /* 無い */ }
       fs.renameSync(legacy, file);
       return { from: legacy, to: file };

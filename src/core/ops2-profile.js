@@ -5,20 +5,15 @@ import net from 'node:net';
 import path from 'node:path';
 import { EXIT, GodraError } from './errors.js';
 import { sq } from './shellquote.js';
+import { readJson, writeAtomic as atomic } from './fsutil.js';
 import { sessionDir } from './paths.js';
 import { decodeMessage, encodeVariant } from './testkit-debugger.js';
 
 export const profileDir = (id) => path.join(sessionDir(id), 'profile');
 
-export function writeAtomic(file, text) {
-  const tmp = `${file}.${process.pid}.tmp`;
-  fs.writeFileSync(tmp, text, { mode: 0o600 });
-  fs.renameSync(tmp, file);
-}
+export const writeAtomic = (file, text) => atomic(file, text, { mode: 0o600 });
 
-export function readJson(file) {
-  try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return null; }
-}
+export { readJson }; // 互換のための再エクスポート（本体は fsutil.js）
 
 const MAIN_THREAD = 1;
 const MAX_FUNCTIONS = 16384;

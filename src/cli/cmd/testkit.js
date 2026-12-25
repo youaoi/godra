@@ -6,7 +6,7 @@ import { spawn } from 'node:child_process';
 import { parse, target, parseDuration } from '../main.js';
 import { EXIT, GodraError } from '../../core/errors.js';
 import { intOf, setting } from '../../core/config.js';
-import { packageRoot, sessionDir, stateDir } from '../../core/paths.js';
+import { sessionDir, stateDir } from '../../core/paths.js';
 import { findProject } from '../../core/project.js';
 import { findGodot } from '../../core/godot.js';
 import { isAlive, readSession, reapStale } from '../../core/session.js';
@@ -23,6 +23,7 @@ import { collectFile, collectSession, crashesText, logFiles, splitExitWarnings }
 import { redactEntries } from '../../core/redact.js';
 import { minimize } from '../../core/testkit-minimize.js';
 import { amber, emerald } from '../format.js';
+import { godraBin, runGodra as runGodraRaw, plain } from '../../core/subproc.js';
 
 export const help = [
   '  unit [--framework gut|gdunit4|auto] [--dir res://test] [--junit out.xml] [--tap] [--timeout 10m] [--artifacts <dir>] [--godot <path>] [--import auto|always|never] [-- ランナーへの引数]',
@@ -40,7 +41,7 @@ export const help = [
 // ゲーム側の拡張（testkit_events）が、セッションのフォルダを知るため。supervisor と Godot に引き継がれる
 process.env.GODRA_TESTKIT_STATE = path.resolve(stateDir());
 
-const BIN = () => path.join(packageRoot(), 'bin', 'godra.js');
+const BIN = godraBin;
 const usage = (message, hint) => new GodraError('USAGE', message, { exit: EXIT.USAGE, hint });
 const wantJsonOf = (values) => !!values.json || process.env.GODRA_FORMAT === 'json';
 
@@ -158,15 +159,7 @@ function reportOf(p, values) {
   return { data: { ...report, startedAt: meta.startedAt, warnings }, text: [reportText(report, { all: !!values.all }), ...warnings.map((w) => `warning: ${w}`)].join('\n') };
 }
 
-const runGodra = (argv, env) => new Promise((resolve) => {
-  let out = '';
-  let err = '';
-  const child = spawn(process.execPath, [BIN(), ...argv], { env, stdio: ['ignore', 'pipe', 'pipe'] });
-  child.stdout.on('data', (d) => { out += d; });
-  child.stderr.on('data', (d) => { err += d; });
-  child.on('error', (e) => resolve({ code: 1, out, err: e.message }));
-  child.on('close', (code) => resolve({ code, out: out.trim(), err: err.trim() }));
-});
+const runGodra = async (argv, env) => plain(await runGodraRaw(argv, { env }));
 
 async function coverageStart(args) {
   // --godot は差し替えるので抜き出し、ほかは godra start にそのまま渡す

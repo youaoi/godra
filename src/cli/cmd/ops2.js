@@ -6,7 +6,7 @@ import { parse, target, liveSession, parseDuration, short } from '../main.js';
 import { amber, blue, emerald } from '../format.js';
 import { EXIT, GodraError } from '../../core/errors.js';
 import { ctlRequest } from '../../core/ctl.js';
-import { packageRoot, sessionDir } from '../../core/paths.js';
+import { sessionDir } from '../../core/paths.js';
 import { findGodot } from '../../core/godot.js';
 import { findProject } from '../../core/project.js';
 import { isAlive, readSession, reapStale } from '../../core/session.js';
@@ -18,6 +18,7 @@ import { RANK, entryText, filterEntries, loadEntries, parseRange } from '../../c
 import { collect } from '../../core/ops2-bundle.js';
 import { zip } from '../../core/ops2-zip.js';
 import { prune } from '../../core/ops2-prune.js';
+import { godraBin, runGodra as runGodraRaw, plain } from '../../core/subproc.js';
 
 export const help = [
   '  profile launch [start の引数…] | start | stop | run <時間> | report [--top 20] [--sort self|total|calls]',
@@ -49,15 +50,7 @@ const attached = (p) => {
   return !!(c?.pid && isAlive(c.pid) && readJson(p.state)?.connected);
 };
 
-const runGodra = (argv) => new Promise((resolve) => {
-  let out = '';
-  let err = '';
-  const child = spawn(process.execPath, [path.join(packageRoot(), 'bin', 'godra.js'), ...argv], { stdio: ['ignore', 'pipe', 'pipe'] });
-  child.stdout.on('data', (d) => { out += d; });
-  child.stderr.on('data', (d) => { err += d; });
-  child.on('error', (e) => resolve({ code: 1, out, err: e.message }));
-  child.on('close', (code) => resolve({ code, out: out.trim(), err: err.trim() }));
-});
+const runGodra = async (argv) => plain(await runGodraRaw(argv));
 
 async function launch(args) {
   const sep = args.indexOf('--');
@@ -80,7 +73,7 @@ async function launch(args) {
   if (old?.pid && isAlive(old.pid)) { try { process.kill(old.pid, 'SIGTERM'); } catch { /* 終わった */ } }
   fs.mkdirSync(p.dir, { recursive: true, mode: 0o700 });
   for (const f of [p.collector, p.state, p.control, p.result, p.report]) fs.rmSync(f, { force: true });
-  const collector = spawn(process.execPath, [path.join(packageRoot(), 'bin', 'godra.js'), 'profile', '__collect', p.dir], { detached: true, stdio: 'ignore' });
+  const collector = spawn(process.execPath, [godraBin(), 'profile', '__collect', p.dir], { detached: true, stdio: 'ignore' });
   collector.unref();
   const deadline = Date.now() + 10_000;
   while (!readJson(p.collector)) {

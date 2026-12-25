@@ -1,7 +1,6 @@
 // godra debug start / break / continue / stepover / stepin / stepout / locals / reload（docs/features/debug.md）
 import fs from 'node:fs';
 import path from 'node:path';
-import { spawn } from 'node:child_process';
 import { parse, target, liveSession, parseDuration } from '../main.js';
 import { EXIT, GodraError } from '../../core/errors.js';
 import { ctlRequest } from '../../core/ctl.js';
@@ -12,9 +11,10 @@ import { packageRoot } from '../../core/paths.js';
 import { isAlive, listSessions, readSession } from '../../core/session.js';
 import { listFiles } from '../../core/testkit-coverage.js';
 import { hubFile, readJson, serveHub } from '../../core/debug-hub.js';
-import { BIN, launchHub, prepareLaunch } from '../../core/debug-launch.js';
+import { launchHub, prepareLaunch } from '../../core/debug-launch.js';
 import { varsText } from '../../core/debug-dump.js';
 import { amber, blue, emerald } from '../format.js';
+import { runGodra as runGodraRaw, plain } from '../../core/subproc.js';
 
 export const help = [
   '  debug start [--break <res://x.gd:行>]... [--break-on-error] [--max-pause 10m] [start の引数…]   デバッガをつないで起動する（break 以下と、エラー時の停止に必要。動いているものには足せない）',
@@ -88,13 +88,7 @@ const outcomeText = (proj, r, running) => (r.paused ? stopText(proj, r.stop) : r
 
 // ---------------------------------------------------------------- debug start
 
-const runGodra = (argv) => new Promise((resolve) => {
-  const out = { stdout: '', stderr: '' };
-  const child = spawn(process.execPath, [BIN(), ...argv], { stdio: ['ignore', 'pipe', 'pipe'] });
-  for (const k of ['stdout', 'stderr']) child[k].on('data', (d) => { out[k] += d; });
-  child.on('error', (e) => resolve({ code: 1, stdout: '', stderr: e.message }));
-  child.on('close', (code) => resolve({ code, stdout: out.stdout.trim(), stderr: out.stderr.trim() }));
-});
+const runGodra = async (argv) => { const r = plain(await runGodraRaw(argv)); return { code: r.code, stdout: r.out, stderr: r.err }; };
 
 // デバッグ用の引数を抜き出し、残りは godra start にそのまま渡す
 function splitStartArgs(args) {

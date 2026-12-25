@@ -5,6 +5,7 @@ import path from 'node:path';
 import { EXIT, GodraError } from './errors.js';
 import { eggCall } from './egg-call.js';
 import { checkName } from './egg-pack.js';
+import { writeFileExclusive } from './fsutil.js';
 
 const asName = (x) => (typeof x === 'string' ? x : x && typeof x === 'object' && typeof x.name === 'string' ? x.name : JSON.stringify(x));
 const list = (v) => (Array.isArray(v) ? v : []);
@@ -62,7 +63,7 @@ export async function scenarioPull(session, name, { out, force = false, timeoutM
   }
   const file = path.resolve(out);
   try {
-    fs.writeFileSync(file, r.endsWith('\n') ? r : `${r}\n`, { flag: force ? 'w' : 'wx' }); // 文字列をそのまま書く（0600 にはしない。既存は、--force なしで上書きしない）
+    writeFileExclusive(file, r.endsWith('\n') ? r : `${r}\n`, { force }); // 文字列をそのまま書く（0600 にはしない。既存は、--force なしで上書きしない）
   } catch (e) {
     if (e.code === 'EEXIST') throw new GodraError('EXISTS', `${out} は既にあります`, { exit: EXIT.CONFLICT, hint: '--force で上書きします' });
     throw new GodraError('WRITE_FAILED', `${out} に書けませんでした（${e.code ?? e.message}）`, { exit: EXIT.GAME });
