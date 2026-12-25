@@ -3,7 +3,7 @@
 iPhone の Godot が **Mac へ逆接続してくる**のを待ち受けるモードです。Godot は起動せず、WebSocket のサーバーだけを立てます。つながったあとは、ふつうのセッション（`godra ps` に出る、`-s` で指定できる、ctl ソケットがある）として、`state` / `exec` / `input` / `step` / `freeze` などが使えます。
 
 ```
-godra egg serve [--port 47600] [--host <addr>] [--token <T>] [--rotate-token] [--no-exec | --allow-exec] [--no-qr] [--show-uri] [--pair-file] [--json]
+godra egg serve [--port 47600] [--host <addr>] [--token <T>] [--rotate-token] [--no-exec | --allow-exec] [--no-qr] [--show-uri] [--pair-file] [--bonjour | --no-bonjour] [--lan] [--qr-host tailscale|lan|<addr>] [--json]
 ```
 
 前面で動きます。**Ctrl-C**、または別の端末から **`godra stop`**（プロジェクトの外で起動したときは `-s <id|名前>`）で止まります。
@@ -81,7 +81,111 @@ godra-egg://pair?host=%5Bfe80%3A%3A1%5D%3A47600&token=<トークン>      （IPv
 | `--host 100.x.y.z` | そのアドレス |
 | `--host 0.0.0.0` | このマシンのすべてのネットワーク。**警告を出します**（`ws://` は暗号化されません。同じネットワークの全員が接続を試せます） |
 
-127.0.0.1 と Tailscale 以外のアドレス（LAN のアドレスなど）にも、同じ種類の警告を出します。Tailscale の中は WireGuard で暗号化されます。ポートの既定は **47600** です。使用中なら、使用中のポート番号を含むエラー（`PORT_IN_USE`、終了コード 7）で止まります（`--port 0` で空いているポートを使います）。
+127.0.0.1 と Tailscale 以外のアドレス（LAN のアドレスなど）にも、同じ種類の警告を出します。
+
+### 複数のアドレスで待ち受ける（`--lan` / `--host a,b`）
+
+**既定は 1 つだけ**（Tailscale のアドレス。無ければ `127.0.0.1`）です。LAN のアドレスでは、**明示したときだけ**待ち受けます。LAN の `ws://` は暗号化されず、同じ Wi-Fi の盗聴でトークンが見えうるためです（Tailscale は WireGuard で暗号化されます）。
+
+| 指定 | 待ち受け |
+|---|---|
+| `--lan`（`GODRA_EGG_LAN=1`、`config.json` の `egg.lan`） | 既定（Tailscale。無ければ 127.0.0.1 ではなく、LAN だけ）に、**LAN のアドレスを 1 つ足す**。プライベート IPv4（`10.x` / `172.16〜31.x` / `192.168.x`）のうち、複数あれば、既定の経路（外向きの通信が使うもの）の 1 つ。見つからなければ `USAGE` |
+| `--host a,b`（カンマ区切り、4 つまで） | 指定した複数のアドレスすべて（例: `--host 100.101.102.103,192.168.0.5`）。`--lan` と併せると、LAN を足す |
+
+- **同じポート**で、アドレスごとに待ち受けます（`--port 0` なら、最初のアドレスで決まった空きのポートを、残りも使います）。
+- **認証前の接続の枠（相手ごと 4 本・全体 16 本）、4KB の上限、5 秒の `hello`、認証の失敗の回数制限、トークンの検査、接続の置き換え、ping は、すべてのアドレスで共有**します（アドレスごとの別の枠にはしません。同じ相手が 2 つのアドレスにつないでも、枠は合算です）。
+- `--lan` で足した LAN には、起動時に 1 行の注意を出します（「LAN の接続は暗号化されません。信頼できる Wi-Fi でだけ使ってください」）。`godra.toml` からは変えられません（`egg.lan` は、このマシン全体の設定です）。
+- 表示と `--json` の結果: `listen: [{ host, port, kind }]`（`kind` は `tailscale` / `lan` / `loopback` / `any` / `other`）。先頭は QR に入るアドレスで、`host` / `url`（従来の単数）も、これと同じです。
+
+#### QR / `.godraegg` のアドレス（`--qr-host`）
+
+ペアリング URI の `host=` は **1 つだけ**です（Egg が 1 つしか読まないため、URI の形は変えません）。既定は **Tailscale のアドレス**、無ければ LAN（LAN だけで待ち受けているときは LAN）、無ければ先頭です。`--qr-host tailscale|lan|<待ち受けているアドレス>` で選べます（待ち受けていないものは `USAGE`）。`egg pair --file` にも同じ `--qr-host` があります。
+
+#### `egg push` の配信先
+
+待ち受けが複数あるとき、`egg push` の一時 HTTP サーバーは、**端末が実際につないできた経路のアドレス**（接続の、こちら側のアドレス。session の `via`）で配ります。Tailscale でつないでいる端末には Tailscale のアドレスの URL、LAN でつないでいる端末には LAN の URL です。取れなければ、先頭のアドレスです。Tailscale の中は WireGuard で暗号化されます。ポートの既定は **47600** です。使用中なら、使用中のポート番号を含むエラー（`PORT_IN_USE`、終了コード 7）で止まります（`--port 0` で空いているポートを使います）。
+
+## Bonjour（同じ LAN で Mac を見つけてもらう）
+
+`egg serve` が動いている間だけ、同じ LAN の iPhone（Egg）が Mac を見つけられるよう、Bonjour（mDNS）で **`_godra-egg._tcp`**（ローカルドメイン、ポートは待ち受けのポート）を広告します。QR や手入力の代わりに、Egg が一覧から選べます。
+
+### 広告する内容
+
+サービス名は **`godra-<名前>`**（同じ名前が LAN にあれば、macOS が `(2)` のように自動で数字を付けます）。TXT レコードは次の 3 つだけです。
+
+| キー | 値 |
+|---|---|
+| `v` | `1`（形式の版） |
+| `id` | この Mac の固定の ID。32 文字の小文字の hex（Egg が受け付ける「8〜64 文字の英数字とハイフン」に収まります） |
+| `name` | 表示用の名前。`os.hostname()` から、`.local` と制御文字を除き、63 バイト以内にしたもの |
+
+- **トークンは入れません**（TXT は LAN の誰にでも読めます）。つなぐには、これまでどおり、QR / `.godraegg` / 手入力でトークンを渡します。
+- **`id`** は、初回に乱数 16 バイトを hex にして `<GODRA_HOME>/egg-id` に **0600** で原子的に保存し、以降は同じ値を使います（秘密ではありません。Egg が「前に見た Mac」を見分けるためのものです）。壊れている・形が違う・他のユーザーが書き換えられる権限・シンボリックリンクのときは、警告を 1 行出して作り直します（Egg からは別の Mac に見えます）。
+- 広告を始めるまでは、`egg-id` を作りません（広告しないときは、作りません）。
+
+### 広告するかどうか
+
+既定は安全側です。**待ち受けアドレスが LAN のアドレス**（プライベート IPv4: `10.0.0.0/8`・`172.16.0.0/12`・`192.168.0.0/16`、リンクローカル `169.254.0.0/16` / `fe80::/10`、IPv6 の `fc00::/7`）**か `0.0.0.0`（`::` も同じ全アドレス）のときだけ**広告します。
+
+| 待ち受け | 既定 |
+|---|---|
+| LAN のアドレス・`0.0.0.0` / `::`（複数で待ち受けているときは、**1 つでも**LAN があれば） | 広告する |
+| `127.x`（ループバック） | 広告しない（mDNS は届かない）。「同じ Wi-Fi でつなぐなら `--lan`（または `--host <LAN のアドレス>`）」と 1 行出す |
+| Tailscale（`100.64.0.0/10`） | 広告しない。「Tailscale では Bonjour は使えません。同じ Wi-Fi でつなぐなら `--lan`（または `--host <LAN のアドレス>`）」と 1 行出す |
+| それ以外（公開アドレス・ホスト名） | 広告しない（`--bonjour` で出せる） |
+
+| 指定 | 動き |
+|---|---|
+| `--no-bonjour` | 常に広告しない |
+| `--bonjour` | アドレスに関係なく広告する（検証用）。届かないアドレス（127.x / Tailscale など）には、「届きません」の注意を出す |
+| 環境変数 `GODRA_EGG_BONJOUR=1` / `0` | 同じ（`1` は `--bonjour`、`0` は `--no-bonjour`）。**フラグが優先**。読めない値は、起動前に `USAGE` |
+
+`godra.toml` と `config.json` からは変えられません（リポジトリに入るファイルで、LAN への広告を変えさせないためです）。`--bonjour` と `--no-bonjour` はいっしょに使えません。
+
+### 仕組みと、止まり方
+
+新しい依存は足さず、OS の道具を子プロセスとして動かします。
+
+| OS | コマンド |
+|---|---|
+| macOS | `dns-sd -R "godra-<名前>" _godra-egg._tcp local <ポート> v=1 id=<id> name=<名前>` |
+| Linux | `avahi-publish-service "godra-<名前>" _godra-egg._tcp <ポート> v=1 id=<id> name=<名前>`（無ければ「広告できません（… が見つかりません）」を 1 行出して続ける） |
+| Windows | 広告しない（1 行出す） |
+
+- 引数は**シェルを通さず**、配列のまま `spawn` に渡します。名前に `"` `;` `$()` などが入っても、コマンドとして読まれません。
+- 広告は、**待ち受けが始まってから**始めます。広告に失敗しても（コマンドが無い・すぐ落ちる・ID を保存できない）、**`serve` は止めません**。理由は、画面の `Bonjour:` の行と、`--json` の `bonjour.reason` に出ます。
+- 子の `dns-sd` が途中で終わったら、**1 回だけ**やり直し、だめなら 1 行出して諦めます（`serve` は続きます）。
+- **`serve` が終わるときは、子も必ず止めます**: Ctrl-C（SIGINT）・SIGTERM・SIGHUP・`godra stop`・supervisor が落ちたとき（前面のプロセスが、supervisor の終了を見て止めます）。止める合図を受けた時点で SIGTERM を送り、終わるのを待ち（2 秒で SIGKILL）、`process` の終了処理でも、念のため止めます。前面の `godra egg serve` 自体を `kill -9` で殺した場合だけは、OS が子を止めないので、`dns-sd` が残ることがあります（`dns-sd` は、その `godra egg serve` の子として `ps` に出ます）。
+
+### 画面と `--json`
+
+```
+  Bonjour: 広告中（godra-MacBook-Pro。_godra-egg._tcp、ポート 47600）
+  Bonjour: Tailscale では Bonjour は使えません。同じ Wi-Fi でつなぐなら `--lan`（または `--host <LAN のアドレス>`）
+```
+
+`--json` の結果には `bonjour` が入ります（トークンは入りません）。
+
+```json
+{ "advertised": true, "name": "godra-MacBook-Pro", "id": "fb74ceaa0973b8332565f8a3a9ae5bb1", "displayName": "MacBook-Pro", "service": "_godra-egg._tcp" }
+{ "advertised": false, "name": null, "id": null, "reason": "Tailscale では Bonjour は使えません。…" }
+```
+
+`name` は広告するサービス名（`godra-…`）、`displayName` は TXT の `name` です。
+
+### 注意（見えるもの）
+
+- 広告すると、**同じ LAN の誰にでも**、Mac の**ホスト名**（`name`。mDNS の仕組みで、`<ホスト名>.local` も見えます）・待ち受けのポート・`id` が見えます。トークンは見えませんが、「ここで godra が待ち受けている」ことは分かります。カフェなどの共有の Wi-Fi では、`--no-bonjour` を付けてください。
+- 認証前の接続の制限（4KB・5 秒・相手ごとの上限）と、認証の失敗の制限は、Bonjour で見つけた接続にも、そのまま効きます。
+
+### 確かめ方（macOS）
+
+```
+dns-sd -B _godra-egg._tcp local                      # 一覧（Add / Rmv）
+dns-sd -L "godra-<名前>" _godra-egg._tcp local       # ポートと TXT（v / id / name）
+```
+
+どちらも終わらないので、Ctrl-C で止めてください。`egg serve` を止めると、一覧から消えます（`Rmv`）。
 
 ## トークン
 
@@ -251,6 +355,7 @@ godra egg serve: 認証に失敗した接続がありました（相手: 100.101
 ## セッション
 
 - プロジェクト（`project.godot` のある場所）の中で起動すると、そのプロジェクトのセッションになります。`godra state` などを `-s` なしで使えます。同じプロジェクトで `godra start` したセッションが動いているときは、`ALREADY_RUNNING`（終了コード 7）です。
+- セッションの `listen`（`{ host, port }`）は、**先頭のアドレス**（従来と同じ形）で、`listeners`（`[{ host, port, kind }]`）が全部です。つながっている間は `via`（端末がつないできた、こちら側のアドレス）も入ります。
 - プロジェクトの外では、ポートで決まる別のセッション（名前は `egg-<ポート>`）になります。`-s <id|名前>` で指定してください。
 - `godra ps` の `mode` は `egg` です。
 
@@ -351,7 +456,7 @@ QR の代わりに、ペアリング情報を**ファイルで iPhone に送る*
 
 ```
 godra egg serve --pair-file     # 待ち受けと同時に作る。止める（Ctrl-C / godra stop / SIGTERM）と消える
-godra egg pair --file [--out <フォルダ>] [--force] [--host <addr>] [--port N]   # 保存済みのトークンで、ファイルだけ作る
+godra egg pair --file [--out <フォルダ>] [--force] [--host <addr> | --qr-host tailscale|lan|<addr>] [--port N]   # 保存済みのトークンで、ファイルだけ作る
 ```
 
 - どちらも、`0700` の一時フォルダ（`mkdtemp`）の中に `0600` で作ります。**画面と `--json` には、パスだけを出します**（中身もトークンも出しません。ログにも残しません）。`egg serve --json` の結果には `pairFile`（パス）が入ります。
