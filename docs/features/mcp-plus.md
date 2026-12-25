@@ -11,7 +11,7 @@ CLI の動きは変わりません（exec のサンドボックスは、MCP か�
 
 | 段階 | できること |
 |---|---|
-| `read` | 見るだけ。`state` `find` `ui` `why` `logs` `shot` `diff` `perf` `watch` など。ゲームの起動・停止・時間の操作・入力はできません |
+| `read` | 見るだけ。`state` `find` `ui` `why` `logs` `shot` `crop` `color` `annotate` `diff` `perf` `sessions` `limits` `crashes` など。ゲームの起動・停止・時間の操作・入力、ゲームの中にフックを置くこと、状態のファイルを書くことはできません |
 | `input`（**既定**） | `read` ＋ 起動・停止、時間の操作、入力、シナリオの実行と保存。**任意コードは実行できません**（MCP から起動したゲームは `--no-exec`） |
 | `exec` | `input` ＋ 任意の GDScript（`godra_exec`、`call`、`emit`、`step` の `until` など） |
 
@@ -30,6 +30,7 @@ CLI の動きは変わりません（exec のサンドボックスは、MCP か�
 
 - ほかのドキュメントで「`GODRA_MCP_ALLOW_EXEC=1` のときだけ」と書いているものは、`exec` の権限（`GODRA_MCP_PERMISSION=exec` でも同じ）が要る、という意味です。
 - tool 単位だけでなく、**引数・値の単位**でも効きます。たとえば `read` では、`godra_shot` は使えますが `update`（基準画像の上書き）と `diffOut` は使えず、`godra_snapshot` は `save` `ls` `show` だけで `rm` と `force` は使えません。`godra_expect` の `timeout` / `frames` も、凍結中のゲームを進めるので `input` からです。
+- **見るだけのアクションと、変えるアクションを分けています**（0.2.x の修正）。`godra_watch` は `list` / `log`、`godra_signals` は `list` / `log`、`godra_loads` は `log`、`godra_userdir` は `diff`、`godra_annotate` は `wireframe` なしだけが `read` で使えます。ゲームの中にフックを置く・外す・記録を消すもの（`watch` の `add` / `stop` / `clear`、`signals` の `on` / `stop` / `clear`、`loads` の `start` / `stop`）と、基準のファイルを書く `userdir` の `snapshot` は、`input` からです。**以前の `read` では使えていたので、`read` で運用している場合は、これらのアクションが「`input` の権限が必要です」になります**（`GODRA_MCP_PERMISSION=input` にすれば、これまでどおり）。反対に、`godra_sessions` `godra_limits` `godra_crashes` `godra_crop` `godra_color` `godra_annotate` は、純粋な読み取りなので、`read` で使えるようになりました。
 - 使えない tool・引数・値は、`tools/list` に出しません。それでも呼ばれたら、必要な段階を書いたエラーを返します（一覧の非表示に頼りません）。
 - **分類していない tool は `input` 扱い**です。あとから足した tool が、`read` で黙って使えることはありません。`read` で使わせたい tool は、定義に `perm: 'read'` と書きます（`src/core/mcpperm.js` の表に足しても同じ）。`gated: true` は、これまでどおり `exec` です。
 - これは「MCP クライアントに何を見せるか」の制限です。同じ PC でシェルを使えるエージェントは、`godra exec` を直接呼べます。シェルも閉じて初めて意味を持ちます。
@@ -69,11 +70,49 @@ CLI の動きは変わりません（exec のサンドボックスは、MCP か�
 2. **`SANDBOX_ALLOW` で許したメソッドの中身は制限できません。** そのメソッドがファイルに書けば、書かれます。
 3. **ゲームのスクリプトが、許可したメソッドと同じ名前のメソッドを上書きしていれば**（`get_children` など）、そちらが動きます。
 4. **ゲーム自身のコードは、いつもどおり動きます。** 入力を送れば、ゲームがセーブすることもあります。サンドボックスは「エージェントが書いた式」だけを対象にします。
-5. **MCP の外は守れません。** サンドボックスを使うセッションは、`--no-exec` なしで起動します（下の理由）。同じユーザーがシェルから `godra exec` を呼べば、制限なしで動きます。
+5. **MCP の外では、サンドボックスの許可リストは効きません。** 同じユーザーがシェルから ctl のソケットへ直接 `sandbox_eval` を送れば、`allow` を自由に付けられます（ただし、素の `godra exec` は、サンドボックスのセッションでも `--no-exec` で断られます。下）。
 
-5 の理由: supervisor は、`--no-exec` のセッションで `exec: true` のコマンドをすべて断ります。`sandbox_eval` も任意に近い入口なので、`exec: true`（断られる側・`exec.log` に残る側）に置きました。「素の exec は断り、サンドボックスだけ通す」セッションには、supervisor の変更が要ります（§8）。
+**サンドボックスのセッションは `--no-exec`、プラグインは読み込まない**（0.2.x の修正）。サンドボックスのとき、セッションを起動する tool（`godra_start` / `godra_debug_start` / `godra_coverage_start` / `godra_profile` の `launch` / `godra_worktree_new` / `godra_ab`、シナリオを動かす `godra_run` `godra_demo` `godra_store` `godra_determinism`）は、**すべて同じ関数（`src/mcp/helpers.js` の `noExecArgs`）で `--no-exec` を付けます**。以前は、`permission` が `exec` のままだと tool によって付く・付かないが割れていて、`godra_start` で起動したセッションは、プラグイン（`res://godra_plugins/*.gd`、`godra.toml` の `[plugins]`）を自動で読み込んでいました（`--no-exec` はプラグインの読み込みを止めます）。逆に `godra_debug_start` などで起動すると、`godra_exec` が `EXEC_DISABLED` になっていました。
+そのため `sandbox_eval` は、**`--no-exec` のセッションでも通ります**（`bridge/ext/sandbox.json` を `exec: false` にしました。許可リスト方式の式だけで、任意の GDScript ではないためです）。`exec: false` だと supervisor は `exec.log` に書かないので、**記録は MCP のサーバが、同じ形式（`sandbox_eval {"code":…,"allow":…}`）で `exec.log` に追記します**。
 
 **既定では無効**です。`exec` の権限自体が既定で無効で、`GODRA_MCP_ALLOW_EXEC=1` で文（`var x = …`）を動かしている利用者の互換を守るためです。
+
+### 1.4 ファイルを書くパスの検査（0.2.x の修正）
+
+`input` の権限でも、`out` などの引数でファイルを書く tool は多くあります（`godra_monkey` `godra_film` `godra_matrix` `godra_annotate` の `wireframe`、`godra_demo` `godra_store`、`godra_record`（`stop`）、`godra_shot` の `update` / `diffOut`、`godra_bundle`、`godra_run` / `godra_test` の `artifacts`、`godra_minimize`、`godra_worktree_new` の `path`）。以前は、プロジェクトの外の絶対パスや、既存のファイルの上に、そのまま書けました。たとえばエージェントがプロンプトインジェクションを受けると、`$GODRA_HOME/config.json`（設定）や `ios-token`、ホームの設定ファイルを壊せます。
+
+そこで、**ツールを呼ぶ共通の入口**（`src/mcp/server.js` の `execTool`）で、ファイルを書く引数を、tool ごとの表（`src/mcp/pathguard.js` の `WRITE_PROPS`）に沿って検査します。コアの関数（`src/core/*`）は変えていません。
+
+**書いてよい場所**（既定）:
+
+| 場所 | 補足 |
+|---|---|
+| プロジェクトの中 | ただし `.git/`、`project.godot`、`override.cfg`、`godra.toml` は除く（壊すと、プロジェクトやリポジトリの設定が変わるため） |
+| 一時フォルダ | `os.tmpdir()` と `/tmp` |
+| godra の成果物のフォルダ | `<状態フォルダ>/sessions/<id>/shots/` |
+| `GODRA_MCP_ALLOW_PATHS` で足した場所 | `:` 区切りのフォルダ（`config.json` の `mcp.allowPaths`） |
+
+- 比べるのは、**symlink を解決した実体のパス**です（まだ無いファイルは、いちばん近い親を解決して、残りを足します。先の無い symlink は、先のパスを辿ります）。プロジェクトの中に置いた、外を指す symlink では抜けられません。
+- **`GODRA_HOME`（状態フォルダ）の中は、成果物の `shots/` 以外、どの権限でも書けません**（設定・トークン・`exec.log`・スナップショット）。状態フォルダが一時フォルダの中にあっても同じです。
+- 範囲外は、理由と緩め方を書いた `USAGE` のエラー（exit 2）になります。**プロジェクトの中・一時フォルダへの書き出しは、これまでどおり**です（既存のファイルの上書きも。同じ `out` で撮り直すのは普通の使い方です）。
+- **`exec` の権限（サンドボックスなし）では、場所の検査をしません**。`exec` は、任意の GDScript を動かせて、`FileAccess` でどこにでも書けるので、ここで場所を絞っても境界にならず、不便なだけです。状態フォルダの保護だけは、どの権限でも効きます。サンドボックス（`GODRA_MCP_SANDBOX=1`）の `exec` は、任意の GDScript が無いので、`input` と同じ検査です。
+- **全面的に外す**には `GODRA_MCP_UNRESTRICTED_PATHS=1`（`mcp.unrestrictedPaths`）。状態フォルダの保護も外れます。どちらも、環境変数か `config.json` だけで、**リポジトリの `godra.toml` からは変えられません**。
+- `godra_shot`（`return: "both"`）が返す画像のパスと、ブリッジが返した `path` は、**自分が頼んだ一時ファイル、または成果物のフォルダの中のものだけ**を読みます（ブリッジの返事を信用して、任意のファイルを読まない）。
+- 限界: 検査から書き込みまでの間に、パスの先を差し替えられる競合は、防げません（同じユーザーで、並行して、そのパスを書き換えられる相手を、ここでは想定しません）。tool の `cwd` は任意の絶対パスなので、`cwd` をホームにして、その中を「プロジェクト」にすることは、検査では防げません（`cwd` にプロジェクトが無ければ、`project.godot` を探せず、プロジェクトの中の許可は無くなります）。
+
+### 1.5 シナリオを MCP から走らせるときの許可リスト（0.2.x の修正）
+
+`godra_run` / `godra_demo` / `godra_store` / `godra_determinism`（シナリオのファイルを渡せるもの）は、シナリオの中の各 step を、godra の CLI として呼びます。何も絞らないと、**MCP では `exec` 限定にしているコマンドが、シナリオ経由で呼べてしまいます**（`worktree rm --force`、`bundle --include-userdata --show-secrets`、`data export`、`crashes --show-secrets`、`userdir --diff --show-secrets`、`ios serve --host 0.0.0.0` など）。
+
+そこで、`exec` の権限が**無い**ときだけ、シナリオを読む `loadScenario` が、step のコマンドを許可リスト（`src/mcp/scenario-guard.js`）に照らします（MCP のサーバが、CLI を呼ぶときに `GODRA_SCENARIO_RESTRICT=1` を渡します。読むのは 1 回なので、検査したあとに、ファイルを差し替えることはできません）。
+
+- **使えるコマンド**: `start` `stop` `state` `find` `logs` `freeze` `thaw` `step` `input` `shot` `crop` `annotate` `color` `press` `type_into` `wait_for` `expect node` `marks` `ps` `ui` `why` `focus` `scenes` `timers` `perf` `physics` `audio` `watch` `signals` `loads` `userdir` `snapshot` `diff` `rng` `clock` `speed` `net` `leaks` `hang-check` `log-query` `textcheck` `label` `save` `restore` `rewind` `film` `matrix` `monkey` `bundle` `crashes` `gui` `doctor` `limits` `config` `debug` `break` `continue` `stepover` `stepin` `stepout` `locals` `profile` `coverage`（`start` / `report` / `stop`）。つまり、**MCP の `input` 以下で、同じ名前の tool として使えるコマンド**です。
+- **使えない引数**: `stop --all`、`step --until` / `--report`、`wait_for --expr`、`userdir --show-secrets`、`bundle --show-secrets` / `--include-userdata`、`crashes --show-secrets`、`start --data`（`isolated` 以外）。`expect` は `expect node` だけです。
+- **使えないコマンド**: 上にないもの全部（`exec` `call` `emit` `reload` `hook` `plugin` `unit` `test` `flaky` `minimize` `determinism` `node` `worktree` `data` `ios` `clean` `prune` `init` `mcp` `completion`）。
+- 出力先（`shot -o` / `--diff-out`、`shot --compare … --update` の基準画像、`crop` `annotate` `film` `matrix` `bundle` の `-o`、`monkey --out`）は、§1.4 と同じ検査を通ります（相対パスは、シナリオのあるフォルダが基準）。
+- 許可外は、`loadScenario` の `USAGE`（exit 2）で、**Godot を起動する前に**断ります。理由には、「`exec` の権限なら通る」と書きます。**CLI から直接 `godra run` するときは、これまでどおり制限しません**（利用者が自分で動かすので）。`GODRA_MCP_PERMISSION=exec`（サンドボックスなし）の MCP も、制限しません。
+- `--no-exec` の事前拒否（`godra run --no-exec` など）は、`exec` / `unit` / `--until` / `--report` に加えて、`call` / `emit` / `reload` / `hook <名前>` / `plugin call` / `expect <式>` / `wait_for --expr` も、始める前に断ります（以前は、Godot を起動して途中まで進めてから、supervisor に断られていました）。
+- `node add` / `rm` / `set` は、**CLI の `--no-exec` では通したまま**です（`bridge/ext/nodeedit.json` は `exec: false`）。ゲームの状態は変えますが、任意のコードではありません（ブリッジが、`script` の差し替え・`Object` / `Resource` / `Callable` の値・シーンの読み込みを断ります）。事実関係は監査の指摘のとおり（`--no-exec` の第 3 層は通る）ですが、仕様どおりなので、変えていません。**一方、MCP では `godra_node` が `exec` 限定（`gated`）なので、MCP から走らせるシナリオでは、`node` の step は使えません**。
 
 ## 2. 使い方の例
 
@@ -88,6 +127,8 @@ CLI の動きは変わりません（exec のサンドボックスは、MCP か�
 | `mcp.sandbox` / `GODRA_MCP_SANDBOX` | 無効 | `godra_exec` を、許可リスト方式の式だけにする |
 | `mcp.sandboxAllow` / `GODRA_MCP_SANDBOX_ALLOW` | （空） | サンドボックスで追加で許すメソッド（`<クラス>.<メソッド>` をカンマ区切り） |
 | `mcp.maxChars` / `GODRA_MCP_MAX_CHARS` | `24000` | 1 回の結果の上限の文字数（`0` で無制限） |
+| `mcp.allowPaths` / `GODRA_MCP_ALLOW_PATHS` | （空） | tool がファイルを書いてよい場所を足す（`:` 区切りのフォルダ。§1.4） |
+| `mcp.unrestrictedPaths` / `GODRA_MCP_UNRESTRICTED_PATHS` | 無効 | tool がファイルを書く場所の制限を、すべて外す（§1.4） |
 
 `godra config` でも、いまの値を見られます。
 
@@ -209,6 +250,6 @@ godra_state { "path": "/root/Main", "depth": 3, "output": "changes" } // 前回�
 
 ## 8. 未対応と、今後の変更案
 
-- **「素の exec は断り、サンドボックスの式だけ通す」セッション**: supervisor の変更が要ります。案: ext の manifest の `exec` に、`true` / `false` のほか `"sandbox"` を足し、`start --exec-policy off|sandbox|full`（`--no-exec` は `off` の別名）を持つ。`sandbox` のセッションは `exec: "sandbox"` のコマンドだけを通し、`exec.log` に残す。許可リスト（`allow`）も、要求からではなく、起動時のパラメータから渡す。これで §1.3 の残る穴の 5 を塞げます。`bridge.gd` の変更は要りません。
-- `godra_run` のシナリオは、`input` の権限でも、ファイルを書くコマンドなどを呼べます。信頼できないシナリオは実行しないでください（[scenario.md](scenario.md)）。
+- **「素の exec は断り、サンドボックスの式だけ通す」セッション**: いまは、`sandbox_eval` を `exec: false` にして、`--no-exec` のセッションで通しています（§1.3）。supervisor の変更が要る、より厳密な案: ext の manifest の `exec` に、`true` / `false` のほか `"sandbox"` を足し、`start --exec-policy off|sandbox|full`（`--no-exec` は `off` の別名）を持つ。`sandbox` のセッションは `exec: "sandbox"` のコマンドだけを通し、`exec.log` にも supervisor が残す。許可リスト（`allow`）も、要求からではなく、起動時のパラメータから渡す。これで、ソケットを直接叩く相手が `allow` を自由に付けられる穴を塞げます。
+- `godra_run` のシナリオは、`input` の権限では、許可リスト（§1.5）の範囲に限ります。それでも、許可したコマンドの範囲で、ゲームを動かします。信頼できないシナリオは実行しないでください（[scenario.md](scenario.md)）。
 - `Slider` の値やタブの指定、`structuredContent`（MCP 2025-06-18）、resources の変化の通知は、未対応です。

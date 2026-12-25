@@ -1,4 +1,4 @@
-import { str, num, bool, f, pos, allowExec } from '../helpers.js';
+import { str, num, bool, f, pos, noExecArgs } from '../helpers.js';
 
 const dims = {
   sizes: str('画面の大きさ（例 390x844,1024x768）'),
@@ -7,7 +7,7 @@ const dims = {
   safeArea: str('セーフエリアの余白 上,右,下,左（ピクセル）'),
 };
 const dimArgs = (a) => [...(a.sizes ? [f('sizes', a.sizes)] : []), ...(a.locales ? [f('locales', a.locales)] : []), ...(a.themes ? [f('themes', a.themes)] : []), ...(a.safeArea ? [f('safe-area', a.safeArea)] : [])];
-const noExec = () => (allowExec() ? [] : ['--no-exec']);
+const noExec = noExecArgs;
 
 export const tools = {
   godra_crop: {

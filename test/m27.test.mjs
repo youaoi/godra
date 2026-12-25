@@ -290,7 +290,7 @@ test('MCP godra_annotate の wireframe: SVG の path を返し、画像として
   const c = mcp();
   try {
     assert.notEqual((await c.call('godra_start', { frozen: true })).isError, true);
-    const svg = path.join(root, 'wire.svg');
+    const svg = path.join(MCP, 'wire.svg'); // プロジェクトの中（MCP のファイルを書く場所の検査: docs/features/mcp-plus.md §1.4）
     const r = await c.call('godra_annotate', { wireframe: svg });
     assert.notEqual(r.isError, true, r.content[0].text);
     assert.deepEqual(r.content.filter((x) => x.type === 'image'), []);

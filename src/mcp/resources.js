@@ -62,7 +62,8 @@ export async function readResource(uri) {
   if (u.host === 'sessions' && u.pathname.replace('/', '') === '') return [{ uri, mimeType: 'application/json', text: JSON.stringify(await cli(['ps'], uri), null, 2) }];
   const [id, kind, file, ...rest] = u.pathname.split('/').filter(Boolean).map(decodeURIComponent);
   if (u.host !== 'session' || !ID.test(id ?? '') || rest.length) throw notFound(uri);
-  const allowed = { log: ['n', 'since', 'errors'], tree: ['path', 'depth', 'max'], screenshot: ['maxWidth', 'node'], shots: [] }[kind];
+  const KINDS = { log: ['n', 'since', 'errors'], tree: ['path', 'depth', 'max'], screenshot: ['maxWidth', 'node'], shots: [] };
+  const allowed = Object.hasOwn(KINDS, kind) ? KINDS[kind] : undefined; // toString などの継承したキーを、種類として扱わない
   if (!allowed || (kind === 'shots') !== (file !== undefined)) throw notFound(uri);
   for (const k of u.searchParams.keys()) if (!allowed.includes(k)) throw fail(`未知のパラメータ: ${k}（使えるのは ${allowed.join(', ') || 'なし'}）`);
   const q = (k, d) => u.searchParams.get(k) ?? d;

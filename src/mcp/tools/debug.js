@@ -1,4 +1,4 @@
-import { str, num, bool, f, pos, allowExec } from '../helpers.js';
+import { str, num, bool, f, pos, noExecArgs } from '../helpers.js';
 
 const list = (description) => ({ type: 'array', items: 'string', description });
 const timeout = str('次の行に届くのを待つ時間（例 5s）');
@@ -8,7 +8,7 @@ export const tools = {
   godra_debug_start: {
     description: 'デバッガをつないで Godot を起動する（ブレークポイント・ステップ実行・エラー時の停止に必要。動いているゲームには後から足せないので restart する）',
     props: { breakpoints: list('止める場所（res://x.gd:行）'), breakOnError: bool('スクリプトエラーで止めて、状態を保存する（godra_crashes で読む）'), scene: str('res://… のシーン'), frozen: bool('凍結して起動'), restart: bool('起動中なら再起動') },
-    argv: (a) => ['debug', 'start', ...(a.breakpoints ?? []).map((b) => f('break', b)), ...(a.breakOnError ? ['--break-on-error'] : []), ...(a.scene ? [f('scene', a.scene)] : []), ...(a.frozen ? ['--frozen'] : []), ...(a.restart ? ['--restart'] : []), ...(allowExec() ? [] : ['--no-exec'])],
+    argv: (a) => ['debug', 'start', ...(a.breakpoints ?? []).map((b) => f('break', b)), ...(a.breakOnError ? ['--break-on-error'] : []), ...(a.scene ? [f('scene', a.scene)] : []), ...(a.frozen ? ['--frozen'] : []), ...(a.restart ? ['--restart'] : []), ...noExecArgs()],
   },
   godra_break: {
     description: 'ブレークポイントを置く・外す・一覧する。引数なしは一覧。godra_debug_start で起動したセッションだけ',

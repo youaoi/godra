@@ -1,7 +1,7 @@
-import { str, bool, f, pos, allowExec } from '../helpers.js';
+import { str, bool, f, pos, noExecArgs } from '../helpers.js';
 
 const strs = (description) => ({ type: 'array', items: 'string', description });
-const noExec = () => (allowExec() ? [] : ['--no-exec']);
+const noExec = noExecArgs;
 
 export const tools = {
   godra_sessions: {

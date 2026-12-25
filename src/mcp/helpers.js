@@ -18,6 +18,10 @@ export const cwd = str('Godot プロジェクト（または worktree）のフ�
 // 任意コードの実行は既定で無効。GODRA_MCP_PERMISSION=exec か GODRA_MCP_ALLOW_EXEC=1（config.json でも）で、利用者が明示する。
 // サンドボックス中は false（任意の GDScript は動かせない）。
 export const allowExec = () => rawExec();
+// セッションを起動する tool（start / debug start / profile launch / coverage start / worktree new / ab / determinism …）が付ける --no-exec。
+// 判定はここの 1 か所だけにする。サンドボックス（GODRA_MCP_SANDBOX）のときも付ける: permission() は exec のままでも、任意の GDScript は許さず、
+// プラグイン（res://godra_plugins/*.gd、godra.toml の [plugins]）の自動読み込みも、--no-exec が止める。サンドボックスの式（sandbox_eval）は、--no-exec のセッションでも通る
+export const noExecArgs = () => (rawExec() ? [] : ['--no-exec']);
 
 // tool の argv（オプションの文字列と pos()）→ CLI に渡す引数。'--' は、位置引数が '-' で始まるときに必要になる
 export function flatArgv(argv, extra = []) {
@@ -29,7 +33,12 @@ export function flatArgv(argv, extra = []) {
 
 // シナリオの途中の step に start があると、run の --no-exec が効かない（step の start に、--no-exec は足されない）。
 // 任意コードを許していないときは、start の既定そのものを --no-exec にして、すり抜けを防ぐ
-const envFor = (cmd) => (cmd === 'run' && !rawExec() ? { ...process.env, GODRA_NO_EXEC: '1' } : process.env);
+// あわせて、MCP から走らせるシナリオ（run / demo / store / determinism）は、step のコマンドを許可リストに絞る（scenario-guard.js）
+const SCENARIO_CMDS = ['run', 'demo', 'store', 'determinism'];
+const envFor = (cmd) => {
+  if (rawExec()) return process.env;
+  return { ...process.env, ...(cmd === 'run' ? { GODRA_NO_EXEC: '1' } : {}), ...(SCENARIO_CMDS.includes(cmd) ? { GODRA_SCENARIO_RESTRICT: '1' } : {}) };
+};
 
 // CLI を --json で 1 回呼ぶ。失敗しても投げず、{ ok, code, result | error: { code, message, hint } } を返す
 export function runCli(argv, { cwd: dir, stdin } = {}) {

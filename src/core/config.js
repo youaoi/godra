@@ -35,6 +35,8 @@ export const SETTINGS = {
   'mcp.sandboxAllow': { env: 'GODRA_MCP_SANDBOX_ALLOW', type: 'string', default: '', doc: 'サンドボックスで追加で許すメソッド（カンマ区切りの <クラス>.<メソッド>）' },
   'mcp.maxChars': { env: 'GODRA_MCP_MAX_CHARS', type: 'string', default: '24000', doc: 'MCP の 1 回の結果の上限の文字数（0 で無制限。続きは godra_more）' },
   'mcp.allowRelativeCwd': { env: 'GODRA_MCP_ALLOW_RELATIVE_CWD', type: 'bool', default: false, doc: 'MCP の cwd に相対パスを許す（MCP サーバの cwd 基準）' },
+  'mcp.allowPaths': { env: 'GODRA_MCP_ALLOW_PATHS', type: 'string', default: '', doc: 'MCP の tool がファイルを書いてよい場所を足す（: 区切りのフォルダ）。既定は、プロジェクトの中・一時フォルダ・godra の成果物のフォルダだけ' },
+  'mcp.unrestrictedPaths': { env: 'GODRA_MCP_UNRESTRICTED_PATHS', type: 'bool', default: false, doc: 'MCP の tool がファイルを書く場所の制限を、すべて外す（godra の設定とトークンのファイルも守らなくなる）' },
   'start.scene': { env: 'GODRA_SCENE', type: 'string', default: '', doc: 'start --scene の既定（空ならプロジェクトのメインシーン）', project: true },
   'start.rngSeed': { env: 'GODRA_RNG_SEED', type: 'number', default: '', doc: 'start --rng-seed の既定（乱数の種）', project: true },
   'start.resolution': { env: 'GODRA_RESOLUTION', type: 'string', default: '', doc: 'start --resolution の既定（幅x高さ。--gui のとき）', project: true },

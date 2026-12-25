@@ -1,4 +1,4 @@
-import { str, num, bool, f, pos, allowExec } from '../helpers.js';
+import { str, num, bool, f, pos, noExecArgs } from '../helpers.js';
 
 const list = (description) => ({ type: 'array', items: 'string', description });
 
@@ -18,7 +18,7 @@ export const tools = {
   godra_coverage_start: {
     description: 'カバレッジを記録する状態で Godot を起動する（起動中なら restart）。そのあと普段どおり操作して、godra_coverage_report で読む',
     props: { scene: str('res://… のシーン'), frozen: bool('凍結して起動'), restart: bool('起動中なら再起動') },
-    argv: (a) => ['coverage', 'start', ...(a.scene ? [f('scene', a.scene)] : []), ...(a.frozen ? ['--frozen'] : []), ...(a.restart ? ['--restart'] : []), ...(allowExec() ? [] : ['--no-exec'])],
+    argv: (a) => ['coverage', 'start', ...(a.scene ? [f('scene', a.scene)] : []), ...(a.frozen ? ['--frozen'] : []), ...(a.restart ? ['--restart'] : []), ...noExecArgs()],
   },
   godra_coverage_report: {
     description: '通ったシーン・スクリプト・関数（呼び出し回数）を返す。行単位は未対応。stop: true なら Godot を止めて確定する',

@@ -6,6 +6,7 @@ import { spawn } from 'node:child_process';
 import { EXIT, GodraError } from './errors.js';
 import { findProject } from './project.js';
 import { packageRoot } from './paths.js';
+import { isExpectNode, positionalsOf, restrictedStepProblem } from '../mcp/scenario-guard.js';
 
 export const SCENARIO_VERSION = 1;
 const TOP_KEYS = ['godra', 'name', 'description', 'start', 'steps', 'stop'];
@@ -45,6 +46,12 @@ export function loadScenario(file) {
     start = j.start;
   }
   if (j.stop !== undefined && typeof j.stop !== 'boolean') throw bad(abs, 'stop は true / false です');
+  // MCP の input 以下の権限で走らせるときは、step のコマンドを許可リストにする（mcp/helpers.js が環境変数で知らせる）。読むのは 1 回だけなので、検査したあとに差し替えられない
+  const restricted = !!process.env.GODRA_SCENARIO_RESTRICT;
+  if (restricted && start) {
+    const why = restrictedStepProblem(['start', ...start], { dir: path.dirname(abs) });
+    if (why) throw bad(abs, `start: ${why}`);
+  }
   if (!Array.isArray(j.steps)) throw bad(abs, 'steps は配列です');
   const steps = j.steps.map((s, i) => {
     const at = `steps[${i}]`;
@@ -59,6 +66,8 @@ export function loadScenario(file) {
     if (!isArgv(step.argv)) throw bad(abs, `${at} の argv は、空でない文字列の配列です（例: ["input", "key", "jump"]）`);
     if (step.argv[0].startsWith('-')) throw bad(abs, `${at} の argv は、コマンド名から始めてください（${JSON.stringify(step.argv[0])}）`);
     if (FORBIDDEN.has(step.argv[0])) throw bad(abs, `${at}: シナリオの中では ${step.argv[0]} を呼べません`);
+    const why = restricted && restrictedStepProblem(step.argv, { dir: path.dirname(abs) });
+    if (why) throw bad(abs, `${at}: ${why}`);
     return { name: step.name, argv: step.argv, allowFail: step.allowFail === true };
   });
   // steps の start は、run の「終わりに stop」の対象にならないと思い違いやすいので、知らせる
@@ -130,14 +139,27 @@ export function noExecStartArgs(args) {
   return [...own.filter((a) => a !== '--allow-exec' && a !== '--no-exec'), '--no-exec', ...args.slice(own.length)];
 }
 
+// supervisor が exec: true（--no-exec で EXEC_DISABLED）として断るコマンド（bridge/ext/*.json）と、同じ範囲を、始める前に見つける。
+// Godot を起動して途中まで進めてから断られる、ということがないようにする（第 3 層は、これで漏れたときのための備え）
+const flagOn = (argv, name) => ownArgs(argv).some((a) => a === `--${name}` || a.startsWith(`--${name}=`));
+export function execStep(argv) {
+  const [cmd] = argv;
+  if (['exec', 'unit', 'call', 'emit', 'reload'].includes(cmd)) return true;
+  if (cmd === 'hook') return positionalsOf(argv).length > 0; // 名前なしは一覧（実行しない）
+  if (cmd === 'plugin') return positionalsOf(argv)[0] === 'call';
+  if (cmd === 'expect') return !isExpectNode(argv); // expect node <path> は、式を評価しない（MCP が記録したものは、フラグが先で、位置引数が -- の後ろ）
+  if (cmd === 'wait_for') return flagOn(argv, 'expr');
+  return false;
+}
+
 // --no-exec で実行できないシナリオなら、理由を返す
 export function noExecProblem(sc, { needStart = true } = {}) {
   const usesGodot = (argv) => ownArgs(argv).some((a) => a === '--godot' || a.startsWith('--godot='));
   const godot = '別の実行ファイルの指定（--godot）は、--no-exec の実行では使えません';
   for (const [i, { argv }] of sc.steps.entries()) {
     // unit は、セッションを使わずにプロジェクトの GDScript を直接動かす
-    if (argv[0] === 'exec' || argv[0] === 'unit' || argv.some((a) => /^--(until|report|allow-exec)(=|$)/.test(a))) {
-      return `steps[${i}]: 任意のコードを実行する step は、--no-exec の実行では使えません（exec / unit / --until / --report / --allow-exec）`;
+    if (execStep(argv) || argv.some((a) => /^--(until|report|allow-exec)(=|$)/.test(a))) {
+      return `steps[${i}]: 任意のコードを実行する step は、--no-exec の実行では使えません（exec / unit / call / emit / reload / hook / plugin call / expect <式> / wait_for --expr / --until / --report / --allow-exec）`;
     }
     if (usesGodot(argv)) return `steps[${i}]: ${godot}`;
   }
