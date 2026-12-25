@@ -44,6 +44,7 @@ godra userdir --diff          # 追加 (+)・変更 (~)・削除 (-)。テキス
 ```
 
 - 読むのは、そのセッションの `user://` の中だけです。symlink はたどりません。
+- ゲーム（ブリッジ）が返した `user://` の場所は、**そのセッションのデータの場所の中か**を supervisor が確かめます（`--data isolated` ならセッションの隔離データ、`--data <パス>` ならそのパス、`--data shared` なら実際の Godot の置き場: `~/Library/Application Support`・`~/.local/share`・`$XDG_DATA_HOME`）。外なら `USERDIR_OUTSIDE`（終了コード 1）で、走査も基準の保存もしません。置き場を変えている人は、環境変数 `GODRA_USERDIR_ALLOW`（`:` 区切りの絶対パス）で、許す場所を足せます。`godra ios serve` のセッション（iPhone）では、`user://` が Mac に無いので `WRONG_MODE`（終了コード 4）です。
 - `logs/` `shader_cache/` `vulkan/` は除きます（`--all` で含める。範囲は `--snapshot` のときに決まります）。
 - 内容の差分は、UTF-8 で 128KB 以下（合計 8MB まで）のファイルだけです。JSON は整形してから比べます。
 - キー名（または ConfigFile のセクション名）に `key` `token` `secret` `password` `passwd` `auth` `credential` を含む値は、`<redacted>` にして出します（比較は元の値で行うので、秘密だけの変化も行に出ます）。`--show-secrets` でそのまま出します。
