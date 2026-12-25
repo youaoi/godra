@@ -1,18 +1,21 @@
 // 二重起動の確認（セッションごとの lock ファイル）。依存の一番下。
 import fs from 'node:fs';
 import { isAlive } from '../core/session.js';
+import { linkNoReplace, writeTemp } from '../core/fsutil.js';
 
 export function acquireLock(lockFile) {
   for (let attempt = 0; attempt < 2; attempt++) {
     try {
       // 中身を書いた一時ファイルを link で置く（空の lock を他のプロセスに見せない）
-      const tmp = `${lockFile}.${process.pid}.tmp`;
-      fs.writeFileSync(tmp, JSON.stringify({ pid: process.pid, at: Date.now() }), { mode: 0o600 });
+      const tmp = writeTemp(lockFile, JSON.stringify({ pid: process.pid, at: Date.now() }), { mode: 0o600 });
+      let res;
       try {
-        fs.linkSync(tmp, lockFile);
+        res = linkNoReplace(tmp, lockFile);
       } finally {
         fs.rmSync(tmp, { force: true });
       }
+      if (res === 'unsupported') throw Object.assign(new Error('link が使えないファイルシステムです'), { code: 'ENOTSUP' });
+      if (res === 'exists') throw Object.assign(new Error('lock が既にあります'), { code: 'EEXIST' });
       return true;
     } catch (e) {
       if (e.code !== 'EEXIST') throw e;

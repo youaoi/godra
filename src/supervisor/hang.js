@@ -6,6 +6,7 @@ import dgram from 'node:dgram';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { EXIT } from '../core/errors.js';
+import { writeAtomic } from '../core/fsutil.js';
 import { godotExited } from './godot-proc.js';
 import { tail, writeTombstone } from './log.js';
 
@@ -78,7 +79,7 @@ async function doDeclareHung(ctx) {
   // 固まりの途中で取っておいた、全スレッドのネイティブのスタック（macOS の sample など）
   const sampled = stacks.read(stall);
   const native = sampled ? `\n--- native stack（固まっている間に取得）\n${sampled}\n` : '';
-  fs.writeFileSync(path.join(sdir, 'hang-report.txt'), `HUNG: ${ctx.hung.message}\nlast command: ${JSON.stringify(ctx.lastCmd)}\nframes: ${ctx.hb.frames}\n\n--- godot.log (末尾)\n${log}\n${native}`);
+  writeAtomic(path.join(sdir, 'hang-report.txt'), `HUNG: ${ctx.hung.message}\nlast command: ${JSON.stringify(ctx.lastCmd)}\nframes: ${ctx.hb.frames}\n\n--- godot.log (末尾)\n${log}\n${native}`, { mode: 0o600 });
   writeTombstone(ctx, { reason: 'HUNG', message: ctx.hung.message, hint: `レポート: ${path.join(sdir, 'hang-report.txt')}` });
   for (const [, w] of pending) { clearTimeout(w.timer); w.reject(hungError(ctx)); }
   pending.clear();
