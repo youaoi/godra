@@ -7,7 +7,7 @@ branding:
 
 inputs:
   scenarios:
-    description: '実行するシナリオのパス・フォルダ・グロブ（空白区切り。project-path からの相対）。例: "tests/**/*.scenario.json"'
+    description: '実行するシナリオのパス・フォルダ・グロブ（空白区切り。空白を含むパスは引用符で囲む。project-path からの相対）。例: "tests/**/*.scenario.json"'
     required: false
     default: '.'
   godot-version:
@@ -35,7 +35,7 @@ inputs:
     required: false
     default: '.'
   args:
-    description: 'godra test に足す引数（空白区切り。例: "--retries 2 --bail"）'
+    description: 'godra test に足す引数（空白区切り。空白を含む値は引用符で囲む。例: "--retries 2 --bail"）'
     required: false
     default: ''
   artifact-name:
@@ -81,12 +81,55 @@ runs:
         WANT_JUNIT: ${{ inputs.junit }}
         WANT_ARTIFACTS: ${{ inputs.artifacts }}
         EXTRA_ARGS: ${{ inputs.args }}
-        OUT_DIR: ${{ runner.temp }}/godra
+        OUT_BASE: ${{ runner.temp }}
       run: |
         # 入力はすべて環境変数で受ける（式をそのままシェルに埋めない）。
         # グロブは godra が展開するので、シェルでは展開しない。
         set -f
-        mkdir -p "$OUT_DIR"
+
+        # 空白区切りの文字列を、引数に分けて args に足す（eval は使わない）。
+        #   '…' / "…" で囲むと、空白を含む 1 つの値にできる。\ は、空白・引用符・\ の直前でだけ効く。
+        #   閉じていない引用符は、exit 2（godra の USAGE と同じ）。
+        add_words() {
+          local s=$1 c cur='' q='' have=0 i=0 n next
+          n=${#s}
+          while [ "$i" -lt "$n" ]; do
+            c=${s:$i:1}
+            next=${s:$((i + 1)):1}
+            if [ -n "$q" ]; then
+              if [ "$c" = "$q" ]; then
+                q=''
+              elif [ "$q" = '"' ] && [ "$c" = '\' ] && { [ "$next" = '"' ] || [ "$next" = '\' ]; }; then
+                cur+=$next; i=$((i + 1))
+              else
+                cur+=$c
+              fi
+            else
+              case "$c" in
+                "'"|'"') q=$c; have=1 ;;
+                ' '|$'\t'|$'\n'|$'\r')
+                  if [ "$have" = 1 ]; then args+=("$cur"); cur=''; have=0; fi ;;
+                '\')
+                  case "$next" in
+                    ' '|$'\t'|"'"|'"'|'\') cur+=$next; i=$((i + 1)) ;;
+                    *) cur+=$c ;;
+                  esac
+                  have=1 ;;
+                *) cur+=$c; have=1 ;;
+              esac
+            fi
+            i=$((i + 1))
+          done
+          if [ -n "$q" ]; then
+            echo "godra: 引用符が閉じていません: $s" >&2
+            exit 2
+          fi
+          if [ "$have" = 1 ]; then args+=("$cur"); fi
+        }
+
+        # 呼び出しごとに一意の出力フォルダ（同じジョブで 2 回呼んでも、成果物が混ざらない）
+        mkdir -p "$OUT_BASE"
+        OUT_DIR=$(mktemp -d "$OUT_BASE/godra.XXXXXX")
         args=(test --jobs "$JOBS")
         if [ "$WANT_JUNIT" = "true" ]; then
           args+=(--junit "$OUT_DIR/junit.xml")
@@ -96,24 +139,22 @@ runs:
           args+=(--artifacts "$OUT_DIR/artifacts")
           echo "artifacts-path=$OUT_DIR/artifacts" >> "$GITHUB_OUTPUT"
         fi
-        # shellcheck disable=SC2206
-        args+=($EXTRA_ARGS)
-        # shellcheck disable=SC2206
-        args+=($SCENARIOS)
+        add_words "$EXTRA_ARGS"
+        add_words "$SCENARIOS"
         godra "${args[@]}"
 
     - name: JUnit をアップロードする
-      if: ${{ !cancelled() && inputs.junit == 'true' }}
+      if: ${{ !cancelled() && inputs.junit == 'true' && steps.test.outputs.junit-path }}
       uses: actions/upload-artifact@v4
       with:
         name: ${{ inputs.artifact-name || format('godra-{0}-{1}-{2}', github.job, runner.os, inputs.godot-version) }}-junit
-        path: ${{ runner.temp }}/godra/junit.xml
+        path: ${{ steps.test.outputs.junit-path }}
         if-no-files-found: ignore
 
     - name: 失敗の成果物をアップロードする
-      if: ${{ !cancelled() && inputs.artifacts == 'true' }}
+      if: ${{ !cancelled() && inputs.artifacts == 'true' && steps.test.outputs.artifacts-path }}
       uses: actions/upload-artifact@v4
       with:
         name: ${{ inputs.artifact-name || format('godra-{0}-{1}-{2}', github.job, runner.os, inputs.godot-version) }}-artifacts
-        path: ${{ runner.temp }}/godra/artifacts
+        path: ${{ steps.test.outputs.artifacts-path }}
         if-no-files-found: ignore

@@ -6,6 +6,21 @@ on:
   schedule:
     - cron: '0 18 * * *'   # 毎日 03:00（JST）。全 OS × 全 Node の組み合わせを、分割なしで流す
   workflow_dispatch:
+    inputs:
+      gui:
+        description: 'macOS のジョブで、GUI（窓）のテストも動かす（GODRA_SKIP_GUI を外す）。実験用: GitHub のランナーで窓が開けるかは未確認'
+        type: boolean
+        default: false
+  workflow_call:   # release.yml が、公開の前にテストを通すために呼ぶ（権限は、呼び出し側の contents: read まで）
+    inputs:
+      gui:
+        description: 'macOS のジョブで GUI のテストも動かす（既定は動かさない）'
+        type: boolean
+        default: false
+
+# 既定は読み取りだけ（テストは、リポジトリの内容を読めれば足りる）
+permissions:
+  contents: read
 
 # 同じ PR に続けて push したら、古い実行は止める（main と定期実行は止めない）
 concurrency:
@@ -34,17 +49,40 @@ jobs:
           use-dotnet: false
       - run: npm ci
       - run: git config --global user.email ci@example.com && git config --global user.name ci
+      # GUI（窓）のテストは、既定では飛ばす（GODRA_SKIP_GUI=1。飛ばした分は「成功」でなく「skipped」と数える）。
+      # 手動実行（workflow_dispatch）で gui を true にすると、macOS のジョブでだけ飛ばさない。
+      # 定期実行に入れていないのは、GitHub のホステッドランナー（仮想マシン）で、窓を開く Godot が動くか（GPU・窓の環境）を、
+      # まだ確かめられていないため。動くと確かめられたら、schedule の macOS にも広げる。
       - name: test (shard ${{ matrix.shard }}/${{ matrix.shards }})
-        run: GODRA_SKIP_GUI=1 node --test --test-concurrency=3 --test-shard=${{ matrix.shard }}/${{ matrix.shards }} test/*.test.mjs
+        env:
+          WANT_GUI: ${{ inputs.gui }}
+        run: |
+          if [ "$WANT_GUI" = "true" ] && [ "$RUNNER_OS" = "macOS" ]; then
+            unset GODRA_SKIP_GUI
+          else
+            export GODRA_SKIP_GUI=1
+          fi
+          node --test --test-concurrency=3 --test-shard=${{ matrix.shard }}/${{ matrix.shards }} test/*.test.mjs
+
+  # npm に公開するパッケージの中身の確認（内部のメモやテストが入っていないか、必要なものが入っているか）。公開はしない
+  pack:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: node scripts/check-pack.mjs
 
   # 分割したジョブがすべて成功したことの集約（ブランチ保護で必須にするなら、これを指定する）
   ci-ok:
     if: always()
-    needs: test
+    needs: [test, pack]
     runs-on: ubuntu-latest
     steps:
       - run: |
-          if [ "${{ needs.test.result }}" != "success" ]; then
-            echo "test: ${{ needs.test.result }}"
+          if [ "${{ needs.test.result }}" != "success" ] || [ "${{ needs.pack.result }}" != "success" ]; then
+            echo "test: ${{ needs.test.result }}, pack: ${{ needs.pack.result }}"
             exit 1
           fi

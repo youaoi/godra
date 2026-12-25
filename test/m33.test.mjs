@@ -46,7 +46,7 @@ function runGame(dir, env) {
 }
 
 test('既定: supervisor が居ないと、ブリッジはゲームごと終わる', { skip, timeout: 60_000 }, async () => {
-  const port = await freePort();
+  const port = await freePort(); // 誰も待ち受けていない port が要る（バインドして待ち受けると、つながってしまう）
   const g = runGame(makeProject(), { GODRA_URL: `ws://127.0.0.1:${port}` });
   try {
     for (let i = 0; i < 100 && g.exited === null; i++) await sleep(100);
@@ -55,7 +55,7 @@ test('既定: supervisor が居ないと、ブリッジはゲームごと終わ�
 });
 
 test('GODRA_KEEP_ALIVE=1: supervisor が居なくても終わらず、あとから起動した supervisor につながる', { skip, timeout: 60_000 }, async () => {
-  const port = await freePort();
+  const port = await freePort(); // あとから同じ port を使うので、先に確保はできない
   const g = runGame(makeProject(), { GODRA_URL: `ws://127.0.0.1:${port}`, GODRA_KEEP_ALIVE: '1' });
   let wss;
   try {
@@ -77,8 +77,9 @@ test('書き出し後の拡張: .gd.remap だけが残っていても読み込�
     'real_ext.gd': 'extends RefCounted\nconst COMMANDS := ["m33_probe"]\nfunc setup(_b) -> void:\n\tprint("M33_EXT_LOADED")\nfunc handle(_b, _id, _cmd, _args) -> void:\n\tpass\n',
     'godra_bridge/ext/m33_ext.gd.remap': '[remap]\n\npath="res://real_ext.gd"\n',
   });
-  const port = await freePort();
-  const wss = new WebSocketServer({ host: '127.0.0.1', port });
+  const wss = new WebSocketServer({ host: '127.0.0.1', port: 0 }); // 先に作って、OS が選んだ port を使う（取得→閉じる→再バインドの競合を避ける）
+  await new Promise((resolve) => wss.on('listening', resolve));
+  const port = wss.address().port;
   const g = runGame(dir, { GODRA_URL: `ws://127.0.0.1:${port}`, GODRA_KEEP_ALIVE: '1' });
   try {
     for (let i = 0; i < 100 && !g.out.includes('M33_EXT_LOADED'); i++) await sleep(100);

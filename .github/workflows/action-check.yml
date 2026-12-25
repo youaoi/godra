@@ -62,5 +62,9 @@ jobs:
           test "$OK_OUTCOME" = success
           test "$NG_OUTCOME" = failure
           test -n "$OK_JUNIT"
+          test -n "$NG_JUNIT"
+          # 同じジョブで 2 回呼んでも、出力のフォルダが混ざらない（呼び出しごとに mktemp -d で作る）
+          test "$OK_JUNIT" != "$NG_JUNIT"
+          grep -q 'failures="0"' "$OK_JUNIT"
           grep -q 'failures="1"' "$NG_JUNIT"
           test -f "$NG_ARTIFACTS/scenarios__fail/logs-tail.txt"

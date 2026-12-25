@@ -33,6 +33,7 @@
     "src",
     "bridge",
     "docs",
+    "!docs/dev",
     "!docs/tobe.md",
     "!docs/iphone-app.md",
     "assets/icon.svg",

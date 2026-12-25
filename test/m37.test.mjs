@@ -10,8 +10,9 @@ import os from 'node:os';
 import net from 'node:net';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import { spawn, spawnSync } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import WebSocket, { WebSocketServer } from 'ws';
+import { spawnInPty, shQuote, skipTty } from './helpers/pty.mjs';
 import { findGodot, isolatedEnv } from '../src/core/godot.js';
 import { inject, retract } from '../src/core/inject.js';
 import {
@@ -28,10 +29,6 @@ const state = path.join(root, 'state');
 const baseEnv = { ...process.env, GODRA_HOME: state, NO_COLOR: '1' };
 for (const k of Object.keys(baseEnv)) if (k.startsWith('GODRA_') && !['GODRA_HOME', 'GODRA_GODOT'].includes(k)) delete baseEnv[k];
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-const freePort = () => new Promise((resolve) => {
-  const s = net.createServer();
-  s.listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => resolve(port)); });
-});
 async function until(fn, { ms = 20_000, step = 100, what = '条件' } = {}) {
   const end = Date.now() + ms;
   let last;
@@ -56,10 +53,9 @@ function godra(args, { cwd = root, env = {}, timeout = 60_000 } = {}) {
 const running = new Set(); // 後片付け用
 // ios serve を前面で起動する。json: true なら --json（起動時の JSON を読む）。false なら text 出力（生成したトークンを画面から読む）
 async function serve({ args = [], env = {}, cwd = root, json = true } = {}) {
-  const port = await freePort();
   if (!args.includes('--token') && !env.GODRA_TOKEN) fs.rmSync(path.join(state, 'ios-token'), { force: true }); // 保存済みのトークン（m36 が確かめる）を持ち越さない。この m37 は、起動ごとに生成される前提
-  const child = spawn(process.execPath, [BIN, 'ios', 'serve', '--port', String(port), '--host', '127.0.0.1', ...(json ? ['--json'] : []), ...args], { cwd, env: { ...baseEnv, ...env } });
-  const s = { child, port, out: '', err: '', exited: null };
+  const child = spawn(process.execPath, [BIN, 'ios', 'serve', '--port', '0', '--host', '127.0.0.1', ...(json ? ['--json'] : []), ...args], { cwd, env: { ...baseEnv, ...env } });
+  const s = { child, port: 0, out: '', err: '', exited: null };
   child.stdout.on('data', (d) => { s.out += d; });
   child.stderr.on('data', (d) => { s.err += d; });
   s.closed = new Promise((r) => child.on('close', (code, signal) => { s.exited = code ?? signal; r(s.exited); }));
@@ -67,12 +63,13 @@ async function serve({ args = [], env = {}, cwd = root, json = true } = {}) {
   if (json) {
     const first = await Promise.race([until(() => s.out.includes('\n') && s.out.split('\n')[0], { what: 'ios serve の起動' }), s.closed.then(() => null)]);
     s.info = JSON.parse(first).result;
-    s.id = s.info.id; s.url = s.info.url; s.token = s.info.token;
+    s.id = s.info.id; s.url = s.info.url; s.token = s.info.token; s.port = Number(new URL(s.url).port);
   } else {
     await until(() => /待ち受けを始めました/.test(s.out) && /セッション: [0-9a-f]{8} /.test(s.out), { what: 'ios serve の起動（text）' });
     s.id = /セッション: ([0-9a-f]{8}) /.exec(s.out)[1];
     s.token = /トークン: ([0-9a-f]{64})/.exec(s.out)[1];
-    s.url = `ws://127.0.0.1:${port}`;
+    s.port = Number(/接続先:\s+ws:\/\/127\.0\.0\.1:(\d+)/.exec(s.out)[1]);
+    s.url = `ws://127.0.0.1:${s.port}`;
   }
   s.session = () => { try { return JSON.parse(fs.readFileSync(path.join(state, 'sessions', s.id, 'session.json'), 'utf8')); } catch { return null; } };
   s.log = () => { try { return fs.readFileSync(path.join(state, 'sessions', s.id, 'supervisor.log'), 'utf8'); } catch { return ''; } };
@@ -323,15 +320,11 @@ test('text 出力のときも、知らせは stderr に出る（stdout の表示
   } finally { await s.stop(); }
 });
 
-const skipTty = process.platform === 'darwin' && spawnSync('script', ['-q', '/dev/null', 'true']).status !== null ? false : 'macOS の script（疑似端末）が無いため';
-
 test('端末（TTY）でも、QR の下に知らせが 1 行出る。同じ相手には 1 回まで。トークン（指定したもの）と、送られた値は画面に出ない', { skip: skipTty }, async () => {
   const given = 'Tty-Token_0123456789abcdef!';
   const wrong = 'tty-wrong-token-aaaaaaaaaaaa';
-  const port = await freePort();
-  const q = (x) => `'${String(x).replace(/'/g, `'\\''`)}'`;
-  const cmd = `stty cols 100; exec ${[process.execPath, BIN, 'ios', 'serve', '--port', String(port), '--host', '127.0.0.1'].map(q).join(' ')}`;
-  const child = spawn('script', ['-q', '/dev/null', 'sh', '-c', cmd], { cwd: root, env: { ...baseEnv, GODRA_TOKEN: given }, stdio: ['ignore', 'pipe', 'pipe'] });
+  const cmd = `stty cols 100; exec ${[process.execPath, BIN, 'ios', 'serve', '--port', '0', '--host', '127.0.0.1'].map(shQuote).join(' ')}`;
+  const child = spawnInPty(cmd, { cwd: root, env: { ...baseEnv, GODRA_TOKEN: given } });
   const s = { out: '' };
   child.stdout.setEncoding('utf8'); child.stderr.setEncoding('utf8');
   child.stdout.on('data', (d) => { s.out += d; });
@@ -341,6 +334,7 @@ test('端末（TTY）でも、QR の下に知らせが 1 行出る。同じ相�
   try {
     await until(() => text().includes('停止:'), { what: 'ios serve の起動（TTY）' });
     const id = /セッション: ([0-9a-f]{8}) /.exec(text())[1];
+    const port = Number(/ws:\/\/127\.0\.0\.1:(\d+)/.exec(text())[1]);
     assert.ok(text().includes('█') || text().includes('▀'), 'QR が出ている');
     for (let i = 0; i < 3; i++) assert.equal((await probe(`ws://127.0.0.1:${port}`, { token: wrong })).code, 4401);
     await until(() => text().includes('認証に失敗'), { what: '知らせ' });

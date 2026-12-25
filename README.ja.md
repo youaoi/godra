@@ -23,7 +23,7 @@
 
 ## ステータス
 
-0.5.0 です。[docs/design.md](docs/design.md) のマイルストーン M0〜M4 と、[docs/features/](docs/features/) で説明している機能を実装し、macOS と Godot 4.7 で開発とテストをしています。npm に `@youaoi/godra` として公開しています（コマンド名は `godra` のままです）。
+[docs/design.md](docs/design.md) のマイルストーン M0〜M4 と、[docs/features/](docs/features/) で説明している機能を実装し、macOS と Godot 4.7 で開発とテストをしています（CI は Linux でも動かしています）。npm に `@youaoi/godra` として公開しています（コマンド名は `godra` のままです）。いまの版と変更点は [CHANGELOG.md](CHANGELOG.md)（`npm view @youaoi/godra version`）にあります。
 
 ## クイックスタート
 
@@ -156,15 +156,28 @@ godra marks --wait checkpoint
 
 `init`、`godra.toml`、プロファイル、シェル補完、プロジェクトのプラグイン、ゲーム側の SDK（`Godra.mark` / `Godra.hook`。`marks` / `hook` で読み出し・呼び出し）: [dx.md](docs/features/dx.md)。`godra.toml` は、`GODRA_TRUST_PROJECT=1` を指定しない限り、安全側の設定を緩められません。
 
+### iPhone
+
+```sh
+godra ios serve                 # iPhone の Godot が逆接続してくるのを待つ。端末なら QR コードを出す
+godra ios serve --show-uri      # QR の下に、ペアリング用の URI も出す
+godra ios serve --rotate-token  # トークンを作り直す（既定は、保存済みのトークンを使い回す）
+godra ps                        # つながった iPhone は、ふつうのセッション: state / exec / input / step / freeze など
+```
+
+`godra ios serve` は Godot を起動せず、iPhone のゲームが接続してくるのを待つだけです。iPhone のカメラで QR を読むとペアリングできます（アプリに接続先とトークンが入ります）。手で入れることもできます。トークンは保存され（状態フォルダの `ios-token`、`0600`）、次の起動でも同じものを使うので、ペアリングは 1 回で済みます。`--rotate-token` で作り直せます。トークンの文字は、新しく生成したときだけ画面に出します。ログ・`ps`・セッションのファイル・`bundle` には書きません。
+
+ペアリングが無効なときは、サーバーが、ゲーム側が判断できる close コードを付けて接続を閉じます。`4401`（トークン違い、または `hello` の形が不正。ブリッジは再接続を止めて `pairing_rejected` を出し、`retry_pairing(url, token)` で再開します）、`4408`（5 秒以内に `hello` が来ない）、`4429`（同じ相手の失敗が続いた。この 2 つは一時的で、間隔を伸ばしてつなぎ直します）。Mac 側の `ios serve` の画面にも、拒否した接続を、相手ごとに 1 回だけ知らせます。詳しい説明（`--host` / `--token` / `--no-exec` などのオプション、ブリッジ側の API）: [ios.md](docs/features/ios.md)。
+
 ## 安全性
 
 `exec` は、ゲームの中で任意の GDScript を実行します。セッションに届くのは、`0600` の UNIX ソケットと、一度きりのループバックのトークンだけです。`exec` はすべて `exec.log` に記録されます。`--no-exec` で無効にできます。`run` と `test` にも指定でき、シナリオの中のすべての `start` と step に効きます。ただし、信頼できないシナリオを安全にするものではありません（[scenario.md](docs/features/scenario.md)）。
 
-既定は安全側で、そのせいで不便になる点は、利用者が明示して切れます。たとえば `godra mcp` は、`GODRA_MCP_PERMISSION=exec`（または `GODRA_MCP_ALLOW_EXEC=1`）がない限り `exec` を公開しません。既存の `override.cfg` があるときは `--merge-override` が必要で、`shot -o` は `--mkdir` がない限りフォルダを作りません。設定の一覧は `godra config` で見られます（優先順位は、フラグ > 環境変数 > `config.json` > 既定値）。
+既定は安全側で、そのせいで不便になる点は、利用者が明示して切れます。たとえば `godra mcp` は、`GODRA_MCP_PERMISSION=exec`（または `GODRA_MCP_ALLOW_EXEC=1`）がない限り `exec` を公開しません。既存の `override.cfg` があるときは `--merge-override` が必要で、`shot -o` は `--mkdir` がない限りフォルダを作りません。設定の一覧と、値の出どころは `godra config` で見られます（優先順位は、フラグ > 環境変数 > プロファイル > `godra.toml` > `config.json` > 既定値。プロファイルと `godra.toml` は、プロジェクト単位の設定にだけ効き、`godra.toml` は `GODRA_TRUST_PROJECT=1` を指定しない限り、安全側の設定を緩められません）。
 
 ## テスト
 
-`npm test` を実行します。実際の Godot プロセスを起動し、GUI のテストはウィンドウを開きます。ウィンドウを出せない環境では `GODRA_SKIP_GUI=1` で飛ばせます。
+`npm test` を実行します。実際の Godot プロセスを起動し、GUI のテストはウィンドウを開きます。ウィンドウを出せない環境では `GODRA_SKIP_GUI=1` で飛ばせます（飛ばしたテストは、成功ではなく skipped と数えます）。CI は常に `GODRA_SKIP_GUI=1` なので、GUI のテストは開発者の手元でだけ動きます。
 
 ## ライセンス
 

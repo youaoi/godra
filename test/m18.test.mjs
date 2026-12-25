@@ -118,7 +118,9 @@ function runStep(step, { inputs, cwd, binDir, env: extraEnv = {} } = {}) {
 
 const testStep = stepOf(/godra test を実行/);
 const installStep = stepOf(/godra を入れる/);
-const OUT = path.join(root, 'runner-temp', 'godra');
+const OUT_BASE = path.join(root, 'runner-temp');
+// 出力フォルダは呼び出しごとに mktemp -d で作る（runner-temp/godra.XXXXXX）
+const outDirOf = (r) => path.dirname(r.outputs['junit-path'] ?? r.outputs['artifacts-path']);
 
 // ---- 構文 ----
 
@@ -149,9 +151,19 @@ test('godra を入れる: 版の指定が 1 つの引数になり、シェルと
 test('godra test: 既定の入力では --jobs 1・JUnit・成果物つきで実行し、出力のパスを書く', () => {
   const r = runStep(testStep);
   assert.equal(r.code, 0, r.err);
-  assert.deepEqual(r.calls, [['godra', 'test', '--jobs', '1', '--junit', `${OUT}/junit.xml`, '--artifacts', `${OUT}/artifacts`, '.']]);
-  assert.deepEqual(r.outputs, { 'junit-path': `${OUT}/junit.xml`, 'artifacts-path': `${OUT}/artifacts` });
-  assert.ok(fs.statSync(OUT).isDirectory());
+  const out = outDirOf(r);
+  assert.match(out, new RegExp(`^${OUT_BASE.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}/godra\\.[A-Za-z0-9]{6}$`));
+  assert.deepEqual(r.calls, [['godra', 'test', '--jobs', '1', '--junit', `${out}/junit.xml`, '--artifacts', `${out}/artifacts`, '.']]);
+  assert.deepEqual(r.outputs, { 'junit-path': `${out}/junit.xml`, 'artifacts-path': `${out}/artifacts` });
+  assert.ok(fs.statSync(out).isDirectory());
+});
+
+test('godra test: 同じジョブで 2 回呼んでも、出力フォルダは混ざらない', () => {
+  const a = runStep(testStep);
+  const b = runStep(testStep);
+  assert.notEqual(outDirOf(a), outDirOf(b));
+  assert.notEqual(a.outputs['junit-path'], b.outputs['junit-path']);
+  assert.notEqual(a.outputs['artifacts-path'], b.outputs['artifacts-path']);
 });
 
 test('godra test: junit / artifacts を false にすると、引数も出力も付かない', () => {
@@ -169,6 +181,31 @@ test('godra test: グロブはシェルで展開せず、args と scenarios は�
   assert.deepEqual(r.calls, [['godra', 'test', '--jobs', '1', '--retries', '2', '--bail', 'tests/**/*.scenario.json', 'more/*.json']]);
 });
 
+test('godra test: 引用符で空白を含む値を 1 つの引数にできる。エスケープも効く', () => {
+  const base = { junit: 'false', artifacts: 'false' };
+  const run = (inputs) => runStep(testStep, { inputs: { ...base, ...inputs } });
+  let r = run({ scenarios: '"my tests/a.scenario.json" \'other dir/b.json\' plain.json' });
+  assert.equal(r.code, 0, r.err);
+  assert.deepEqual(r.calls[0].slice(4), ['my tests/a.scenario.json', 'other dir/b.json', 'plain.json']);
+  r = run({ args: '--filter "a  b" --name=x\\ y --q \'it"s\' --e "say \\"hi\\""', scenarios: 'x' });
+  assert.equal(r.code, 0, r.err);
+  assert.deepEqual(r.calls[0].slice(4), ['--filter', 'a  b', '--name=x y', '--q', 'it"s', '--e', 'say "hi"', 'x']);
+  // 空の引用符は、空の引数になる。引用符のない空入力は、何も足さない
+  r = run({ args: '', scenarios: '"" tail' });
+  assert.deepEqual(r.calls[0].slice(4), ['', 'tail']);
+  // 引用符の外のバックスラッシュは、空白・引用符・\\ の直前でだけ効く（それ以外は、そのまま）
+  r = run({ scenarios: 'a\\b c\\\\d' });
+  assert.deepEqual(r.calls[0].slice(4), ['a\\b', 'c\\d']);
+  // グロブは展開されず、引用符の中でもそのまま
+  r = run({ scenarios: '"tests/**/*.scenario.json"' });
+  assert.deepEqual(r.calls[0].slice(4), ['tests/**/*.scenario.json']);
+  // 閉じていない引用符は exit 2 で、godra は動かさない
+  r = run({ scenarios: '"oops' });
+  assert.equal(r.code, 2);
+  assert.match(r.err, /引用符が閉じていません/);
+  assert.deepEqual(r.calls, []);
+});
+
 test('godra test: 入力の値に書いたコマンドは実行されない', () => {
   const evil = '$(touch pwned) `touch pwned2` ; touch pwned3';
   const r = runStep(testStep, { inputs: { junit: 'false', artifacts: 'false', scenarios: evil, args: evil, jobs: '1; touch pwned4' } });
@@ -181,7 +218,7 @@ test('godra test: 失敗（exit 1 / 2）はそのまま step の失敗になり�
   for (const code of [1, 2]) {
     const r = runStep(testStep, { env: { FAKE_EXIT: String(code) } });
     assert.equal(r.code, code);
-    assert.equal(r.outputs['junit-path'], `${OUT}/junit.xml`, '失敗してもアップロードできる');
+    assert.equal(r.outputs['junit-path'], `${outDirOf(r)}/junit.xml`, '失敗してもアップロードできる');
   }
 });
 
@@ -200,12 +237,16 @@ test('アップロード: 条件・名前・パスが、入力と test の出力
   assert.equal(ups.length, 2);
   const written = runStep(testStep).outputs;
   const [junit, artifacts] = ups;
-  const cond = (s, ctx) => evaluate(/^\$\{\{\s*(.*?)\s*\}\}$/.exec(s.if)[1], ctx);
+  // 出力のパスは、step の出力を通して渡す（固定の runner.temp/godra を指さない）
+  const withOutputs = (inputs = {}, extra = {}) => context(inputs, { steps: { [testStep.id]: { outputs: written } }, ...extra });
+  const cond = (s, ctx) => !!evaluate(/^\$\{\{\s*(.*?)\s*\}\}$/.exec(s.if)[1], ctx);
   for (const [s, input, suffix, out] of [[junit, 'junit', 'junit', written['junit-path']], [artifacts, 'artifacts', 'artifacts', written['artifacts-path']]]) {
-    assert.equal(cond(s, context()), true, `${input}=true なら上げる`);
-    assert.equal(cond(s, context({ [input]: 'false' })), false);
-    assert.equal(cond(s, context({}, { cancelled: true })), false, '中断したら上げない');
-    assert.equal(interpolate(s.with.path, context()), out);
+    assert.equal(cond(s, withOutputs()), true, `${input}=true なら上げる`);
+    assert.equal(cond(s, withOutputs({ [input]: 'false' })), false);
+    assert.equal(cond(s, withOutputs({}, { cancelled: true })), false, '中断したら上げない');
+    assert.equal(cond(s, context()), false, 'test の step が出力を書けていなければ上げない');
+    assert.equal(interpolate(s.with.path, withOutputs()), out);
+    assert.doesNotMatch(s.with.path, /runner\.temp/);
     assert.equal(interpolate(s.with.name, context()), `godra-scenarios-Linux-4.5.1-${suffix}`);
     assert.equal(interpolate(s.with.name, context({ 'artifact-name': 'mine' })), `mine-${suffix}`);
     assert.equal(s.with['if-no-files-found'], 'ignore');
@@ -241,7 +282,6 @@ test('godra test の step を、本物の godra（このリポジトリ）で動
   const env = { GODRA_HOME: path.join(root, 'real-state'), NO_COLOR: '1', ...(process.env.GODRA_GODOT ? { GODRA_GODOT: process.env.GODRA_GODOT } : {}) };
   const inputs = { 'project-path': 'game', scenarios: 'scenarios/ui.scenario.json' };
   try {
-    fs.rmSync(OUT, { recursive: true, force: true });
     const ok = runStep(testStep, { cwd: work, binDir: bin, env, inputs });
     assert.equal(ok.code, 0, `${ok.out}\n${ok.err}`);
     assert.match(fs.readFileSync(ok.outputs['junit-path'], 'utf8'), /<testsuite [^>]*tests="1"[^>]*failures="0"/);

@@ -85,8 +85,15 @@ test('凍結していないときの step は exit 1（NOT_FROZEN）。thaw で�
 
 test('凍結中の CPU 使用率が低い', async () => {
   const info = JSON.parse(fs.readFileSync(path.join(env.GODRA_HOME, 'sessions', fs.readdirSync(path.join(env.GODRA_HOME, 'sessions'))[0], 'session.json'), 'utf8'));
-  await sleep(1500);
-  const cpu = Number(execFileSync('ps', ['-o', '%cpu=', '-p', String(info.godotPid)]).toString().trim());
+  // ps の %cpu は「起動からの平均」なので、起動直後は import などの負荷を含み、混んだ CI では 30% を超えうる。
+  // 凍結しているなら、平均は時間とともに下がる。しきい値は変えずに、下がるまで（最長 12 秒）見直す。凍結していても busy loop なら、下がらずに落ちる
+  const sample = () => Number(execFileSync('ps', ['-o', '%cpu=', '-p', String(info.godotPid)]).toString().trim());
+  let cpu;
+  for (let i = 0; i < 8; i++) {
+    await sleep(1500);
+    cpu = sample();
+    if (cpu < 30) break;
+  }
   assert.ok(cpu < 30, `CPU が高すぎる: ${cpu}%`);
 });
 
