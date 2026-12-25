@@ -60,18 +60,27 @@ export async function serveOnce({ host, files, ttlMs, onServe = () => {}, onEven
     });
     const stream = fs.createReadStream(null, { fd, autoClose: true });
     let sent = false;
-    stream.pipe(res);
-    res.on('finish', () => {
+    let drained = false; // ファイルの最後まで、res に書き終えた
+    const markServed = () => {
+      if (sent) return;
       sent = true;
       entry.status = 'served';
       onServe(name);
       onEvent({ type: 'served', name });
       if ([...state.values()].every((e) => e.status === 'served')) close('served');
-    });
-    // 最後まで送れなかった（相手が切った）ときは、期限の中でだけ、やり直せる
+    };
+    stream.on('end', () => { drained = true; });
+    stream.pipe(res);
+    res.on('finish', markServed);
+    // 最後まで送れなかった（相手が切った）ときは、期限の中でだけ、やり直せる。
+    // ただし、最後まで書き終えたあとに切れたとき（受け取った相手が、finish より先に閉じたとき）は、配り終えたものとして数える。
+    // 再び配ると「1 回だけ」が崩れるため。受け取れていなければ、端末が sha256 の不一致で断るので、`push` をやり直せばよい
     res.on('close', () => {
       stream.destroy();
-      if (!sent && entry.status === 'sending') { entry.status = 'ready'; onEvent({ type: 'aborted', name }); }
+      if (sent || entry.status !== 'sending') return;
+      if (drained) { markServed(); return; }
+      entry.status = 'ready';
+      onEvent({ type: 'aborted', name });
     });
   });
   server.maxConnections = MAX_CONNECTIONS;
