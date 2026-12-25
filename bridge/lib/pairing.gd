@@ -3,7 +3,9 @@ extends RefCounted
 # 持ち主: bridge.gd が 1 つ作る（Pairing.new(self)）。b は、そのブリッジのノード。
 #   - この lib が持つ（ほかは触らない）: reconnect_at / wait_step / rejected / close_seen / first_try / opened_at
 #   - bridge.gd の次のものを読み書きする: b._ws（つなぎ直すたびに作り替える）、b._said_hello / b._said_ready（つなぎ直したら false）、
-#     b.pairing_rejected（4401 のとき emit）、Engine のメタ godra_pair_state
+#     b.pairing_rejected（4401 のとき emit）、b.server_unverified（サーバーの proof が合わないとき emit）、Engine のメタ godra_pair_state
+#     （"rejected" = 4401、"server_unverified" = サーバーを確かめられなかった、"server_unsupported" = サーバーが proto 2 に未対応）
+#   - 認証（challenge / hello / welcome）は lib/egg_auth.gd。ここは、その失敗のあと（閉じる・つなぎ直すか）の方針だけ
 #   - WebSocket の送受信と hello / ready は bridge.gd のまま（ここは「閉じたあと、いつ・つなぎ直すか」の方針だけ）
 # 4401 で止まったあとは、bridge.gd の公開メソッド retry_pairing(url, token) → retry() が再開する。
 
@@ -17,7 +19,8 @@ const ACCEPTED_AFTER_MS := 1500    # この間、閉じられずに開いたま�
 var b   # ブリッジのノード（bridge.gd）
 var reconnect_at := 0         # GODRA_KEEP_ALIVE=1 のとき、つなぎ直す時刻（Time.get_ticks_msec()。実時間で数える。--fixed-fps でも秒は秒）
 var wait_step := 0            # RECONNECT_WAITS の何段目か（4408 / 4429 で上がり、受け入れられるか、それ以外で閉じると 0 に戻る）
-var rejected := false         # 4401 で止まっている（自動の再接続をしない）
+var rejected := false         # 4401 / server_unverified で止まっている（自動の再接続をしない）
+var unverified := false       # サーバーを確かめられず（welcome の proof が合わない）止まっている。godra_pair_state は "server_unverified"（4401 の "rejected" と区別する）
 var close_seen := true        # 今の接続の「閉じた」を、もう処理したか（接続を作るたびに false に戻す）
 var first_try := true         # 最初の接続の失敗だけは、待たずにもう一度つなぐ（今までどおり）
 var opened_at := -1           # 今の接続が開いた時刻（ms）。-1 は、まだ開いていない
@@ -37,6 +40,7 @@ func connect_first(url: String) -> void:
 func on_open() -> void:
 	if opened_at < 0:
 		opened_at = Time.get_ticks_msec()
+		b._auth.begin()  # 開いた最初のフレーム: 認証（challenge を待つ）を最初から
 	elif wait_step > 0 and Time.get_ticks_msec() - opened_at >= ACCEPTED_AFTER_MS:
 		wait_step = 0  # 閉じられずに開き続けた = hello が通った。待ちを 2 秒に戻す
 
@@ -70,6 +74,8 @@ func _schedule_reconnect(seconds: float) -> void:
 # 接続が閉じたとき（GODRA_KEEP_ALIVE=1 のときだけ）。close コードを見て、止めるか、待ちを伸ばすか、今までどおりにするかを決める。
 # get_close_code() は、close フレームを受けたときだけコードが入る（回線切れ・つながらなかったときは -1）
 func _on_closed() -> void:
+	if unverified:
+		return  # こちらから閉じた（サーバーを確かめられなかった）。つなぎ直さない。retry_pairing が呼ばれるまで待つ
 	var code: int = b._ws.get_close_code()
 	if code == CLOSE_UNAUTHORIZED:
 		# ペアリングが無効（トークンが違う）。古いトークンで試し続けない。アプリが新しい接続情報を渡すまで待つ
@@ -93,6 +99,31 @@ func _on_closed() -> void:
 	first_try = false
 
 
+# サーバーが、トークンを知っている証明（welcome の proof）を返さなかった・合わなかった = 偽のサーバーかもしれない。
+# 接続を閉じ、自動の再接続を止める（トークンの proof を、これ以上送らない）。retry_pairing(url, token) で再開できる。
+# reason は、ログ用の固定の文（トークン・nonce・proof は入れない）
+func server_unverified(reason: String) -> void:
+	rejected = true
+	unverified = true
+	wait_step = 0
+	Engine.set_meta("godra_pair_state", "server_unverified")
+	push_warning("godra: サーバーを確かめられませんでした（%s）。偽のサーバーかもしれないので、接続を閉じて、自動の再接続を止めました。接続先が正しいか確かめて、retry_pairing(url, token) で再開してください" % reason)
+	if b._ws.get_ready_state() != WebSocketPeer.STATE_CLOSED:
+		b._ws.close()
+	b.server_unverified.emit()
+
+
+# サーバーが challenge を送ってこなかった（proto 2 に未対応）。loopback 以外では、トークンを送らずに閉じる。自動の再接続は続ける（サーバーが更新されれば、つながる）
+func server_unsupported() -> void:
+	var first := str(Engine.get_meta("godra_pair_state", "")) != "server_unsupported"
+	Engine.set_meta("godra_pair_state", "server_unsupported")
+	if first:
+		push_warning("godra: サーバーが proto 2（チャレンジ応答）に未対応のようです。トークンは送らずに、接続を閉じました（loopback 以外では、トークンを平文で送りません）。サーバー（godra egg serve）を更新してください")
+		b.server_unsupported.emit()
+	if b._ws.get_ready_state() != WebSocketPeer.STATE_CLOSED:
+		b._ws.close()
+
+
 # 4401 で止まったあと、新しいペアリング情報（QR の URL とトークン）で再開する。GODRA_KEEP_ALIVE=1 のときだけ意味がある。
 # GODRA_URL / GODRA_TOKEN を更新して、すぐにつなぎ直す（hello もこのトークンで送る）。godra_pair_state のメタは消す。
 # 接続中（開いている）ときに呼んでも、いったん閉じて、新しい情報でつなぎ直す
@@ -103,6 +134,7 @@ func retry(url: String, token: String) -> void:
 	OS.set_environment("GODRA_URL", url)
 	OS.set_environment("GODRA_TOKEN", token)
 	rejected = false
+	unverified = false
 	wait_step = 0
 	first_try = false
 	if Engine.has_meta("godra_pair_state"):

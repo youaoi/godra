@@ -149,7 +149,7 @@ test('--host の警告と形式の確認: 0.0.0.0 や Tailscale 以外のアド�
   assert.deepEqual(hostWarnings('127.0.0.1'), []);
   assert.deepEqual(hostWarnings('localhost'), []);
   assert.deepEqual(hostWarnings('100.101.102.103'), []);
-  assert.match(hostWarnings('0.0.0.0')[0], /0\.0\.0\.0.*すべてのネットワーク.*暗号化されず/);
+  assert.match(hostWarnings('0.0.0.0')[0], /0\.0\.0\.0.*すべてのネットワーク.*トークンは送られませんが、通信の内容は暗号化されません/);
   assert.match(hostWarnings('192.168.1.5')[0], /Tailscale のアドレスではありません/);
   assert.doesNotThrow(() => checkHost('100.64.0.1'));
   assert.doesNotThrow(() => checkHost('my-mac.local'));
@@ -162,8 +162,8 @@ test('トークン: --token > GODRA_TOKEN > 生成（32 バイトの hex）。�
   assert.equal(g.source, 'generated');
   assert.match(g.token, /^[0-9a-f]{64}$/);
   assert.notEqual(resolveToken({}).token, g.token);
-  assert.deepEqual(resolveToken({ flag: 'f'.repeat(20), env: 'e'.repeat(20) }), { token: 'f'.repeat(20), source: 'flag' });
-  assert.deepEqual(resolveToken({ env: 'e'.repeat(20) }), { token: 'e'.repeat(20), source: 'env' });
+  assert.deepEqual(resolveToken({ flag: 'f'.repeat(24), env: 'e'.repeat(24) }), { token: 'f'.repeat(24), source: 'flag' });
+  assert.deepEqual(resolveToken({ env: 'e'.repeat(24) }), { token: 'e'.repeat(24), source: 'env' });
   assert.equal(resolveToken({ env: '' }).source, 'generated');
   for (const bad of ['short', 'a b'.repeat(8), 'あ'.repeat(20), 'x'.repeat(300)]) assert.throws(() => resolveToken({ flag: bad }), (e) => e.code === 'USAGE', bad.slice(0, 10));
 
@@ -609,7 +609,7 @@ test('Godot の実クライアント: 接続後に state / exec / freeze + step 
     const hello = s.session().hello;
     assert.match(hello.godot, /^4\.\d/);
     assert.equal(hello.headless, true);
-    assert.equal(hello.proto, 1);
+    assert.equal(hello.proto, 2, '実際のブリッジは proto 2（チャレンジ応答）で通る');
 
     const st = await godra(['state', '-s', s.id]);
     assert.equal(st.code, 0, st.err);

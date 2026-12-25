@@ -15,7 +15,7 @@ import { isAlive, readSession, reapStale } from '../../core/session.js';
 import { gitInfo } from '../../core/fleet.js';
 import { intOf, setting } from '../../core/config.js';
 import { loadOrCreateToken } from '../../core/egg-token.js';
-import { DEFAULT_PORT, authFailureLine, bannerLines, checkHost, classifyHost, hostWarnings, lanFromInterfaces, defaultRouteAddress, pairUri, pairingLines, pickHost, pickHosts, pickQrHost, preAuthPerIpFrom, resolveToken } from '../../core/egg-serve.js';
+import { DEFAULT_PORT, authFailureLine, bannerLines, checkHost, classifyHost, hostWarnings, lanFromInterfaces, defaultRouteAddress, legacyAuthFailureLine, legacyModeFrom, pairUri, pairingLines, pickHost, pickHosts, pickQrHost, preAuthPerIpFrom, resolveToken } from '../../core/egg-serve.js';
 import { CALL_TIMEOUT_MS, pickEggSession } from '../../core/egg-call.js';
 import { DEFAULT_TIMEOUT_MS, eggPush } from '../../core/egg-push.js';
 import { eggLs, eggPlay, eggStop, recordStart, recordStop, scenarioLs, scenarioPlay, scenarioPull, scenarioPush, scenarioRm } from '../../core/egg-ops.js';
@@ -26,10 +26,12 @@ import { decide as decideBonjour, startAdvertise } from '../../core/egg-bonjour.
 import { loadOrCreateId } from '../../core/egg-id.js';
 
 export const help = [
-  '  egg serve [--port 47600] [--host <addr>] [--token <T>] [--rotate-token] [--no-exec | --allow-exec] [--no-qr] [--show-uri] [--pair-file] [--bonjour | --no-bonjour] [--lan] [--qr-host tailscale|lan|<addr>]   iPhone の Godot（Egg）の接続を待ち受ける（Godot は起動しない。接続後は state / exec / input / step などが、普通のセッションとして使える）',
+  '  egg serve [--port 47600] [--host <addr>] [--token <T>] [--rotate-token] [--no-exec | --allow-exec] [--no-qr] [--show-uri] [--pair-file] [--bonjour | --no-bonjour] [--lan] [--legacy-auth | --no-legacy-auth] [--qr-host tailscale|lan|<addr>]   iPhone の Godot（Egg）の接続を待ち受ける（Godot は起動しない。接続後は state / exec / input / step などが、普通のセッションとして使える）',
   '        --host の既定は Tailscale のアドレス（100.64.0.0/10。無ければ 127.0.0.1）。トークンはどの host でも必須。--host a,b（カンマ区切り）で、複数のアドレスを同時に待ち受けられます（4 つまで）。認証前の接続の枠・失敗の回数・接続の置き換えは、すべてのアドレスで共有します',
-  '        --lan（または GODRA_EGG_LAN=1）: 既定の待ち受けに、LAN のアドレス（プライベート IPv4。複数あれば既定の経路のもの 1 つ）を足す。既定は足さない（LAN の ws:// は暗号化されず、同じ Wi-Fi の盗聴でトークンが見えうる。Tailscale は暗号化される）。godra.toml からは変えられません。QR / .godraegg の host は 1 つだけ: 既定は Tailscale（無ければ LAN）。--qr-host tailscale|lan|<待ち受けているアドレス> で選べます',
-  '        トークンの決め方: --token > 環境変数 GODRA_TOKEN > 保存済みのトークン > 新しく生成して保存。指定したトークン（--token / GODRA_TOKEN）は保存しません。保存先は <GODRA_HOME>/egg-token（0600。1 台の Mac に 1 つ）なので、再起動しても同じトークンが使え、iPhone のペアリングをやり直さずに済みます（保存済みのときは、トークンの文字を画面に出しません。QR には入ります）',
+  '        --lan（または GODRA_EGG_LAN=1）: 既定の待ち受けに、LAN のアドレス（プライベート IPv4。複数あれば既定の経路のもの 1 つ）を足す。既定は足さない（LAN の接続では、トークンは送られませんが、通信の内容は暗号化されません。Tailscale は暗号化される）。godra.toml からは変えられません。QR / .godraegg の host は 1 つだけ: 既定は Tailscale（無ければ LAN）。--qr-host tailscale|lan|<待ち受けているアドレス> で選べます',
+  '        認証: チャレンジ応答（proto 2）。トークンは ws:// に流れません（サーバーとブリッジが、お互いにトークンを知っていることを HMAC で証明し合います。偽の Mac にトークンは渡りません）。認証後の通信は ws:// のままで、暗号化も改ざんの検出もしません（能動的な中間者による認証後の乗っ取り・盗聴は防げません）',
+  '        --legacy-auth / --no-legacy-auth（または GODRA_EGG_LEGACY_AUTH=allow|deny。godra.toml からは変えられません）: トークンを平文で送る旧方式（proto 1）の扱い。既定は、127.0.0.1 と Tailscale のリスナーでだけ受け（起動中 1 回、警告を出す）、LAN・0.0.0.0・ほかのアドレスでは断る（4401）。--legacy-auth はどのリスナーでも受け、--no-legacy-auth はどのリスナーでも断る',
+  '        トークンの決め方: --token > 環境変数 GODRA_TOKEN > 保存済みのトークン > 新しく生成して保存。指定したトークン（--token / GODRA_TOKEN）は 24 文字以上（短いものは USAGE。proof を盗聴されたときの総当たりを防ぐため。指定しなければ強い乱数を生成します）で、保存しません。保存先は <GODRA_HOME>/egg-token（0600。1 台の Mac に 1 つ）なので、再起動しても同じトークンが使え、iPhone のペアリングをやり直さずに済みます（保存済みのときは、トークンの文字を画面に出しません。QR には入ります）',
   '        --rotate-token: 保存済みのトークンを捨てて、新しく生成して保存します（ペアリングが無効になります。端末をなくしたときなどに。--token / GODRA_TOKEN とは併用できません）',
   '        端末（TTY）には、接続先とトークンの QR コードを出します（iPhone のカメラで読むと Egg が開く）。--no-qr で止める。--show-uri で、QR の下に URI（トークンを含む）も出す。--json では、QR の代わりに result.pairUri（トークンを含む。ログに残さないこと）',
   '        認証前の接続（hello を送る前）は、1 つの相手（IP）につき同時 4 本まで（全体で 16 本）。環境変数 GODRA_EGG_MAX_PRE_AUTH_PER_IP（1〜64）で変えられます',
@@ -52,7 +54,7 @@ const usage = (message, hint) => new GodraError('USAGE', message, { exit: EXIT.U
 
 // サブコマンドごとの、使えるオプション（--json / --session はどれでも受ける）
 const OPTIONS = {
-  serve: ['port', 'host', 'token', 'rotate-token', 'no-exec', 'allow-exec', 'no-qr', 'show-uri', 'pair-file', 'bonjour', 'no-bonjour', 'lan', 'qr-host'],
+  serve: ['port', 'host', 'token', 'rotate-token', 'no-exec', 'allow-exec', 'no-qr', 'show-uri', 'pair-file', 'bonjour', 'no-bonjour', 'lan', 'legacy-auth', 'no-legacy-auth', 'qr-host'],
   push: ['name', 'play', 'scene', 'timeout', 'godot', 'preset', 'include', 'host', 'show-url'],
   play: ['scene', 'timeout'],
   stop: ['timeout'],
@@ -72,7 +74,7 @@ export const commands = {
     const { values, positionals } = parse(args, {
       port: { type: 'string' }, host: { type: 'string' }, token: { type: 'string' },
       'rotate-token': { type: 'boolean' }, 'no-exec': { type: 'boolean' }, 'allow-exec': { type: 'boolean' }, 'no-qr': { type: 'boolean' }, 'show-uri': { type: 'boolean' },
-      'pair-file': { type: 'boolean' }, bonjour: { type: 'boolean' }, 'no-bonjour': { type: 'boolean' }, lan: { type: 'boolean' }, 'qr-host': { type: 'string' }, name: { type: 'string' }, play: { type: 'boolean' }, scene: { type: 'string' }, timeout: { type: 'string' }, godot: { type: 'string' },
+      'pair-file': { type: 'boolean' }, bonjour: { type: 'boolean' }, 'no-bonjour': { type: 'boolean' }, lan: { type: 'boolean' }, 'legacy-auth': { type: 'boolean' }, 'no-legacy-auth': { type: 'boolean' }, 'qr-host': { type: 'string' }, name: { type: 'string' }, play: { type: 'boolean' }, scene: { type: 'string' }, timeout: { type: 'string' }, godot: { type: 'string' },
       preset: { type: 'string' }, include: { type: 'string' }, 'show-url': { type: 'boolean' }, file: { type: 'boolean' }, out: { type: 'string' }, force: { type: 'boolean' },
       speed: { type: 'string' }, project: { type: 'string' },
     }, true);
@@ -82,7 +84,7 @@ export const commands = {
       if (!COMMON.has(k) && !OPTIONS[sub].includes(k)) throw usage(`--${k} は egg ${sub} では使えません`, 'godra egg --help');
     }
     if (sub === 'serve') {
-      if (rest.length) throw usage('egg serve に位置引数はありません（godra egg serve [--port N] [--host H] [--token T] [--rotate-token] [--no-qr] [--show-uri] [--pair-file] [--bonjour | --no-bonjour] [--lan] [--qr-host tailscale|lan|<addr>]）', 'godra egg --help');
+      if (rest.length) throw usage('egg serve に位置引数はありません（godra egg serve [--port N] [--host H] [--token T] [--rotate-token] [--no-qr] [--show-uri] [--pair-file] [--bonjour | --no-bonjour] [--lan] [--legacy-auth | --no-legacy-auth] [--qr-host tailscale|lan|<addr>]）', 'godra egg --help');
       return serve(values);
     }
     return control(sub, rest, values);
@@ -206,6 +208,8 @@ async function serve(values) {
   const listeners = [qr, ...plan.listeners.filter((l) => l !== qr)];
   const host = { host: qr.host, source: qr.source, notice: plan.notice };
   // godra.toml が安全側を緩められない決まりは、start と同じ（設定の読み方も同じ関数）
+  // proto 1（トークンを平文で送る旧方式）を受けるか: フラグ > 環境変数 GODRA_EGG_LEGACY_AUTH > 設定 egg.legacyAuth > 既定（リスナーで決める）。読めない指定は、起動する前に USAGE
+  const legacyAuth = legacyModeFrom({ allowFlag: !!values['legacy-auth'], denyFlag: !!values['no-legacy-auth'], setting: setting('egg.legacyAuth') });
   const noExec = values['allow-exec'] ? false : !!(values['no-exec'] || setting('exec.disable'));
   // Bonjour を広告するか（フラグ > 環境変数 GODRA_EGG_BONJOUR > アドレスで決める）。読めない指定は、起動する前に USAGE で断る
   const bonjourPlan = decideBonjour({ hosts: listeners.map((l) => l.host), flagOn: !!values.bonjour, flagOff: !!values['no-bonjour'] });
@@ -234,7 +238,7 @@ async function serve(values) {
   const params = {
     id, name, projectDir, nonce, git: gitInfo(projectDir), noExec,
     timeoutMs: 15_000, hangAfterMs: 0, ttlMs: 0, // 待ち受けは、操作が無くても止めない。固まりの判定もしない（心拍が無い）
-    remote: { host: host.host, listen: listeners.map((l) => ({ host: l.host, kind: l.kind })), port, token: tok.token, pingMs, maxPreAuthPerIp },
+    remote: { host: host.host, listen: listeners.map((l) => ({ host: l.host, kind: l.kind })), port, token: tok.token, pingMs, maxPreAuthPerIp, ...(legacyAuth === undefined ? {} : { legacyAuth }) },
   };
   // トークンは ps に見えない 0600 のファイルで渡す（supervisor が読んですぐ消す）
   const paramFile = path.join(sdir, `start-${nonce}.json`);
@@ -264,7 +268,8 @@ async function serve(values) {
   // supervisor からの知らせ（認証に失敗した接続があった）を、この端末に 1 行出す。stdout は --json の 1 行などに使うので、stderr に出す。
   // 知らせるのは相手のアドレスだけ（トークンは含まない）。同じ相手につき 1 分に 1 回までは、supervisor 側で絞っている
   child.on('message', (m) => {
-    if (m && m.type === 'auth-failed' && typeof m.peer === 'string') process.stderr.write(`${authFailureLine(m.peer)}\n`);
+    if (m && m.type === 'auth-failed' && typeof m.peer === 'string') process.stderr.write(`${m.why === 'legacy' ? legacyAuthFailureLine(m.peer) : authFailureLine(m.peer)}\n`);
+    else if (m && m.type === 'legacy-auth' && typeof m.text === 'string') process.stderr.write(`godra egg serve: 注意: ${m.text.replace(/[\x00-\x1f\x7f]/g, '?').slice(0, 300)}\n`);
   });
   child.channel?.unref?.(); // この接続だけでは、終了を待たせない
   // supervisor の終了は、広告を始める待ち時間の間も取りこぼさないよう、ここで受けておく
@@ -306,9 +311,9 @@ async function serve(values) {
   const urlOf = (h) => `ws://${net.isIPv6(h) ? `[${h}]` : h}:${listenPort}`;
   const url = urlOf(host.host);
   const listen = listeners.map((l) => ({ host: l.host, port: listenPort, kind: l.kind }));
-  // --lan で足した LAN は、暗号化されないことを 1 行で知らせる。ほかは、これまでの注意（Tailscale・127.0.0.1 以外のアドレス）
+  // --lan で足した LAN は、トークンは送られないが通信は暗号化されないことを 1 行で知らせる。ほかは、これまでの注意（Tailscale・127.0.0.1 以外のアドレス）
   const hostNotices = [...new Set(listeners.flatMap((l) => (lanOn && l.kind === 'lan'
-    ? [`LAN の接続は暗号化されません。信頼できる Wi-Fi でだけ使ってください（${l.host}。ws:// は、同じ Wi-Fi の盗聴でトークンが見えうる）`]
+    ? [`LAN の接続では、トークンは送られませんが、通信の内容は暗号化されません。信頼できる Wi-Fi でだけ使ってください（${l.host}）`]
     : hostWarnings(l.host))))];
   const notices = [...(host.notice ? [host.notice] : []), ...hostNotices, ...(tok.warnings ?? [])];
   const shown = tok.source === 'generated' ? tok.token : undefined; // 指定されたトークンは、もう知っているので、また出さない

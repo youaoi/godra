@@ -16,7 +16,7 @@ export const MAX_PRE_AUTH = 16; // 認証前の接続の同時数の上限（全
 export const MAX_PRE_AUTH_PER_IP = 4; // 同じ相手（IP）が持てる、認証前の接続の同時数。1 台が全体の枠を使い切れないようにする（iPhone の再接続は、2 秒に 1 本）
 export const MAX_BLOCKED_PER_IP = 2; // 拒否中（4429）の相手が、同時に持てる接続の数。理由（4429）を返す分だけ許し、あとは TCP のまま切る
 export const MAX_PRE_AUTH_PER_IP_LIMIT = 64; // 上限を変えるときの最大
-export const TOKEN_MIN = 16;
+export const TOKEN_MIN = 24; // 指定するトークン（--token / GODRA_TOKEN）の最小の長さ。proof（HMAC）を盗聴されたときの、オフラインの推測を防ぐ。生成するトークン（64 文字の hex）は、これより長い
 export const MAX_LISTENERS = 4; // 同時に待ち受けるアドレスの数の上限（--host a,b,c と --lan の合計）
 
 // ---- 待ち受けアドレス ----
@@ -135,7 +135,7 @@ export function defaultRouteAddress({ timeoutMs = 500, target = '192.0.2.1' } = 
 // 待ち受けるアドレスの決め方（複数）。戻り値: { listeners: [{ host, kind, source }], notice? }
 //  ・--host（カンマ区切りで複数）があればそれ。無ければ、Tailscale（無ければ 127.0.0.1）
 //  ・lan（--lan / GODRA_EGG_LAN / egg.lan）なら、LAN のアドレスを 1 つ足す（Tailscale が無ければ、LAN だけ。127.0.0.1 には戻さない）
-// LAN への待ち受けは、明示したときだけ（ws:// は暗号化されず、同じ Wi-Fi の盗聴でトークンが見えうる）
+// LAN への待ち受けは、明示したときだけ（ws:// は暗号化されない。トークンは送られないが、通信の内容は同じ Wi-Fi の人に見えうる）
 export async function pickHosts({ host, lan = false, interfaces = os.networkInterfaces(), tailscaleRun, defaultAddress } = {}) {
   let listeners;
   let notice;
@@ -189,9 +189,9 @@ export function checkHost(host) {
 export function hostWarnings(host) {
   if (isLoopback(host) || isTailscaleAddress(host)) return [];
   if (host === '0.0.0.0' || host === '::') {
-    return [`--host ${host} は、このマシンのすべてのネットワークで待ち受けます。ws:// は暗号化されず、同じネットワークの全員から接続を試せます（トークンで守られます）。信頼できるネットワークだけで使ってください`];
+    return [`--host ${host} は、このマシンのすべてのネットワークで待ち受けます。同じネットワークの全員から接続を試せます（トークンで守られます）。トークンは送られませんが、通信の内容は暗号化されません。信頼できるネットワークだけで使ってください`];
   }
-  return [`${host} は Tailscale のアドレスではありません。ws:// は暗号化されないので、同じネットワークの全員から接続を試せます（トークンで守られます）。信頼できるネットワークだけで使ってください`];
+  return [`${host} は Tailscale のアドレスではありません。同じネットワークの全員から接続を試せます（トークンで守られます）。トークンは送られませんが、通信の内容は暗号化されません。信頼できるネットワークだけで使ってください`];
 }
 
 // ---- トークン ----
@@ -210,8 +210,14 @@ export function resolveToken({ flag, env, store, rotate = false }) {
     if (!store) return { token: crypto.randomBytes(32).toString('hex'), source: 'generated', saved: false, file: null, warnings: [], commit() {} };
     return store.load({ rotate });
   }
-  if (given.length < TOKEN_MIN || given.length > 256 || !/^[\x21-\x7e]+$/.test(given)) {
-    throw new GodraError('USAGE', `トークンは ${TOKEN_MIN} 文字以上 256 文字以下の、空白を含まない ASCII 文字で指定してください`, {
+  if (given.length < TOKEN_MIN) {
+    throw new GodraError('USAGE', `${flag !== undefined ? '--token' : '環境変数 GODRA_TOKEN'} のトークンが短すぎます（${given.length} 文字。${TOKEN_MIN} 文字以上が必要です）`, {
+      exit: EXIT.USAGE,
+      hint: `認証の証明（HMAC）を盗聴されたとき、短いトークンはオフラインで総当たりされるためです。トークンの指定をやめれば、強い乱数（32 バイトの hex）を生成して保存します（ペアリングは QR で 1 回だけ）。決まった値を使うときは、${TOKEN_MIN} 文字以上の、推測されにくいものにしてください`,
+    });
+  }
+  if (given.length > 256 || !/^[\x21-\x7e]+$/.test(given)) {
+    throw new GodraError('USAGE', 'トークンは 256 文字以下の、空白を含まない ASCII 文字で指定してください', {
       exit: EXIT.USAGE, hint: '指定しなければ、強い乱数（32 バイトの hex）を生成して、保存します',
     });
   }
@@ -255,6 +261,82 @@ export function parseHello(msg) {
     headless: typeof msg.headless === 'boolean' ? msg.headless : null,
     proto: Number.isSafeInteger(msg.proto) ? msg.proto : null,
   };
+}
+
+// ---- チャレンジ応答（proto 2）----
+// 接続直後にサーバーが challenge（nonce）を送り、ブリッジは cnonce と proof（トークンの HMAC）を hello で返す。サーバーは proof を検証して、welcome（サーバー側の proof）を返す。
+// トークンそのものは、ネットワークに流れない。サーバーもトークンを知っていると証明するので（相互認証）、同じ id を名乗る偽の Mac に、トークンの代わりになるものは渡らない。
+// proof = hex(HMAC-SHA256(key = トークンの UTF-8 バイト列, msg = ラベル + nonce + "|" + cnonce))。ラベルを向きごとに分けて、片方の proof を、もう片方として使い回せない（反射攻撃）ようにする。
+export const PROTO = 2;
+export const LABEL_CLIENT = 'godra-egg/v2 client|';
+export const LABEL_SERVER = 'godra-egg/v2 server|';
+export const NONCE_HEX = /^[0-9a-f]{32}$/; // 16 バイトの乱数の hex
+export const PROOF_HEX = /^[0-9a-f]{64}$/; // HMAC-SHA256 の hex
+
+export const newNonce = () => crypto.randomBytes(16).toString('hex'); // 接続ごとに新しく作る（使い回さない）
+export const proofOf = (token, label, nonce, cnonce) => crypto.createHmac('sha256', Buffer.from(token, 'utf8')).update(`${label}${nonce}|${cnonce}`).digest('hex');
+
+// ブリッジの challenge に応じる（サーバー側の検証と、welcome の proof）。verifyClient は、長さを先に比べて timingSafeEqual（どの桁で違っても、同じ時間）
+export function makeProofCheck(token) {
+  return {
+    verifyClient(nonce, cnonce, proof) {
+      if (typeof proof !== 'string' || !PROOF_HEX.test(proof)) return false;
+      const want = Buffer.from(proofOf(token, LABEL_CLIENT, nonce, cnonce), 'hex');
+      const got = Buffer.from(proof, 'hex');
+      return got.length === want.length && crypto.timingSafeEqual(got, want);
+    },
+    welcomeProof: (nonce, cnonce) => proofOf(token, LABEL_SERVER, nonce, cnonce),
+  };
+}
+
+export const challengeMessage = (nonce) => JSON.stringify({ ev: 'challenge', v: PROTO, nonce });
+export const welcomeMessage = (proof) => JSON.stringify({ ev: 'welcome', proof });
+
+// hello が proto 2 の形かどうか（proto が 2 のもの。ev は問わない）。2 でなければ proto 1（旧ブリッジ）の扱い
+export const isProto2 = (msg) => typeof msg === 'object' && msg !== null && !Array.isArray(msg) && msg.proto === PROTO;
+
+// proto 2 の hello。形が不正なら null。token の項目があれば不正（平文のトークンを、proto 2 の hello に載せない。載せるのは、ダウングレードされたブリッジか、壊れたブリッジ）。
+// 表示に使う値は、parseHello と同じく型を確かめて切り詰める
+export function parseHelloV2(msg) {
+  if (!isProto2(msg) || msg.ev !== 'hello') return null;
+  if (Object.hasOwn(msg, 'token')) return null;
+  if (typeof msg.cnonce !== 'string' || !NONCE_HEX.test(msg.cnonce)) return null;
+  if (typeof msg.proof !== 'string' || !PROOF_HEX.test(msg.proof)) return null;
+  return {
+    cnonce: msg.cnonce,
+    proof: msg.proof,
+    godot: clip(msg.godot, 64),
+    headless: typeof msg.headless === 'boolean' ? msg.headless : null,
+    proto: PROTO,
+  };
+}
+
+// ---- proto 1（トークンを平文で送る旧方式）を受けるか ----
+// 既定: loopback と Tailscale のリスナーでは受ける（外から見えない・暗号化されている）。LAN・全アドレス・その他では拒否（平文の盗聴でトークンが見える）。
+// mode: undefined（既定）| true（--legacy-auth: どのリスナーでも受ける）| false（--no-legacy-auth: どのリスナーでも拒否）。kind は classifyHost の値
+export function legacyAllowed(kind, mode) {
+  if (mode === true) return true;
+  if (mode === false) return false;
+  return kind === 'loopback' || kind === 'tailscale';
+}
+
+// --legacy-auth / --no-legacy-auth / 環境変数・設定（GODRA_EGG_LEGACY_AUTH / egg.legacyAuth: allow | deny | auto）→ mode。両方のフラグは同時に使えない
+export function legacyModeFrom({ allowFlag = false, denyFlag = false, setting: value = '' } = {}) {
+  if (allowFlag && denyFlag) throw new GodraError('USAGE', '--legacy-auth と --no-legacy-auth は同時に使えません', { exit: EXIT.USAGE });
+  if (allowFlag) return true;
+  if (denyFlag) return false;
+  const v = String(value ?? '').trim().toLowerCase();
+  if (v === '' || v === 'auto') return undefined;
+  if (/^(1|true|yes|on|allow)$/.test(v)) return true;
+  if (/^(0|false|no|off|deny)$/.test(v)) return false;
+  throw new GodraError('USAGE', `GODRA_EGG_LEGACY_AUTH / egg.legacyAuth が読めません: ${JSON.stringify(value)}`, { exit: EXIT.USAGE, hint: 'allow（または 1）/ deny（または 0）/ auto（空）のどれかを指定してください' });
+}
+
+// proto 1 を受けたときの警告（起動中 1 回だけ。接続のたびには出さない）。トークンは平文でネットワークを通るので、受け入れていることを 1 行で知らせる
+export const LEGACY_WARNING = 'proto 1 のブリッジ（トークンを平文で送る旧方式）の接続を受け入れました。Egg を更新すると、トークンは送られなくなります（--no-legacy-auth で拒否できます）';
+export function createLegacyWarner(emit) {
+  let done = false;
+  return () => { if (done) return false; done = true; emit(LEGACY_WARNING); return true; };
 }
 
 // 認証前に小さくしておいた maxPayload を、認証後に大きくする。ws に公開の API が無いので、内部の値を書き換える。
@@ -301,6 +383,11 @@ export function createNotifier({ intervalMs = AUTH_NOTICE_INTERVAL_MS, maxEntrie
 export const peerLabel = (addr) => String(addr ?? 'unknown').replace(/[^\x21-\x7e]/g, '?').slice(0, 64);
 export function authFailureLine(addr) {
   return `godra egg serve: 認証に失敗した接続がありました（相手: ${peerLabel(addr)}）。Egg のトークンが古いかもしれません。QR を読み直してください`;
+}
+
+// proto 1（旧方式）をこのリスナーでは受けないために断ったとき、Mac に出す 1 行。相手のアドレス以外は入れない
+export function legacyAuthFailureLine(addr) {
+  return `godra egg serve: proto 1（トークンを平文で送る旧方式）の接続を断りました（相手: ${peerLabel(addr)}）。Egg を更新してください（トークンが平文で流れるのを承知で、このまま使うときは --legacy-auth）`;
 }
 
 // 接続元の表記を揃える（::ffff:1.2.3.4 → 1.2.3.4）

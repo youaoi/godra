@@ -8,11 +8,15 @@ import { retract } from '../core/inject.js';
 import { procStat } from '../core/ops2-hang.js';
 import { writeSession } from '../core/session.js';
 import {
-  AUTH_MAX_PAYLOAD, AUTH_TIMEOUT_MS, CLOSE_HELLO_TIMEOUT, CLOSE_TOO_MANY, CLOSE_UNAUTHORIZED, closeWith, parseHello, peerOf, raisePayloadLimit,
+  AUTH_MAX_PAYLOAD, AUTH_TIMEOUT_MS, CLOSE_HELLO_TIMEOUT, CLOSE_TOO_MANY, CLOSE_UNAUTHORIZED, challengeMessage, classifyHost, closeWith, isProto2, legacyAllowed,
+  newNonce, parseHello, parseHelloV2, peerOf, raisePayloadLimit, welcomeMessage,
 } from '../core/egg-serve.js';
 import { declareHung, hungError, stalledMs } from './hang.js';
 import { appendSupervisorLog } from './log.js';
 import { localOf, noteAuthFailure } from './remote.js';
+
+// この接続が来たリスナーの種類（classifyHost の値）。remote.js の upgrade が付ける。無ければ、接続先のアドレスから決める
+const listenerKind = (req) => req.godraListener?.kind ?? classifyHost(localOf(req) ?? '');
 
 // ローカル: Godot（ブリッジ）が逆接続する 127.0.0.1 の WebSocket
 export async function listenLocal(ctx) {
@@ -44,10 +48,10 @@ export function attachBridge(ctx) {
     // remote では、close フレームにコード（4401 / 4408）を付けて閉じる（理由はコードごとに固定。トークンのヒントは返さない）。
     // 通常のセッション（remote でない）と、サイズ超過・壊れたフレームは、今までどおり黙って切る
     let refused = false;
-    const refuse = (code) => {
+    const refuse = (code, why) => {
       if (!refused && !authed && remote) {
         ctx.limiter.fail(addr);
-        if (code) noteAuthFailure(ctx, addr, code);
+        if (code) noteAuthFailure(ctx, addr, code, why);
       }
       refused = true;
       if (remote && code && !authed) closeWith(ws, code);
@@ -56,6 +60,10 @@ export function attachBridge(ctx) {
     // 5 秒以内に認証しないものは閉じる
     const authTimer = setTimeout(() => { if (!authed) refuse(CLOSE_HELLO_TIMEOUT); }, AUTH_TIMEOUT_MS);
     ws.on('close', () => { clearTimeout(authTimer); leavePreAuth(); });
+    // proto 2（チャレンジ応答）: 接続のたびに新しい nonce を送る。proto 1 の旧ブリッジは、未知の ev（id が無いもの）を無視するだけ。
+    // 認証前は、challenge の中身（nonce）以外を、相手に何も返さない。nonce は接続ごとの値で、ログ・session.json・close の理由には書かない
+    const nonce = remote ? newNonce() : null;
+    if (remote) ws.send(challengeMessage(nonce), () => {});
     // maxPayload を超えた、壊れたフレームなど。'error' に listener が無いと supervisor ごと落ちる
     ws.on('error', () => refuse());
     ws.on('pong', () => { ws.alive = true; });
@@ -65,8 +73,8 @@ export function attachBridge(ctx) {
       try { msg = JSON.parse(data.toString()); } catch { if (!authed) refuse(CLOSE_UNAUTHORIZED); return; }
       if (typeof msg !== 'object' || msg === null || Array.isArray(msg)) { if (!authed) refuse(CLOSE_UNAUTHORIZED); return; }
       if (!authed) {
-        const hello = parseHello(msg);
-        if (hello && ctx.tokenOk(hello.token) && (remote || !ctx.bridge)) {
+        // 認証が通ったあとの共通の処理（置き換え・session.json）。hello は表示用の値だけ（トークン・proof は入れない）
+        const establish = (hello) => {
           authed = true;
           clearTimeout(authTimer);
           leavePreAuth();
@@ -85,6 +93,25 @@ export function attachBridge(ctx) {
           }
           ctx.ready = false; // この接続の ready を待つ
           writeSession(p.id, { hello: { godot: hello.godot, headless: hello.headless, proto: hello.proto }, ...(remote ? { status: 'connecting', via: localOf(req) } : {}) });
+        };
+        if (remote && isProto2(msg)) {
+          // proto 2: トークンは送られてこない。proof（HMAC）を、この接続の nonce と cnonce で検証する。トークンが載っていれば、平文で送るブリッジなので拒否する
+          const hello2 = parseHelloV2(msg);
+          if (hello2 && ctx.proofCheck.verifyClient(nonce, hello2.cnonce, hello2.proof)) {
+            // 先に welcome（サーバーもトークンを知っているという証明）を返す。そのあと、既存の確立の処理（ready を待つ）
+            ws.send(welcomeMessage(ctx.proofCheck.welcomeProof(nonce, hello2.cnonce)), () => {});
+            establish(hello2);
+          } else {
+            refuse(CLOSE_UNAUTHORIZED);
+          }
+          return;
+        }
+        // proto 1（トークンを平文で送る旧方式）。remote では、リスナーの種類で受けるか決める。受けないものは、hello の中身を見ずに断る
+        if (remote && !legacyAllowed(listenerKind(req), remote.legacyAuth)) { refuse(CLOSE_UNAUTHORIZED, 'legacy'); return; }
+        const hello = parseHello(msg);
+        if (hello && ctx.tokenOk(hello.token) && (remote || !ctx.bridge)) {
+          establish(hello);
+          if (remote) ctx.legacyWarn();
         } else {
           refuse(CLOSE_UNAUTHORIZED);
         }

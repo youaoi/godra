@@ -213,13 +213,13 @@ test('保存できない場所でも、生成したトークンで動く（警�
 test('resolveToken: --token > GODRA_TOKEN > 保存済み / 生成。指定したトークンは store に触れない。--rotate-token は指定と併用できない', () => {
   const calls = [];
   const store = { load: (o) => { calls.push(o); return { token: 'x'.repeat(64), source: 'saved', commit() {}, warnings: [] }; } };
-  assert.equal(resolveToken({ flag: 'f'.repeat(20), env: 'e'.repeat(20), store }).source, 'flag');
-  assert.equal(resolveToken({ env: 'e'.repeat(20), store }).source, 'env');
+  assert.equal(resolveToken({ flag: 'f'.repeat(24), env: 'e'.repeat(24), store }).source, 'flag');
+  assert.equal(resolveToken({ env: 'e'.repeat(24), store }).source, 'env');
   assert.equal(calls.length, 0);
   assert.equal(resolveToken({ store }).source, 'saved');
   assert.equal(resolveToken({ env: '', store, rotate: true }).source, 'saved');
   assert.deepEqual(calls, [{ rotate: false }, { rotate: true }]);
-  for (const o of [{ flag: 'f'.repeat(20) }, { env: 'e'.repeat(20) }]) {
+  for (const o of [{ flag: 'f'.repeat(24) }, { env: 'e'.repeat(24) }]) {
     assert.throws(() => resolveToken({ ...o, store, rotate: true }), (e) => e.code === 'USAGE' && e.exit === 2 && /rotate-token/.test(e.message));
   }
   assert.equal(calls.length, 2);
@@ -388,11 +388,11 @@ test('--rotate-token: 保存済みを捨てて作り直す（古いトークン�
 
   // 併用はエラー（待ち受けは始まらず、保存済みは変わらない）
   const keep = saved();
-  const bad1 = await godra(['egg', 'serve', '--port', '0', '--host', '127.0.0.1', '--rotate-token', '--token', 'x'.repeat(20), '--json']);
+  const bad1 = await godra(['egg', 'serve', '--port', '0', '--host', '127.0.0.1', '--rotate-token', '--token', 'x'.repeat(24), '--json']);
   assert.equal(bad1.code, 2, bad1.err);
   assert.equal(JSON.parse(bad1.err).error.code, 'USAGE');
   assert.match(JSON.parse(bad1.err).error.message, /--rotate-token.*--token/);
-  const bad2 = await godra(['egg', 'serve', '--port', '0', '--host', '127.0.0.1', '--rotate-token', '--json'], { env: { GODRA_TOKEN: 'y'.repeat(20) } });
+  const bad2 = await godra(['egg', 'serve', '--port', '0', '--host', '127.0.0.1', '--rotate-token', '--json'], { env: { GODRA_TOKEN: 'y'.repeat(24) } });
   assert.equal(bad2.code, 2, bad2.err);
   assert.match(JSON.parse(bad2.err).error.message, /GODRA_TOKEN/);
   assert.equal(saved(), keep);

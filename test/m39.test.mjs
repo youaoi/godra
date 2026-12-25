@@ -413,7 +413,7 @@ function idleWs(url) {
 
 test('S6: 1 つの IP が hello を送らずに 16 本つないでも、持てるのは 4 本まで。ほかの IP（正規の iPhone）は、つながって ready になる', async () => {
   // '::' で待ち受けると、::1（攻撃側）と 127.0.0.1（iPhone 側）が、別の IP として見える
-  const s = await serve({ host: '::' });
+  const s = await serve({ host: '::', args: ['--legacy-auth'] }); // 全アドレスでは、proto 1 の偽ブリッジを受けるために --legacy-auth（ここは認証前の制限を確かめる）
   const attackers = [];
   let legit;
   try {
@@ -440,7 +440,7 @@ test('S6: 1 つの IP が hello を送らずに 16 本つないでも、持て�
 });
 
 test('S6: TCP だけつないで HTTP を送らない接続（upgrade が済まない）も、IP ごとに数える。ほかの IP は影響を受けない', async () => {
-  const s = await serve({ host: '::' });
+  const s = await serve({ host: '::', args: ['--legacy-auth'] }); // 全アドレスでは、proto 1 の偽ブリッジを受けるために --legacy-auth（ここは認証前の制限を確かめる）
   const socks = [];
   let legit;
   try {
@@ -498,7 +498,7 @@ test('S6: 正規の iPhone の再接続（0.2 秒ごと・古い接続は開い�
 });
 
 test('S6: 拒否中（4429）の相手は、同時に 2 本までしか TCP を持てない。洪水の最中も、ほかの IP は通る。supervisor は落ちない', async () => {
-  const s = await serve({ host: '::' });
+  const s = await serve({ host: '::', args: ['--legacy-auth'] }); // 全アドレスでは、proto 1 の偽ブリッジを受けるために --legacy-auth（ここは認証前の制限を確かめる）
   let legit;
   const flood = [];
   try {

@@ -5,10 +5,10 @@
 //
 //   不変（createCtx が決める）: p remote sdir lockFile journalFile resultFile logFile stackFile
 //   結果ファイル:      finished（finish が書く）。finish / fail はこのファイルが持つ（start / egg serve は、結果ファイルが現れた瞬間に読む）
-//   main.js:           token tokenOk sock port（port は listen のあと）
+//   main.js:           token tokenOk proofCheck sock port（port は listen のあと）
 //   godot-proc.js:     godotPath env godot startTimer
 //   hang.js:           udp hbPort hb hung hangPromise hangTimer stacks（stacks は createCtx が作る）
-//   remote.js:         limiter notifier preAuth listenOn httpServers pingTimer wss（remote のとき）
+//   remote.js:         limiter notifier preAuth legacyWarn listenOn httpServers pingTimer wss（remote のとき）
 //   bridge-link.js:    wss（remote でないとき）bridge ready pending nextId
 //   ctl-server.js:     ctl lastActivity（ping 以外の要求のたび）
 //   ctl-handlers.js:   lastCmd recordOnExit draining（stop）
@@ -65,6 +65,8 @@ export function createCtx(p) {
     rotateTimer: null,
     token: null,
     tokenOk: null,
+    proofCheck: null, // remote のとき: proto 2（チャレンジ応答）の proof の検証と welcome の proof
+    legacyWarn: null, // remote のとき: proto 1 を受けた警告（起動中 1 回だけ）
     hbPort: null,
     limiter: null,
     notifier: null,
