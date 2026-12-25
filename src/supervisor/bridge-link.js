@@ -18,6 +18,9 @@ import { localOf, noteAuthFailure } from './remote.js';
 // この接続が来たリスナーの種類（classifyHost の値）。remote.js の upgrade が付ける。無ければ、接続先のアドレスから決める
 const listenerKind = (req) => req.godraListener?.kind ?? classifyHost(localOf(req) ?? '');
 
+// proto 1 の hello の形か（ev が hello で、token が文字列）。中身（トークン）が合っているかは見ない
+const isProto1Shape = (msg) => msg.ev === 'hello' && typeof msg.token === 'string';
+
 // ローカル: Godot（ブリッジ）が逆接続する 127.0.0.1 の WebSocket
 export async function listenLocal(ctx) {
   ctx.wss = new WebSocketServer({ host: '127.0.0.1', port: 0, maxPayload: AUTH_MAX_PAYLOAD });
@@ -106,8 +109,10 @@ export function attachBridge(ctx) {
           }
           return;
         }
-        // proto 1（トークンを平文で送る旧方式）。remote では、リスナーの種類で受けるか決める。受けないものは、hello の中身を見ずに断る
-        if (remote && !legacyAllowed(listenerKind(req), remote.legacyAuth)) { refuse(CLOSE_UNAUTHORIZED, 'legacy'); return; }
+        // proto 1（トークンを平文で送る旧方式）。remote では、リスナーの種類で受けるか決める。受けないものは、hello の中身は見ずに断る。
+        // ただし、proto 1 の形（ev が hello で、token が文字列）でないものは、旧方式のブリッジではない（トークンを知らない相手の、任意の JSON）。
+        // 'legacy'（--legacy-auth の案内を出す断り方）にせず、ふつうの認証の失敗にする
+        if (remote && !legacyAllowed(listenerKind(req), remote.legacyAuth)) { refuse(CLOSE_UNAUTHORIZED, isProto1Shape(msg) ? 'legacy' : undefined); return; }
         const hello = parseHello(msg);
         if (hello && ctx.tokenOk(hello.token) && (remote || !ctx.bridge)) {
           establish(hello);

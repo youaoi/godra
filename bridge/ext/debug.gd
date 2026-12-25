@@ -96,13 +96,17 @@ func _poll() -> void:
 	match _b._ws.get_ready_state():
 		WebSocketPeer.STATE_OPEN:
 			_b._say_hello()
-			if not _b._said_ready:
+			# bridge.gd と同じ約束: 認証が確立する（proto 2 は welcome を検証できる）まで、ready を送らず、受け取ったものはゲームへ渡さない
+			if not _b._said_ready and _b._auth.established():
 				# 起動の途中（_ready など）で止まった。start を待たせない
 				_b._said_ready = true
 				var scene: Node = _b.get_tree().current_scene
 				_b._send({"ev": "ready", "scene": scene.scene_file_path if scene != null else ""})
 			while _b._ws.get_available_packet_count() > 0:
-				_answer(_b._ws.get_packet().get_string_from_utf8())
+				var text: String = _b._ws.get_packet().get_string_from_utf8()
+				if _b._auth.consume(text):
+					continue  # challenge / welcome。認証が済むまで、サーバーからのコマンドは、受け付けない
+				_answer(text)
 		WebSocketPeer.STATE_CLOSED:
 			_quit()  # supervisor が居なくなった
 

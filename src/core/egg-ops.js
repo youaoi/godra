@@ -74,11 +74,32 @@ export async function scenarioPull(session, name, { out, force = false, timeoutM
 export const MAX_SCENARIO_BYTES = 8 * 1024 * 1024; // ブリッジの受け取れる上限（16MB）の半分まで
 
 // ファイルのシナリオを読んで、検査して、名前と文字列を返す（送る前の検査。端末も検証して整形する）
+// 通常のファイルだけを、上限（max バイト）までで読む。FIFO・デバイスなど（サイズ 0 と報告されて、読み続けたり、開くだけで止まったりする）は断る
+function readRegularFile(file, max) {
+  const tooBig = () => new GodraError('USAGE', `${file} が大きすぎます（${max} バイトまで）`, { exit: EXIT.USAGE });
+  const notRegular = () => new GodraError('USAGE', `${file} は通常のファイルではありません`, { exit: EXIT.USAGE, hint: 'FIFO・デバイスなどは読めません。JSON のファイルを指定してください' });
+  const st = fs.statSync(file); // 開く前に種類を見る（FIFO は、開くだけで、書き手が来るまで止まる）
+  if (!st.isFile()) throw notRegular();
+  if (st.size > max) throw tooBig();
+  const fd = fs.openSync(file, fs.constants.O_RDONLY | (fs.constants.O_NONBLOCK ?? 0));
+  try {
+    if (!fs.fstatSync(fd).isFile()) throw notRegular(); // stat と open の間に差し替えられても、開いたものを確かめる
+    const buf = Buffer.alloc(max + 1);
+    let n = 0;
+    for (;;) {
+      const r = fs.readSync(fd, buf, n, buf.length - n, null);
+      if (r === 0) break;
+      n += r;
+      if (n > max) throw tooBig(); // 読んでいる間に、大きくなった
+    }
+    return buf.subarray(0, n);
+  } finally { fs.closeSync(fd); }
+}
+
 export function readScenarioFile(file, nameOpt) {
   let buf;
   try {
-    if (fs.statSync(file).size > MAX_SCENARIO_BYTES) throw new GodraError('USAGE', `${file} が大きすぎます（${MAX_SCENARIO_BYTES} バイトまで）`, { exit: EXIT.USAGE });
-    buf = fs.readFileSync(file);
+    buf = readRegularFile(file, MAX_SCENARIO_BYTES);
   } catch (e) {
     if (e instanceof GodraError) throw e;
     throw new GodraError('USAGE', `${file} を読めません（${e.code ?? e.message}）`, { exit: EXIT.USAGE });

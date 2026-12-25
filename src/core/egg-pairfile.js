@@ -8,7 +8,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { EXIT, GodraError } from './errors.js';
 import { SAVED_FORMAT, tokenPath } from './egg-token.js';
-import { writeFileExclusive } from './fsutil.js';
+import { writeAtomic, writeFileExclusive } from './fsutil.js';
 
 export const EXTENSION = '.godraegg';
 export const FILE_NAME = `godra-egg${EXTENSION}`;
@@ -26,7 +26,10 @@ export function writePairFile(dir, uri, { force = false } = {}) {
   fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
   const file = path.join(dir, FILE_NAME);
   try {
-    writeFileExclusive(file, uri, { mode: 0o600, force, chmod: true }); // umask や既存のファイルに関係なく 0600
+    // umask や既存のファイルに関係なく 0600。--force のときは、新しい 0600 の一時ファイルに書いて rename で置き換える
+    // （既存のファイルを開いて書くと、緩い権限のままトークンが書かれる時間ができ、シンボリックリンクなら、リンク先を書き換えてしまう）
+    if (force) writeAtomic(file, uri, { mode: 0o600, chmod: true });
+    else writeFileExclusive(file, uri, { mode: 0o600, chmod: true });
   } catch (e) {
     if (e.code === 'EEXIST') throw new GodraError('EXISTS', `${file} は既にあります`, { exit: EXIT.CONFLICT, hint: '--force で上書きします（中身は、新しいペアリング情報になります）' });
     throw new GodraError('WRITE_FAILED', `ペアリングのファイルを書けませんでした（${e.code ?? e.message}: ${file}）`, { exit: EXIT.GAME });
@@ -67,9 +70,14 @@ export function createServePairFile(uri, { tmp = os.tmpdir() } = {}) {
 
 // egg pair --file: --out があればそこ（無ければ作る）、なければ新しい一時フォルダ。消すのは、利用者
 export function createPairFile(uri, { out, force = false, tmp = os.tmpdir() } = {}) {
-  const dir = out !== undefined ? path.resolve(out) : fs.mkdtempSync(path.join(fs.realpathSync(tmp), PAIR_PREFIX));
-  const w = writePairFile(dir, uri, { force });
-  return { ...w, temporary: out === undefined };
+  const temporary = out === undefined;
+  const dir = temporary ? fs.mkdtempSync(path.join(fs.realpathSync(tmp), PAIR_PREFIX)) : path.resolve(out);
+  try {
+    return { ...writePairFile(dir, uri, { force }), temporary };
+  } catch (e) {
+    if (temporary) fs.rmSync(dir, { recursive: true, force: true }); // 作った一時フォルダは、書けなかったなら残さない
+    throw e;
+  }
 }
 
 // 保存済みのトークンを読む（作らない。egg serve が作ったものだけ）。無い・使えないときは、先に egg serve を案内する

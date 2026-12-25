@@ -48,7 +48,8 @@ export function isolatedEnv(home) {
   return { ...process.env, HOME: home, XDG_DATA_HOME: path.join(home, '.local', 'share') };
 }
 
-export function runImport(godot, projectDir, env, logFile, timeoutMs = 300_000) {
+// running を渡すと、running.child に子を入れる（呼ぶ側が、Ctrl-C などの中断のときに止められる。egg push の初回の取り込み）
+export function runImport(godot, projectDir, env, logFile, timeoutMs = 300_000, running) {
   return new Promise((resolve, reject) => {
     const out = fs.openSync(logFile, 'a', 0o600);
     let child;
@@ -59,11 +60,13 @@ export function runImport(godot, projectDir, env, logFile, timeoutMs = 300_000) 
       reject(importError(`--import を起動できませんでした（${e.code ?? e.message}）`, logFile));
       return;
     }
+    if (running) running.child = child;
     let done = false;
     const finish = (err) => {
       if (done) return;
       done = true;
       clearTimeout(timer);
+      if (running?.child === child) running.child = null;
       fs.closeSync(out);
       if (err) reject(err);
       else resolve();

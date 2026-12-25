@@ -14,7 +14,7 @@ const CLOSE_UNAUTHORIZED := 4401   # トークン違い・hello の形が不正 
 const CLOSE_HELLO_TIMEOUT := 4408  # hello が間に合わなかった（一時的）
 const CLOSE_TOO_MANY := 4429       # 認証の失敗が続いて、拒否されている（一時的。サーバー側の拒否は 1 分続く）
 const RECONNECT_WAITS := [2.0, 5.0, 10.0, 30.0]  # つなぎ直すまでの待ち（秒）。4408 / 4429 のたびに、次の段へ（30 秒が上限）
-const ACCEPTED_AFTER_MS := 1500    # この間、閉じられずに開いたままなら、hello が通った（受け入れられた）とみなす
+const ACCEPTED_AFTER_MS := 1500    # 認証が確立してから（established）、この間、閉じられずに開いたままなら、受け入れられたとみなす
 
 var b   # ブリッジのノード（bridge.gd）
 var reconnect_at := 0         # GODRA_KEEP_ALIVE=1 のとき、つなぎ直す時刻（Time.get_ticks_msec()。実時間で数える。--fixed-fps でも秒は秒）
@@ -41,8 +41,10 @@ func on_open() -> void:
 	if opened_at < 0:
 		opened_at = Time.get_ticks_msec()
 		b._auth.begin()  # 開いた最初のフレーム: 認証（challenge を待つ）を最初から
-	elif wait_step > 0 and Time.get_ticks_msec() - opened_at >= ACCEPTED_AFTER_MS:
-		wait_step = 0  # 閉じられずに開き続けた = hello が通った。待ちを 2 秒に戻す
+	elif wait_step > 0 and b._auth.established() and Time.get_ticks_msec() - opened_at >= ACCEPTED_AFTER_MS:
+		# 閉じられずに開き続けた、かつ認証が確立した（proto 2 は welcome を検証できた）= 受け入れられた。待ちを 2 秒に戻す。
+		# 認証が通らないまま開いているだけ（サーバーが 5 秒で 4408 を返す）では戻さない。戻すと、間隔が伸びない（5 → 10 → 30 秒）
+		wait_step = 0
 
 
 # 接続が閉じている間、毎フレーム呼ばれる（GODRA_KEEP_ALIVE=1 のときだけ）

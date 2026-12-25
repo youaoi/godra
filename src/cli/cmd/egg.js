@@ -1,7 +1,6 @@
 // Egg の待ち受け。Godot は起動せず、端末側のブリッジが逆接続してくるのを待つ。説明は docs/features/egg.md。
 // supervisor は src/supervisor/main.js（p.remote があるとき）。ここでは引数を確かめて、supervisor を起動し、接続先とトークンを画面に出す。
 import fs from 'node:fs';
-import os from 'node:os';
 import net from 'node:net';
 import path from 'node:path';
 import crypto from 'node:crypto';
@@ -15,7 +14,7 @@ import { isAlive, readSession, reapStale } from '../../core/session.js';
 import { gitInfo } from '../../core/fleet.js';
 import { intOf, setting } from '../../core/config.js';
 import { loadOrCreateToken } from '../../core/egg-token.js';
-import { DEFAULT_PORT, authFailureLine, bannerLines, checkHost, classifyHost, hostWarnings, lanFromInterfaces, defaultRouteAddress, legacyAuthFailureLine, legacyModeFrom, pairName, pairNameWanted, pairQrFallbacks, pairUri, pairingLines, pickHost, pickHosts, pickQrHost, preAuthPerIpFrom, resolveToken } from '../../core/egg-serve.js';
+import { DEFAULT_PORT, authFailureLine, bannerLines, checkHost, classifyHost, isAnyAddress, hostWarnings, legacyAuthFailureLine, legacyModeFrom, pairName, pairNameWanted, pairQrFallbacks, pairUri, pairingLines, pickHosts, pickQrHost, pickPairHost, preAuthPerIpFrom, resolveToken } from '../../core/egg-serve.js';
 import { CALL_TIMEOUT_MS, pickEggSession } from '../../core/egg-call.js';
 import { DEFAULT_TIMEOUT_MS, eggPush } from '../../core/egg-push.js';
 import { eggLs, eggPlay, eggStop, recordStart, recordStop, scenarioLs, scenarioPlay, scenarioPull, scenarioPush, scenarioRm } from '../../core/egg-ops.js';
@@ -42,6 +41,7 @@ export const help = [
   '  egg push [<プロジェクトのパス>] [--name <名前>] [--play] [--scene res://x.tscn] [--session <名前>] [--timeout 5m] [--host <addr>] [--godot <path>] [--preset <名前>] [--include <glob,…>] [--show-url]',
   '        プロジェクトを pck にして、使い捨ての HTTP サーバー（egg serve と同じアドレス。1 回限りの乱数のパス。pck と project.godot の 2 つだけ。取得されたら閉じる）で端末に取りに来てもらい、sha256 を確かめて入れる。--play で、そのまま再生',
   '        --no-exec のセッションでは使えません（端末のメソッドを呼ぶため）。URL は画面にも --json にも出さない（--show-url のときだけ）。--preset: プロジェクトの export_presets.cfg のプリセットを使う（無指定は、iOS 向けの一時のプリセット）',
+  '        配信の接続は、通信が 30 秒進まなければ切り（GODRA_EGG_HTTP_IDLE_MS、0 で無効）、同じ相手（IP）から同時に 4 本まで（GODRA_EGG_HTTP_PER_IP、0 で無効）',
   '  egg play <名前> [--scene res://x.tscn]   端末に入っているプロジェクト（同梱の alpha / beta を含む）を再生する（実行中なら入れ替える）',
   '  egg stop   端末で再生中のゲームを止める',
   '  egg ls   端末の状態（実行中のもの、プロジェクト、シナリオ、取り込み）',
@@ -164,15 +164,20 @@ async function scenario(session, rest, values, timeoutMs) {
 // URI に載せる Mac の名前と ID（どちらも Bonjour の TXT の name / id と同じ値。秘密ではなく、認証には使わない）。
 //  ・name: --no-pair-name / GODRA_EGG_PAIR_NAME=0 なら載せない（id は、ランダムな値で個人の情報を含まないので、載せる）
 //  ・id: <GODRA_HOME>/egg-id（無ければ作る）。作れない・読めないときは、id なしで続ける（warnings に 1 行。QR などは止めない）
+// 戻り値の idError は、ID を作れなかったときの理由（Bonjour の広告も、同じ ID を使うので、ここで 1 回だけ読む。2 回呼ばない）
 function pairExtrasOf(values) {
   const warnings = [];
   let id;
+  let idError;
   try {
     const saved = loadOrCreateId();
     id = saved.id;
     warnings.push(...saved.warnings);
-  } catch (e) { warnings.push(`ペアリングの URI に id を載せられません（この Mac の ID を保存できません: ${e.code ?? e.message}）。id なしで続けます`); }
-  return { name: pairNameWanted({ flagOff: !!values['no-pair-name'] }) ? pairName(displayName()) : undefined, id, warnings };
+  } catch (e) {
+    idError = e.code ?? e.message;
+    warnings.push(`ペアリングの URI に id を載せられません（この Mac の ID を保存できません: ${idError}）。id なしで続けます`);
+  }
+  return { name: pairNameWanted({ flagOff: !!values['no-pair-name'] }) ? pairName(displayName()) : undefined, id, idError, warnings };
 }
 
 async function pair(rest, values) {
@@ -192,14 +197,7 @@ async function pair(rest, values) {
     host = values.host ?? pickQrHost(ls, values['qr-host']).host;
     port = explicitPort ?? running.listen.port;
   } else {
-    const want = values['qr-host'];
-    if (want === 'lan') {
-      const l = lanFromInterfaces(os.networkInterfaces(), await defaultRouteAddress());
-      if (!l) throw usage('LAN のアドレス（プライベート IPv4）が見つかりません', '--host にアドレスを直接指定してください');
-      host = l.host;
-    } else if (want === 'loopback') host = '127.0.0.1';
-    else if (want !== undefined && want !== 'tailscale') { checkHost(want); host = want; }
-    else host = pickHost({ host: values.host }).host;
+    host = (await pickPairHost({ host: values.host, want: values['qr-host'] })).host;
     port = explicitPort ?? DEFAULT_PORT;
   }
   if (isWildcard(host)) throw usage(`待ち受けが全アドレス（${host}）なので、端末に渡すアドレスを決められません`, '--host に、端末から届くこのマシンのアドレス（Tailscale など）を指定してください');
@@ -353,12 +351,8 @@ async function serve(values) {
   // Bonjour。広告に失敗しても、待ち受けは止めない（理由を 1 行出して続ける）。トークンは広告に入れない（id と name だけ）
   const bonjourInfo = { advertised: false, name: null, id: null, ...(bonjourPlan.advertise ? {} : { reason: bonjourPlan.reason }) };
   if (bonjourPlan.advertise) {
-    let adId = null;
-    try {
-      const saved = loadOrCreateId();
-      adId = saved.id;
-      for (const w of saved.warnings) notices.push(w);
-    } catch (e) { bonjourInfo.reason = `広告できません（この Mac の ID を保存できません: ${e.code ?? e.message}）`; }
+    const adId = extras.id ?? null; // ペアリング URI と同じ ID（上の pairExtrasOf で 1 回だけ読んだもの。警告も、そこで出し済み）
+    if (!adId) bonjourInfo.reason = `広告できません（この Mac の ID を保存できません: ${extras.idError}）`;
     if (adId) {
       if (bonjourPlan.warning) notices.push(bonjourPlan.warning);
       const adv = await startAdvertise({ port: listenPort, id: adId, onNotice: (t) => process.stderr.write(`${t}\n`) });
@@ -380,12 +374,12 @@ async function serve(values) {
     const color = !process.env.NO_COLOR && process.env.TERM !== 'dumb';
     const pairing = pairingLines({
       uri, qrFallbacks: pairQrFallbacks(uriParts), isTTY: !!process.stdout.isTTY, columns: process.stdout.columns, noQr: !!values['no-qr'], showUri: !!values['show-uri'], color,
-      wildcard: host.host === '0.0.0.0' || host.host === '::',
+      wildcard: isAnyAddress(host.host),
     });
     const pairFileLines = pairFile ? [
       `  AirDrop 用のファイル: ${pairFile.file}`,
       '    端末に送り、Egg で開くと、接続先とトークンが入ります（中身はトークンを含みます。この待ち受けを止めると消えます）',
-      ...(host.host === '0.0.0.0' || host.host === '::' ? ['    注意: --host が全アドレス（0.0.0.0 / ::）のままなので、ファイルの接続先は端末から届きません。--host にこのマシンのアドレスを指定してください'] : []),
+      ...(isAnyAddress(host.host) ? ['    注意: --host が全アドレス（0.0.0.0 / ::）のままなので、ファイルの接続先は端末から届きません。--host にこのマシンのアドレスを指定してください'] : []),
     ] : [];
     process.stdout.write(`${[...bannerLines({ url, kind: qr.kind, extraUrls: listeners.slice(1).map((l) => ({ url: urlOf(l.host), kind: l.kind })), token: shown, tokenSource: tok.source, tokenFile: tok.file, tokenSaved: !!tok.saved, rotated: rotate, sessionId: id, name, notices }), bonjourLine, ...pairing, ...pairFileLines].join('\n')}\n`);
   }
