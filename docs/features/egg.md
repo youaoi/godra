@@ -329,7 +329,7 @@ godra egg push ~/games/mygame --play
 
 - `egg play <名前> [--scene res://x.tscn]`: 同梱の `alpha` / `beta`、または入れたプロジェクトを再生します（実行中なら入れ替える）。
 - `egg stop`: 再生中のゲームを止めます。
-- `egg ls`: `status()` を読みやすくします（実行中のもの、プロジェクト、シナリオ、取り込みの状態）。`--json` では、`status()` の返事そのままです。
+- `egg ls`: `status()` を読みやすくします（実行中のもの、プロジェクト、シナリオ、取り込みの状態）。「実行中」は `current`（プロジェクト名）で決まります。`playing` / `replaying` はシナリオの再生中で、ゲームの実行中ではありません（`[シナリオ再生中]` と出します）。`--json` では、`status()` の返事そのままです。
 
 ### `scenario`
 
@@ -371,6 +371,8 @@ godra egg pair --file [--out <フォルダ>] [--force] [--host <addr>] [--port N
 | `install_status(name)` | `{ state: "queued" \| "downloading" \| "ready" \| "error", bytes, error }` |
 | `play(name, scene = "")` / `stop_game()` / `list_projects()` | 同梱の `alpha` / `beta`、または入れたもの |
 | `scenario_list()` / `scenario_get(name)`（JSON の文字列）/ `scenario_put(name, json)` / `scenario_delete(name)` / `scenario_play(name, speed = 1.0)` / `scenario_record_start(name, project, scene)` / `scenario_record_stop()` | |
+
+**注意**: 実行中のプロジェクトと同じ名前で `install_start` すると、そのゲームは止まります（入れ替えるため）。`install_start` の `sha256` は必須で、`scenario_put` は端末が検証して、不正なら `{ "ok": false, "error": … }` を返します（Mac はその `error` をそのまま出します）。`status()` の形は `{ current, scene, playing, recording, replaying, projects, scenarios, installing }` です。
 
 `projects` と `scenarios` の要素は、名前の文字列でも、`{ "name": … }` の辞書でも、読めます。`install_start` に渡す URL のホストは、`egg serve` の待ち受けアドレス（`--host` を付けたときは、その値）です。
 

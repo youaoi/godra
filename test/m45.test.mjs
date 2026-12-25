@@ -116,7 +116,7 @@ async function serve({ args = [], env = {}, host = '127.0.0.1', json: asJson = t
 
 function fakeEgg(s, opts = {}) {
   const st = {
-    projects: ['alpha', 'beta'], scenarios: new Map(), calls: [], installing: { name: '', state: '', error: '' }, current: '', scene: '', playing: false,
+    projects: ['alpha', 'beta'], scenarios: new Map(), calls: [], installing: { name: '', state: '', error: '' }, current: '', scene: '', playing: false, replaying: false,
     fetched: null, rawPut: null, ...opts.state,
   };
   const mode = opts.mode ?? 'ok'; // ok | stall（取りに行かない）| error（取り込みが失敗）
@@ -148,7 +148,7 @@ function fakeEgg(s, opts = {}) {
   const handle = (method, args) => {
     switch (method) {
       case 'status': return {
-        current: st.current, scene: st.scene, playing: st.playing, recording: !!st.recording,
+        current: st.current, scene: st.scene, playing: st.playing, recording: !!st.recording, replaying: st.replaying,
         projects: st.projects.map((name) => ({ name })), scenarios: [...st.scenarios.keys()].map((name) => ({ name })), installing: st.installing,
       };
       case 'install_start': {
@@ -166,8 +166,8 @@ function fakeEgg(s, opts = {}) {
       case 'install_status': return st.installing.name === args[0] ? { state: st.installing.state, bytes: st.installing.bytes ?? 0, error: st.installing.error } : { ok: false, error: `${args[0]} の取り込みはありません` };
       case 'play':
         if (!st.projects.includes(args[0])) return { ok: false, error: `プロジェクト ${args[0]} がありません` };
-        st.current = args[0]; st.scene = args[1] ?? ''; st.playing = true; return { ok: true };
-      case 'stop_game': st.playing = false; st.current = ''; return { ok: true };
+        st.current = args[0]; st.scene = args[1] ?? ''; st.running = true; return { ok: true }; // 実機の status() と同じ: ゲームの実行中は current に入り、playing は立たない（シナリオの再生中のとき）
+      case 'stop_game': st.running = false; st.playing = false; st.replaying = false; st.current = ''; return { ok: true };
       case 'scenario_list': return [...st.scenarios.keys()].map((name) => ({ name }));
       case 'scenario_get': return st.scenarios.has(args[0]) ? st.scenarios.get(args[0]) : { ok: false, error: `シナリオ ${args[0]} がありません` };
       case 'scenario_put': {
@@ -178,7 +178,7 @@ function fakeEgg(s, opts = {}) {
         return { ok: true, bytes: args[1].length };
       }
       case 'scenario_delete': return st.scenarios.delete(args[0]) ? { ok: true } : { ok: false, error: `シナリオ ${args[0]} がありません` };
-      case 'scenario_play': return st.scenarios.has(args[0]) ? { ok: true } : { ok: false, error: `シナリオ ${args[0]} がありません` };
+      case 'scenario_play': if (st.scenarios.has(args[0])) { st.playing = true; st.replaying = true; } return st.scenarios.has(args[0]) ? { ok: true } : { ok: false, error: `シナリオ ${args[0]} がありません` };
       case 'scenario_record_start': st.recording = true; return { ok: true };
       case 'scenario_record_stop': st.recording = false; return { ok: true };
       default: return { ok: false, error: `不明なメソッド: ${method}` };
@@ -535,7 +535,7 @@ test('push: 名前の既定はディレクトリ名。--play --scene で play �
     assert.match(r.out, /pushed cool game/);
     assert.match(r.out, /再生しました/);
     assert.deepEqual(egg.called('play').map((c) => c.args), [['cool game', 'res://main.tscn']]);
-    assert.equal(egg.st.playing, true);
+    assert.equal(egg.st.running, true);
     const secret = new URL(egg.st.lastUrls.pck).pathname.split('/')[1];
     assert.ok(!(r.out + r.err).includes(secret), '画面にも乱数は出ない');
     assert.match(r.err, /書き出し/);
@@ -752,12 +752,15 @@ test('play / stop / ls: 端末のメソッドへ渡る。ls は status を人が
     const lj = await godra(['egg', 'ls', '--json']);
     assert.deepEqual(json(lj).projects, [{ name: 'alpha' }, { name: 'beta' }]);
     assert.equal(json(lj).playing, false);
+    assert.equal(json(lj).replaying, false);
 
     const p = await godra(['egg', 'play', 'alpha', '--scene', 'res://x.tscn']);
     assert.equal(p.code, 0, p.err);
     assert.match(p.out, /playing alpha res:\/\/x\.tscn/);
     assert.deepEqual(egg.called('play').at(-1).args, ['alpha', 'res://x.tscn']);
-    assert.match((await godra(['egg', 'ls'])).out, /実行中: alpha res:\/\/x\.tscn/);
+    const lsOut = (await godra(['egg', 'ls'])).out;
+    assert.match(lsOut, /実行中: alpha res:\/\/x\.tscn/, 'playing が false でも、current があれば実行中');
+    assert.doesNotMatch(lsOut, /シナリオ再生中/);
     await godra(['egg', 'play', 'beta']);
     assert.deepEqual(egg.called('play').at(-1).args, ['beta'], 'scene なしなら、引数に scene を入れない');
 
@@ -769,7 +772,7 @@ test('play / stop / ls: 端末のメソッドへ渡る。ls は status を人が
     assert.match(bad2.err, /プロジェクト nothere がありません/);
 
     assert.equal((await godra(['egg', 'stop'])).out, 'stopped');
-    assert.equal(egg.st.playing, false);
+    assert.equal(egg.st.running, false);
     assert.equal((await godra(['egg', 'play', 'a/b'])).code, 2);
     assert.equal((await godra(['egg', 'play', 'alpha', '--scene', 'x'])).code, 2);
     assert.equal((await godra(['egg', 'play'])).code, 2);
@@ -854,6 +857,7 @@ test('scenario: --name、名前の決め方、godra のシナリオや壊れた 
     const play = await godra(['egg', 'scenario', 'play', 'run1', '--speed', '0.5']);
     assert.equal(play.code, 0, play.err);
     assert.deepEqual(egg.called('scenario_play').at(-1).args, ['run1', 0.5]);
+    assert.match((await godra(['egg', 'ls'])).out, /シナリオ再生中/, 'playing / replaying はシナリオの再生中');
     await godra(['egg', 'scenario', 'play', 'run1']);
     assert.deepEqual(egg.called('scenario_play').at(-1).args, ['run1', 1]);
     for (const s of ['0', '-1', 'abc', '1000']) assert.equal((await godra(['egg', 'scenario', 'play', 'run1', '--speed', s])).code, 2, `--speed ${s}`);

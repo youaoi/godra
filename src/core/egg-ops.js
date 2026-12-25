@@ -26,8 +26,9 @@ export async function eggStop(session, { timeoutMs } = {}) {
 export function statusText(s) {
   if (s === null || typeof s !== 'object' || Array.isArray(s)) return JSON.stringify(s);
   const lines = [];
+  // ゲームが実行中かどうかは current（プロジェクト名）で決まる。playing / replaying は、シナリオの再生中（ゲームの実行中ではない）
   const head = s.current ? `${s.current}${s.scene ? ` ${s.scene}` : ''}` : '(なし)';
-  lines.push(`実行中: ${s.playing ? head : '(なし)'}${flag(s.recording, '  [録画中]')}`);
+  lines.push(`実行中: ${head}${flag(s.playing || s.replaying, '  [シナリオ再生中]')}${flag(s.recording, '  [録画中]')}`);
   const projects = list(s.projects);
   lines.push(`プロジェクト（${projects.length}）: ${projects.map(asName).join(', ') || '(なし)'}`);
   const scenarios = list(s.scenarios);
