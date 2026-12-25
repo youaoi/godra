@@ -1,4 +1,4 @@
-// godra egg serve の部品。Godot を起動せず、iPhone（Egg）側のブリッジが逆接続してくるのを待つ。
+// godra egg serve の部品。Godot を起動せず、Egg 側のブリッジが逆接続してくるのを待つ。
 // ネットワークに公開するので、待ち受けアドレス・トークン・認証前の接続の扱いは、ここで一箇所にまとめて確かめられるようにする。
 import os from 'node:os';
 import net from 'node:net';
@@ -14,7 +14,7 @@ export const PRE_AUTH_MAX_PAYLOAD = 4 * 1024; // hello は小さい。認証前�
 export const AUTH_MAX_PAYLOAD = 16 * 1024 * 1024; // 認証後（今までと同じ）
 export const AUTH_TIMEOUT_MS = 5000; // この間に hello が来なければ切る
 export const MAX_PRE_AUTH = 16; // 認証前の接続の同時数の上限（全体）
-export const MAX_PRE_AUTH_PER_IP = 4; // 同じ相手（IP）が持てる、認証前の接続の同時数。1 台が全体の枠を使い切れないようにする（iPhone の再接続は、2 秒に 1 本）
+export const MAX_PRE_AUTH_PER_IP = 4; // 同じ相手（IP）が持てる、認証前の接続の同時数。1 台が全体の枠を使い切れないようにする（Egg の再接続は、2 秒に 1 本）
 export const MAX_BLOCKED_PER_IP = 2; // 拒否中（4429）の相手が、同時に持てる接続の数。理由（4429）を返す分だけ許し、あとは TCP のまま切る
 export const MAX_PRE_AUTH_PER_IP_LIMIT = 64; // 上限を変えるときの最大
 export const TOKEN_MIN = 24; // 指定するトークン（--token / GODRA_TOKEN）の最小の長さ。proof（HMAC）を盗聴されたときの、オフラインの推測を防ぐ。生成するトークン（64 文字の hex）は、これより長い
@@ -409,7 +409,7 @@ export function preAuthPerIpFrom(env = process.env) {
 }
 
 // 認証前の接続（TCP の接続から、hello が通る・閉じるまで）の数を、全体と IP ごとに絞る。
-// 1 台が hello を送らずに接続を持ち続けても、ほかの相手（正規の iPhone）の枠を使い切れないようにする。
+// 1 台が hello を送らずに接続を持ち続けても、ほかの相手（正規の Egg）の枠を使い切れないようにする。
 // enter() は、通れば release 関数（何度呼んでも 1 回だけ数を戻す）、断るときは { refused: 'ip' | 'total' | 'blocked' }
 export function createPreAuthTracker({ total = MAX_PRE_AUTH, perIp = MAX_PRE_AUTH_PER_IP, perBlockedIp = MAX_BLOCKED_PER_IP } = {}) {
   const byIp = new Map(); // 相手 → 数
@@ -578,12 +578,12 @@ export function pairingLines({ uri, qrFallbacks = [], isTTY, columns, noQr = fal
         lines.push(`  端末の幅が足りないので QR を省きました（必要: ${qr.width} 桁、現在: ${cols} 桁）。--no-qr で止められます。端末を広げるか、--show-uri で URI を出してください`);
       } else {
         if (note) lines.push(`  注意: ${note}`);
-        lines.push('  iPhone のカメラで読み取ると、Egg に接続先とトークンが入ります（QR にはトークンが入っています。画面を人に見せたり、録画したりしないでください）:', ...qr.lines);
+        lines.push('  端末のカメラで読み取ると、Egg に接続先とトークンが入ります（QR にはトークンが入っています。画面を人に見せたり、録画したりしないでください）:', ...qr.lines);
         drawn = true;
       }
     }
   }
-  if (wildcard && (drawn || showUri)) lines.push('  注意: --host が全アドレス（0.0.0.0 / ::）のままです。iPhone から届くこのマシンのアドレスを --host に指定してください');
+  if (wildcard && (drawn || showUri)) lines.push('  注意: --host が全アドレス（0.0.0.0 / ::）のままです。端末から届くこのマシンのアドレスを --host に指定してください');
   if (showUri) lines.push(`  ${uri}`);
   return lines;
 }

@@ -1,4 +1,4 @@
-// AirDrop 用のペアリングのファイル（.godraegg）。QR の代わりに、Mac から iPhone へ送って、Egg で開いてもらう。
+// AirDrop 用のペアリングのファイル（.godraegg）。QR の代わりに、Mac から端末へ送って、Egg で開いてもらう。
 // 中身は、QR と同じペアリング URI（godra-egg://pair?host=…&token=…）の 1 行（UTF-8、改行なし、4096 バイト以内）。トークンを含む秘密なので:
 //  ・既定では書き出さない（egg serve --pair-file / egg pair --file を付けたときだけ）
 //  ・0700 の一時フォルダの中に 0600 で作る。egg serve のものは、終了時（SIGINT / SIGTERM を含む）に消す

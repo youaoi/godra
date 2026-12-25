@@ -1,7 +1,7 @@
 // M36: godra egg serve のトークンの使い回し（--token > GODRA_TOKEN > 保存済み > 生成して保存、--rotate-token）。
 // - 単体: 保存・権限（0600 / 0700）・壊れた / 短い / 形が違う / 権限が緩い / シンボリックリンク・同時に作る・rotate の遅延書き込み
 // - CLI: 再起動しても同じトークンで hello が通る、指定したトークンは保存しない、rotate、画面（text / json）、競合、漏えい
-// iPhone の Godot は要らない（egg serve は Godot を起動しない。ws の偽ブリッジで hello → ready を送る）。
+// 端末の Godot は要らない（egg serve は Godot を起動しない。ws の偽ブリッジで hello → ready を送る）。
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';

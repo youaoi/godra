@@ -1,4 +1,4 @@
-// godra egg push: プロジェクトを pck にして、使い捨ての HTTP サーバーで iPhone の Egg に取りに来てもらい、端末に入れる（--play で、そのまま再生）。
+// godra egg push: プロジェクトを pck にして、使い捨ての HTTP サーバーで Egg に取りに来てもらい、端末に入れる（--play で、そのまま再生）。
 // 安全の条件（待ち受けのアドレス・1 回限りの乱数のパス・配るのは 2 つだけ・1 回ずつで閉じる・期限・sha256・一時ファイル）は、
 // egg-http.js（サーバー）と egg-pack.js（pck）に集めてある。説明は docs/features/egg.md。
 import fs from 'node:fs';

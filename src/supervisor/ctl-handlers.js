@@ -58,14 +58,14 @@ export function createCommands(ctx) {
       return forward('exec', { code: a.code }, a.timeoutMs);
     },
     shot: async (a) => {
-      // 画像は、指定したパスに「ゲームの側で」保存される。iPhone のファイルシステムに保存されても、Mac からは読めない
-      if (remote) throw Object.assign(new Error('iPhone への接続では、shot はまだ使えません（画像が iPhone の側に保存されてしまいます）'), { code: 'WRONG_MODE', exit: EXIT.WRONG_MODE });
+      // 画像は、指定したパスに「ゲームの側で」保存される。端末のファイルシステムに保存されても、Mac からは読めない
+      if (remote) throw Object.assign(new Error('Egg への接続では、shot はまだ使えません（画像が端末の側に保存されてしまいます）'), { code: 'WRONG_MODE', exit: EXIT.WRONG_MODE });
       if (!p.gui) throw Object.assign(new Error('headless のセッションではスクリーンショットを撮れません'), { code: 'WRONG_MODE', exit: EXIT.WRONG_MODE, hint: 'godra start --gui --restart' });
       return forward('shot', a);
     },
     // user:// の場所。ブリッジの応答（dir）は信頼しない: CLI がその場所を走査して baseline.json に書くので、期待する場所の外は断る
     userdir_info: async (a) => {
-      if (remote) throw Object.assign(new Error('iPhone への接続では、userdir は使えません（user:// は iPhone の側にあり、Mac からは読めません）'), { code: 'WRONG_MODE', exit: EXIT.WRONG_MODE });
+      if (remote) throw Object.assign(new Error('Egg への接続では、userdir は使えません（user:// は端末の側にあり、Mac からは読めません）'), { code: 'WRONG_MODE', exit: EXIT.WRONG_MODE });
       const r = await forward('userdir_info', a);
       const dir = checkUserDir(r?.dir, { data: p.data, id: p.id });
       if (!dir) {

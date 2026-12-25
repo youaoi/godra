@@ -6,7 +6,7 @@
 // - --no-pair-name（GODRA_EGG_PAIR_NAME=0）は name だけを外す（id は載せる）。--no-bonjour とは独立
 // - 同じ形になる場所: QR、--show-uri、--json の pairUri、--pair-file / egg pair --file の .godraegg（4096 バイトの上限を守る）
 // - pairUri は、ログ・session.json・ps・bundle に出ない（--show-uri / --json / .godraegg のときだけ）
-// iPhone の Godot は要らない（egg serve は Godot を起動しない）。QR の中身は、決まった手順の QR エンコーダー（src/core/qr.js）が同じ文字列から同じ絵を描くことで確かめる
+// 端末の Godot は要らない（egg serve は Godot を起動しない）。QR の中身は、決まった手順の QR エンコーダー（src/core/qr.js）が同じ文字列から同じ絵を描くことで確かめる
 // （読み戻しの検査は m35。ここは、端末に出た QR が「name と id つきの URI」の QR と一致することを確かめる）。
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';

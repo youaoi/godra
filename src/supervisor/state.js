@@ -28,7 +28,7 @@ export function createCtx(p) {
   const stackFile = path.join(sdir, 'native-stack.txt');
   const ctx = {
     p,
-    remote: p.remote ?? null, // あれば iPhone 待ち受け（godra egg serve）: Godot は起動せず、{ host, port, token } で待ち受ける
+    remote: p.remote ?? null, // あれば Egg 待ち受け（godra egg serve）: Godot は起動せず、{ host, port, token } で待ち受ける
     sdir,
     lockFile: path.join(sdir, 'lock'),
     journalFile: path.join(sdir, 'journal.json'),

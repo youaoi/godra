@@ -1,4 +1,4 @@
-// iPhone（Egg）の待ち受け。Godot は起動せず、iPhone 側のブリッジが逆接続してくるのを待つ。説明は docs/features/egg.md。
+// Egg の待ち受け。Godot は起動せず、端末側のブリッジが逆接続してくるのを待つ。説明は docs/features/egg.md。
 // supervisor は src/supervisor/main.js（p.remote があるとき）。ここでは引数を確かめて、supervisor を起動し、接続先とトークンを画面に出す。
 import fs from 'node:fs';
 import os from 'node:os';
@@ -26,17 +26,17 @@ import { decide as decideBonjour, displayName, startAdvertise } from '../../core
 import { loadOrCreateId } from '../../core/egg-id.js';
 
 export const help = [
-  '  egg serve [--port 47600] [--host <addr>] [--token <T>] [--rotate-token] [--no-exec | --allow-exec] [--no-qr] [--show-uri] [--pair-file] [--no-pair-name] [--bonjour | --no-bonjour] [--lan] [--legacy-auth | --no-legacy-auth] [--qr-host tailscale|lan|<addr>]   iPhone の Godot（Egg）の接続を待ち受ける（Godot は起動しない。接続後は state / exec / input / step などが、普通のセッションとして使える）',
+  '  egg serve [--port 47600] [--host <addr>] [--token <T>] [--rotate-token] [--no-exec | --allow-exec] [--no-qr] [--show-uri] [--pair-file] [--no-pair-name] [--bonjour | --no-bonjour] [--lan] [--legacy-auth | --no-legacy-auth] [--qr-host tailscale|lan|<addr>]   端末の Godot（Egg）の接続を待ち受ける（Godot は起動しない。接続後は state / exec / input / step などが、普通のセッションとして使える）',
   '        --host の既定は Tailscale のアドレス（100.64.0.0/10。無ければ 127.0.0.1）。トークンはどの host でも必須。--host a,b（カンマ区切り）で、複数のアドレスを同時に待ち受けられます（4 つまで）。認証前の接続の枠・失敗の回数・接続の置き換えは、すべてのアドレスで共有します',
   '        --lan（または GODRA_EGG_LAN=1）: 既定の待ち受けに、LAN のアドレス（プライベート IPv4。複数あれば既定の経路のもの 1 つ）を足す。既定は足さない（LAN の接続では、トークンは送られませんが、通信の内容は暗号化されません。Tailscale は暗号化される）。godra.toml からは変えられません。QR / .godraegg の host は 1 つだけ: 既定は Tailscale（無ければ LAN）。--qr-host tailscale|lan|<待ち受けているアドレス> で選べます',
   '        認証: チャレンジ応答（proto 2）。トークンは ws:// に流れません（サーバーとブリッジが、お互いにトークンを知っていることを HMAC で証明し合います。偽の Mac にトークンは渡りません）。認証後の通信は ws:// のままで、暗号化も改ざんの検出もしません（能動的な中間者による認証後の乗っ取り・盗聴は防げません）',
   '        --legacy-auth / --no-legacy-auth（または GODRA_EGG_LEGACY_AUTH=allow|deny。godra.toml からは変えられません）: トークンを平文で送る旧方式（proto 1）の扱い。既定は、127.0.0.1 と Tailscale のリスナーでだけ受け（起動中 1 回、警告を出す）、LAN・0.0.0.0・ほかのアドレスでは断る（4401）。--legacy-auth はどのリスナーでも受け、--no-legacy-auth はどのリスナーでも断る',
-  '        トークンの決め方: --token > 環境変数 GODRA_TOKEN > 保存済みのトークン > 新しく生成して保存。指定したトークン（--token / GODRA_TOKEN）は 24 文字以上（短いものは USAGE。proof を盗聴されたときの総当たりを防ぐため。指定しなければ強い乱数を生成します）で、保存しません。保存先は <GODRA_HOME>/egg-token（0600。1 台の Mac に 1 つ）なので、再起動しても同じトークンが使え、iPhone のペアリングをやり直さずに済みます（保存済みのときは、トークンの文字を画面に出しません。QR には入ります）',
+  '        トークンの決め方: --token > 環境変数 GODRA_TOKEN > 保存済みのトークン > 新しく生成して保存。指定したトークン（--token / GODRA_TOKEN）は 24 文字以上（短いものは USAGE。proof を盗聴されたときの総当たりを防ぐため。指定しなければ強い乱数を生成します）で、保存しません。保存先は <GODRA_HOME>/egg-token（0600。1 台の Mac に 1 つ）なので、再起動しても同じトークンが使え、Egg のペアリングをやり直さずに済みます（保存済みのときは、トークンの文字を画面に出しません。QR には入ります）',
   '        --rotate-token: 保存済みのトークンを捨てて、新しく生成して保存します（ペアリングが無効になります。端末をなくしたときなどに。--token / GODRA_TOKEN とは併用できません）',
-  '        端末（TTY）には、接続先とトークンの QR コードを出します（iPhone のカメラで読むと Egg が開く）。--no-qr で止める。--show-uri で、QR の下に URI（トークンを含む）も出す。--json では、QR の代わりに result.pairUri（トークンを含む。ログに残さないこと）',
+  '        端末（TTY）には、接続先とトークンの QR コードを出します（端末のカメラで読むと Egg が開く）。--no-qr で止める。--show-uri で、QR の下に URI（トークンを含む）も出す。--json では、QR の代わりに result.pairUri（トークンを含む。ログに残さないこと）',
   '        認証前の接続（hello を送る前）は、1 つの相手（IP）につき同時 4 本まで（全体で 16 本）。環境変数 GODRA_EGG_MAX_PRE_AUTH_PER_IP（1〜64）で変えられます',
   '        --token はプロセス一覧（ps）に見えるので、環境変数 GODRA_TOKEN で渡すことを勧めます。Ctrl-C か godra stop で止まる。詳しくは docs/features/egg.md',
-  '        Bonjour: 同じ LAN の iPhone が Mac を見つけられるよう、待ち受けの間だけ `_godra-egg._tcp` を広告します（TXT は v=1 / id=<Mac ごとの固定 ID> / name=<Mac の名前> だけ。トークンは入れません。macOS は dns-sd、Linux は avahi-publish-service を使う。Windows は広告しません）。既定は、--host が LAN のアドレス（10.x / 172.16〜31.x / 192.168.x / リンクローカル）か 0.0.0.0 のときだけ。127.x と Tailscale では広告しません（mDNS が届かないため）。--no-bonjour で常に止める、--bonjour でアドレスに関係なく出す（検証用）。環境変数 GODRA_EGG_BONJOUR=0/1 でも指定できます（フラグが優先。godra.toml では変えられません）。広告に失敗しても待ち受けは続けます。ホスト名が同じ LAN の全員に見えます',
+  '        Bonjour: 同じ LAN の Egg が Mac を見つけられるよう、待ち受けの間だけ `_godra-egg._tcp` を広告します（TXT は v=1 / id=<Mac ごとの固定 ID> / name=<Mac の名前> だけ。トークンは入れません。macOS は dns-sd、Linux は avahi-publish-service を使う。Windows は広告しません）。既定は、--host が LAN のアドレス（10.x / 172.16〜31.x / 192.168.x / リンクローカル）か 0.0.0.0 のときだけ。127.x と Tailscale では広告しません（mDNS が届かないため）。--no-bonjour で常に止める、--bonjour でアドレスに関係なく出す（検証用）。環境変数 GODRA_EGG_BONJOUR=0/1 でも指定できます（フラグが優先。godra.toml では変えられません）。広告に失敗しても待ち受けは続けます。ホスト名が同じ LAN の全員に見えます',
   '        ペアリング URI（QR / --show-uri / --json の pairUri / .godraegg）の形: godra-egg://pair?host=…&token=…&name=<Mac の名前>&id=<この Mac の ID>。name と id は省略可で、表示と、同じ Mac を見分けるためだけに使い、認証には使いません（秘密ではありません）。name は Bonjour の TXT の name と同じ値（ホスト名から .local と制御文字を除き、60 文字まで）、id は Bonjour の TXT の id と同じ値（<GODRA_HOME>/egg-id の 32 文字の hex。ランダムで、ホスト名などは含みません。作れなければ付けずに続けます）。--no-pair-name（または GODRA_EGG_PAIR_NAME=0。godra.toml からは変えられません）で、name だけを外します（Bonjour とは独立）',
   '        --pair-file: AirDrop 用のファイル（.godraegg。中身は QR と同じ URI = トークンを含む）を、0700 の一時フォルダに 0600 で作る。止めると消える。パスだけを画面と --json に出す。既定では作りません',
   '  egg push [<プロジェクトのパス>] [--name <名前>] [--play] [--scene res://x.tscn] [--session <名前>] [--timeout 5m] [--host <addr>] [--godot <path>] [--preset <名前>] [--include <glob,…>] [--show-url]',
@@ -208,7 +208,7 @@ async function pair(rest, values) {
   const data = { file: f.file, dir: f.dir, bytes: f.bytes, host, port, temporary: f.temporary }; // 中身（トークン）は出さない
   const lines = [
     `ペアリングのファイルを作りました: ${f.file}`,
-    '  AirDrop などで iPhone に送り、Egg で開いてください（接続先とトークンが入ります）',
+    '  AirDrop などで端末に送り、Egg で開いてください（接続先とトークンが入ります）',
     `  中にトークンが入っています（0600）。送り終えたら消してください: ${f.temporary ? `rm -r ${sq(f.dir)}` : `rm ${sq(f.file)}`}`,
     ...extras.warnings.map((w) => `  注意: ${w}`),
     ...(running ? [] : [`  注意: egg serve が動いていないので、接続先は ${host}:${port}（既定の決め方）にしました。違うときは --host / --port で指定してください`]),
@@ -384,8 +384,8 @@ async function serve(values) {
     });
     const pairFileLines = pairFile ? [
       `  AirDrop 用のファイル: ${pairFile.file}`,
-      '    iPhone に送り、Egg で開くと、接続先とトークンが入ります（中身はトークンを含みます。この待ち受けを止めると消えます）',
-      ...(host.host === '0.0.0.0' || host.host === '::' ? ['    注意: --host が全アドレス（0.0.0.0 / ::）のままなので、ファイルの接続先は iPhone から届きません。--host にこのマシンのアドレスを指定してください'] : []),
+      '    端末に送り、Egg で開くと、接続先とトークンが入ります（中身はトークンを含みます。この待ち受けを止めると消えます）',
+      ...(host.host === '0.0.0.0' || host.host === '::' ? ['    注意: --host が全アドレス（0.0.0.0 / ::）のままなので、ファイルの接続先は端末から届きません。--host にこのマシンのアドレスを指定してください'] : []),
     ] : [];
     process.stdout.write(`${[...bannerLines({ url, kind: qr.kind, extraUrls: listeners.slice(1).map((l) => ({ url: urlOf(l.host), kind: l.kind })), token: shown, tokenSource: tok.source, tokenFile: tok.file, tokenSaved: !!tok.saved, rotated: rotate, sessionId: id, name, notices }), bonjourLine, ...pairing, ...pairFileLines].join('\n')}\n`);
   }

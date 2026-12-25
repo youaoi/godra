@@ -1,4 +1,4 @@
-// Godot（remote のときは iPhone の Egg）からの逆接続: WebSocket の待ち受け（ローカル）・接続の認証と置き換え・応答の突き合わせ・コマンドの送信（bridgeRequest）。
+// Godot（remote のときは端末の Egg）からの逆接続: WebSocket の待ち受け（ローカル）・接続の認証と置き換え・応答の突き合わせ・コマンドの送信（bridgeRequest）。
 // 依存: remote.js（認証の失敗の知らせ・接続元のアドレス）・hang.js（応答が来ないときの固まりの判定）（と core/）。
 // 上へは、ctx.onReady（lifecycle.js が差し込む）を呼ぶだけ。
 // 状態の持ち主: wss（remote でないとき）bridge ready pending nextId（ctx）。
@@ -89,7 +89,7 @@ export function attachBridge(ctx) {
           if (old) {
             // つなぎ直し: 古い接続が切れたことに、まだ気づいていなくても、正しい新しい接続を優先する
             old.terminate();
-            rejectPending(ctx, 'iPhone の接続が新しい接続に切り替わりました。もう一度実行してください');
+            rejectPending(ctx, 'Egg の接続が新しい接続に切り替わりました。もう一度実行してください');
           }
           ctx.ready = false; // この接続の ready を待つ
           writeSession(p.id, { hello: { godot: hello.godot, headless: hello.headless, proto: hello.proto }, ...(remote ? { status: 'connecting', via: localOf(req) } : {}) });
@@ -149,7 +149,7 @@ export function bridgeRequest(ctx, cmd, args = {}, timeoutMs = 10_000) {
     if (ctx.hangPromise) { ctx.hangPromise.then(() => reject(hungError(ctx))); return; }
     if (remote && (!ctx.bridge || ctx.bridge.readyState !== 1 || !ctx.ready)) { // 1 = OPEN（閉じかけの接続には送らない）
       const waiting = !ctx.bridge || ctx.bridge.readyState !== 1;
-      return reject(Object.assign(new Error(waiting ? 'iPhone が接続していません（待ち受け中）' : 'iPhone は接続しましたが、まだ準備中です（ready を待っています）'), {
+      return reject(Object.assign(new Error(waiting ? 'Egg が接続していません（待ち受け中）' : 'Egg は接続しましたが、まだ準備中です（ready を待っています）'), {
         code: 'NOT_CONNECTED', exit: EXIT.DEAD,
         hint: waiting ? `Egg を開いて、接続先 ws://${ctx.listenOn[0].host}:${ctx.port} とトークンを設定してください。GODRA_KEEP_ALIVE=1 なら、つなぎ直します` : 'しばらく待ってからやり直してください',
       }));

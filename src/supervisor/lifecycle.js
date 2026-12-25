@@ -48,7 +48,7 @@ export function installLifecycle(ctx) {
 
   async function doShutdown() {
     ctx.shuttingDown = true;
-    if (remote) return; // iPhone のゲームは終わらせない（quit を送ると Egg が落ちる）。接続は cleanup が閉じる
+    if (remote) return; // Egg のゲームは終わらせない（quit を送ると Egg が落ちる）。接続は cleanup が閉じる
     const exited = godotExited(ctx);
     try { await bridgeRequest(ctx, 'quit', {}, 2000); } catch { /* 無視 */ }
     const t1 = setTimeout(() => ctx.godot.kill('SIGTERM'), 3000);

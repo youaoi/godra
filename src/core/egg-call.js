@@ -1,4 +1,4 @@
-// godra egg push / play / scenario … が、iPhone の Egg（EggRunner ノード）のメソッドを呼ぶための部品。
+// godra egg push / play / scenario … が、端末の Egg（EggRunner ノード）のメソッドを呼ぶための部品。
 // 経路: CLI → supervisor の ctl（call）→ ブリッジ（bridge/ext/ops.gd の _call）→ /root/EggRunner のメソッド。
 // call の決まり: 同期（coroutine 不可）、戻り値は JSON にできるものだけ。配列は先頭 50 件・入れ子 3 段まで（文字列は切れない）。
 // 引数は ps に出さず、ctl（UNIX ソケット）へ直接渡す。長い JSON（シナリオ）も、この経路なので、シェルの引数の長さの制限に当たらない。

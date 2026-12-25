@@ -3,7 +3,7 @@
 // - ペアリング URI と、端末への表示（QR・--no-qr・--show-uri・幅が足りないとき・長すぎるとき・非 TTY・--json）
 // - トークンが、ps・セッションのファイル・ログ・bundle のどこにも出ていないこと
 // 実際のカメラ相当の読み取り（macOS の CoreImage）は、手元でだけ確かめる（test/manual/qr-decode-check.mjs）。ここは CI でも通る範囲。
-// iPhone の Godot は要らない（egg serve は Godot を起動しない）。端末の表示は、script（疑似端末。macOS と Linux）で確かめる。
+// 端末の Godot は要らない（egg serve は Godot を起動しない）。端末の表示は、script（疑似端末。macOS と Linux）で確かめる。
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -387,10 +387,10 @@ test('pairingLines: トークンが長すぎて QR にできないときは、�
   assert.equal(withUri.at(-1), `  ${uri}`);
 });
 
-test('pairingLines: --host が 0.0.0.0 / :: のままだと、iPhone から届かないと知らせる', () => {
+test('pairingLines: --host が 0.0.0.0 / :: のままだと、端末から届かないと知らせる', () => {
   const uri = pairUri({ host: '0.0.0.0', port: 47600, token: hex(64) });
   assert.ok(pairingLines({ uri, isTTY: true, columns: 100, color: false, wildcard: true }).some((l) => l.includes('0.0.0.0')));
-  assert.ok(!pairingLines({ uri, isTTY: true, columns: 100, color: false }).some((l) => l.includes('iPhone から届く')));
+  assert.ok(!pairingLines({ uri, isTTY: true, columns: 100, color: false }).some((l) => l.includes('端末から届く')));
 });
 
 // ------------------------------------------------------------ CLI
@@ -455,10 +455,10 @@ test('TTY: 既定は QR（URI の文字は出さない）。端末に出た QR �
   const s = await serve({ tty: true, env: { GODRA_TOKEN: given } });
   try {
     const text = s.text();
-    assert.ok(text.includes('iPhone のカメラで読み取ると'));
+    assert.ok(text.includes('端末のカメラで読み取ると'));
     assert.ok(!text.includes('godra-egg://') && !text.includes(given) && !text.includes(encodeURIComponent(given)), '文字としては、URI もトークンも出ない');
     const lines = text.split('\n');
-    const first = lines.findIndex((l) => l.includes('iPhone のカメラ')) + 1;
+    const first = lines.findIndex((l) => l.includes('端末のカメラ')) + 1;
     const qr = lines.slice(first).filter((l) => /^ {2}[ █▀▄]+$/.test(l));
     assert.ok(qr.length >= 20, `QR の行 ${qr.length}`);
     const port = /ws:\/\/127\.0\.0\.1:(\d+)/.exec(text)[1];
@@ -480,7 +480,7 @@ test('TTY: --show-uri で QR の下に URI。--no-qr で QR なし。幅が足�
   } finally { await a.stop(); }
 
   const b = await serve({ tty: true, args: ['--no-qr'], env: { GODRA_TOKEN: given } });
-  try { assert.ok(!b.text().includes('█') && !b.text().includes('godra-egg://') && !b.text().includes('iPhone のカメラ')); } finally { await b.stop(); }
+  try { assert.ok(!b.text().includes('█') && !b.text().includes('godra-egg://') && !b.text().includes('端末のカメラ')); } finally { await b.stop(); }
 
   const c = await serve({ tty: true, cols: 40, args: ['--show-uri'], env: { GODRA_TOKEN: given } });
   try {

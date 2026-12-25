@@ -1,4 +1,4 @@
-// iPhone 待ち受け（godra egg serve）のネットワーク側: 複数アドレスのリスナー・認証前の制限（枠・失敗の回数・5 秒の期限）・認証失敗の知らせ・ping・session.json（待ち受け）。
+// Egg 待ち受け（godra egg serve）のネットワーク側: 複数アドレスのリスナー・認証前の制限（枠・失敗の回数・5 秒の期限）・認証失敗の知らせ・ping・session.json（待ち受け）。
 // remote はネットワークに公開するので、認証前は小さい maxPayload（4KB）と 5 秒の期限で読み、失敗が続く相手は一定時間拒否する。
 // 依存: log.js（と core/）。接続を受けたあとの扱い（hello・ready・置き換え・close コード）は bridge-link.js が、ここで作った limiter / notifier / preAuth を使って行う。
 // 状態の持ち主: limiter notifier preAuth listenOn httpServers pingTimer wss（remote のとき）。

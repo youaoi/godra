@@ -1,7 +1,7 @@
 // ワークツリーごとに 1 つ。Godot を子プロセスとして持ち、CLI（UNIX ソケット）と Godot（WebSocket）を仲立ちする。
 // 入口は supervise(arg)（bin/godra.js の `__supervise <パラメータのファイル>`。`godra start` と `godra egg serve` が spawn する）。
 //
-// p.remote があれば iPhone 待ち受け（godra egg serve）: Godot は起動せず、{ host, port, token } で待ち受けて、
+// p.remote があれば Egg 待ち受け（godra egg serve）: Godot は起動せず、{ host, port, token } で待ち受けて、
 // 後から（何度でも）逆接続してくるブリッジをつなぎ直す。それ以外は、Godot を子プロセスとして起動する。
 //
 // このファイルは「起動の順序」だけを持つ。下の並び（状態の読み書きの順序と、イベントの登録順）が、起動と終了の競合を決めるので、並びを変えるときは、
@@ -12,7 +12,7 @@
 //   ├ lifecycle.js   ready・停止・後始末・終了・想定外の例外・合図
 //   ├ ctl-server.js  CLI と話す UNIX ソケット（コマンドの表は、ctl-handlers.js が作って渡す）
 //   │ └ ctl-handlers.js  ctl のコマンドの表・bridge/ext の転送（← ext-meta.js）
-//   ├ bridge-link.js Godot（iPhone）からの逆接続・認証と置き換え・bridgeRequest
+//   ├ bridge-link.js Godot（Egg）からの逆接続・認証と置き換え・bridgeRequest
 //   ├ remote.js      egg serve のリスナー・認証前の制限・ping（remote のときだけ）
 //   ├ hang.js        心拍（UDP）・ハング検知（ローカルのときだけ）
 //   ├ godot-proc.js  ローカルの Godot（データ・import・起動・見張り）
@@ -71,7 +71,7 @@ export async function supervise(arg) {
     ctx.proofCheck = makeProofCheck(ctx.token); // proto 2（チャレンジ応答）用
     if (!remote) await startHeartbeat(ctx); // 生存・フレーム数の知らせ（別スレッドから UDP で届く）
 
-    // --- Godot（remote のときは iPhone）からの逆接続を受ける WebSocket
+    // --- Godot（remote のときは Egg）からの逆接続を受ける WebSocket
     setupRemote(ctx);
     if (remote) await listenRemote(ctx);
     else await listenLocal(ctx);
@@ -93,7 +93,7 @@ export async function supervise(arg) {
     // --- CLI からの要求
     await startCtlServer(ctx, createCommands(ctx));
     if (remote) {
-      // iPhone を待たずに、待ち受けの開始を知らせる（つながるのは、あと）
+      // Egg を待たずに、待ち受けの開始を知らせる（つながるのは、あと）
       ctx.finish({ ok: true, session: readSession(p.id) });
       scheduleAutoPrune();
     }

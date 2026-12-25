@@ -1,4 +1,4 @@
-// M45: Mac から iPhone の Egg を操作するコマンド（godra egg push / play / stop / ls / scenario / pair --file、egg serve --pair-file）。
+// M45: Mac から Egg を操作するコマンド（godra egg push / play / stop / ls / scenario / pair --file、egg serve --pair-file）。
 // ・一時的な HTTP サーバー（egg-http.js）の安全の条件: 乱数のパス以外は 404・1 回ずつ・期限で閉じる・全アドレスに開かない・トラバーサルしない
 // ・push の通し（偽の Egg が URL から取りに行き、sha256 を確かめて ready を返す。偽の Godot が pck を作る）。URL・乱数がログ・--json・exec.log に出ない
 // ・scenario の往復（1MB 近い JSON）、ok:false の扱い、NOT_CONNECTED のヒント、--no-exec の案内
