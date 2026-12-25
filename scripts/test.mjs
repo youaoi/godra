@@ -8,12 +8,23 @@
 //      再実行でも落ちたものは、そのまま失敗。成功は隠さない。
 //   4. 最後に、枠（test/helpers/gate.mjs）で待った回数と合計時間、負荷待ちの回数を 1 行で出す。
 //
+// 安全弁の調整（フラグは環境変数と同じ。フラグが優先）:
+//   --no-gate            枠・負荷待ち・scaled() をすべて無効にする（GODRA_TEST_GATE=0）
+//   --slots=N            同時に走るファイルの数（GODRA_TEST_SLOTS）
+//   --gate-wait=20m      枠を待つ期限（GODRA_TEST_GATE_WAIT）
+//   --max-load=N         1 分の負荷平均のしきい値（GODRA_TEST_MAX_LOAD）
+//   --load-wait=10m      負荷・メモリを待つ期限（GODRA_TEST_LOAD_WAIT）
+//   --min-free-mem=10%   空きメモリの下限。0 で見ない（GODRA_TEST_MIN_FREE_MEM）
+//   --no-retry           落ちたファイルを再実行しない（GODRA_TEST_RETRY=0）
+//   --retry-ok           再実行で通る不安定だけなら終了コード 0（GODRA_TEST_RETRY_OK=1）
+//   `--flag N` と `--flag=N` のどちらも書ける。node --test 側のフラグ（--test-concurrency など）は、そのまま渡す。
 // 環境変数: GODRA_TEST_RETRY_OK=1（不安定なだけなら 0 で終える）。GODRA_TEST_RETRY=0（再実行しない）。ほかの GODRA_TEST_* は gate.mjs を参照。
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { gateConfig } from '../test/helpers/gate.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const REPORTER = path.join(here, 'test-reporter.mjs');
@@ -25,6 +36,37 @@ const VALUE_FLAGS = new Set([
   '--test-shard', '--test-isolation', '--test-coverage-include', '--test-coverage-exclude', '--import', '--require', '-r', '--env-file',
 ]);
 const DROP_ON_RETRY = ['--test-concurrency', '--test-shard']; // 再実行は、落ちたファイルを単独で（シャードも、並列数も関係ない）
+
+// 安全弁のフラグ（このランナー自身のもの）。環境変数に直して、node --test に渡す引数からは除く
+const GATE_VALUE_FLAGS = { '--slots': 'GODRA_TEST_SLOTS', '--gate-wait': 'GODRA_TEST_GATE_WAIT', '--max-load': 'GODRA_TEST_MAX_LOAD', '--load-wait': 'GODRA_TEST_LOAD_WAIT', '--min-free-mem': 'GODRA_TEST_MIN_FREE_MEM' };
+const GATE_SWITCH_FLAGS = { '--no-gate': ['GODRA_TEST_GATE', '0'], '--no-retry': ['GODRA_TEST_RETRY', '0'], '--retry-ok': ['GODRA_TEST_RETRY_OK', '1'] };
+export function gateFlags(argv, env = process.env) {
+  const rest = [];
+  const errors = [];
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i];
+    const name = flagNameOf(a);
+    if (Object.hasOwn(GATE_SWITCH_FLAGS, name) && !a.includes('=')) { const [k, v] = GATE_SWITCH_FLAGS[name]; env[k] = v; continue; }
+    if (Object.hasOwn(GATE_VALUE_FLAGS, name)) {
+      const value = a.includes('=') ? a.slice(a.indexOf('=') + 1) : (argv[i + 1]?.startsWith('--') ? undefined : argv[++i]);
+      if (value === undefined || value === '') { errors.push(`${name} には値が要ります（例: ${name}=2）`); continue; }
+      env[GATE_VALUE_FLAGS[name]] = value;
+      continue;
+    }
+    rest.push(a);
+  }
+  return { rest, errors };
+}
+const flagNameOf = (a) => a.split('=')[0];
+
+// 有効な安全弁の値を、起動時に 1 行で出す
+export function gateBanner(env = process.env) {
+  if (env.GODRA_TEST_GATE === '0') return '安全弁: 無効（--no-gate / GODRA_TEST_GATE=0）';
+  const c = gateConfig(env);
+  const min = c.minFree ? (c.minFree.ratio !== undefined ? `${Math.round(c.minFree.ratio * 100)}%` : `${c.minFree.bytes}B`) : '見ない';
+  const retry = env.GODRA_TEST_RETRY === '0' ? 'しない' : env.GODRA_TEST_RETRY_OK === '1' ? 'する（不安定だけなら成功）' : 'する';
+  return `安全弁: 枠 ${c.slots} / 負荷しきい値 ${Math.round(c.maxLoad * 10) / 10} / 空きメモリ下限 ${min} / 再実行 ${retry}（調整: --slots --max-load --min-free-mem --no-retry --no-gate。CONTRIBUTING.md）`;
+}
 
 export function splitArgs(argv) {
   const flags = []; const files = [];
@@ -96,7 +138,8 @@ export function summarizeStats(text) {
 }
 
 async function main() {
-  const argv = process.argv.slice(2);
+  const { rest: argv, errors } = gateFlags(process.argv.slice(2));
+  if (errors.length) { for (const e of errors) log(e); process.exit(2); }
   if (argv.includes('--watch') || argv.includes('--help') || argv.includes('-h')) {
     process.exit((await run(['--test', ...argv], process.env)).code); // 再実行と合わない指定は、node --test にそのまま渡す
   }
@@ -105,10 +148,11 @@ async function main() {
     files = fs.readdirSync('test').filter((f) => f.endsWith('.test.mjs')).sort().map((f) => path.join('test', f));
     if (files.length === 0) { log('テストファイルが見つかりません（test/*.test.mjs）'); process.exit(1); }
   }
+  log(gateBanner());
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'godra-test-run-'));
   const statsFile = path.join(tmp, 'gate-stats.jsonl');
   const failedFile = path.join(tmp, 'failed.json');
-  const env = { ...process.env, GODRA_TEST_GATE_STATS: statsFile };
+  const env = { ...process.env, GODRA_TEST_GATE_STATS: statsFile }; // フラグは gateFlags が process.env に反映済み
   let exitCode = 1;
   try {
     const first = await run(['--test', ...reporterFlags(flags, { extra: failedFile }), ...files], env);

@@ -7,7 +7,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
-import { dropFlags, reporterFlags, splitArgs, summarizeStats } from '../scripts/test.mjs';
+import { dropFlags, gateBanner, gateFlags, reporterFlags, splitArgs, summarizeStats } from '../scripts/test.mjs';
 import { acquireGate, acquireSlot, freeMemory, gateConfig, loadFactor, parseMinFree, pidAlive, procStart, scaled, waitForLoad } from './helpers/gate.mjs';
 
 await acquireGate();
@@ -430,7 +430,7 @@ function runRunner(files, extraEnv = {}, extraArgs = []) {
 test('runner: 全部通れば 0。再実行も、不安定の一覧も出ない。統計の 1 行は出る', { timeout: 300_000 }, async () => {
   const r = await runRunner(['pass.test.mjs']);
   assert.equal(r.code, 0, r.text);
-  assert.doesNotMatch(r.text, /再実行|不安定/);
+  assert.doesNotMatch(r.text, /再実行します|不安定（flaky）/);
   assert.match(r.err, /\[godra-test\] 枠で待った: 0 回.*負荷待ち: 0 回.*枠を通ったファイル: 1/);
 });
 
@@ -475,4 +475,31 @@ test('runner: 枠が埋まっている間、ファイルは待つ。待った回
   const r = await done;
   assert.equal(r.code, 0, r.text);
   assert.match(r.err, /枠で待った: 1 回（合計 [\d.]+ 秒）/);
+});
+
+test('runner: 安全弁のフラグは環境変数になり、node --test に渡す引数からは除かれる', () => {
+  const env = {};
+  const { rest, errors } = gateFlags(['--slots', '2', '--max-load=40', '--min-free-mem=0', '--no-retry', '--retry-ok', '--test-concurrency=3', 'test/a.test.mjs'], env);
+  assert.deepEqual(errors, []);
+  assert.deepEqual(rest, ['--test-concurrency=3', 'test/a.test.mjs']);
+  assert.deepEqual(env, { GODRA_TEST_SLOTS: '2', GODRA_TEST_MAX_LOAD: '40', GODRA_TEST_MIN_FREE_MEM: '0', GODRA_TEST_RETRY: '0', GODRA_TEST_RETRY_OK: '1' });
+  const off = {};
+  gateFlags(['--no-gate'], off);
+  assert.equal(off.GODRA_TEST_GATE, '0');
+});
+
+test('runner: 値のない安全弁フラグはエラーにし、別のフラグを値として食わない', () => {
+  const env = {};
+  const { errors, rest } = gateFlags(['--slots', '--no-retry', 'a'], env);
+  assert.equal(errors.length, 1);
+  assert.match(errors[0], /--slots には値が要ります/);
+  assert.equal(env.GODRA_TEST_SLOTS, undefined);
+  assert.equal(env.GODRA_TEST_RETRY, '0');
+  assert.deepEqual(rest, ['a']);
+});
+
+test('runner: 起動時の 1 行が、有効な安全弁の値を示す', () => {
+  assert.match(gateBanner({ GODRA_TEST_GATE: '0' }), /無効/);
+  const line = gateBanner({ GODRA_TEST_SLOTS: '3', GODRA_TEST_MAX_LOAD: '20', GODRA_TEST_MIN_FREE_MEM: '0', GODRA_TEST_RETRY: '0' });
+  assert.match(line, /枠 3 \/ 負荷しきい値 20 \/ 空きメモリ下限 見ない \/ 再実行 しない/);
 });

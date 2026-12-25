@@ -20,6 +20,7 @@
 ### Changed (internal)
 
 - The CLI, supervisor and bridge are split into smaller modules (`src/cli/*`, `src/supervisor/*`, `bridge/lib/*`) with shared primitives in `src/core/{fsutil,bytes,subproc,shellquote,time}.js`; command output is unchanged. `journal.json` and `hang-report.txt` are now written 0600.
+- Test infra: a machine-wide test gate (`test/helpers/gate.mjs`: slot files in the OS tmpdir, load/free-memory wait, load-scaled waits) and a retry-aware runner (`scripts/test.mjs`) that re-runs failed files once in isolation and reports flaky ones. Tunable with flags or `GODRA_TEST_*` variables (see `CONTRIBUTING.md`); `npm run test:raw` turns it off.
 
 ### Security
 
