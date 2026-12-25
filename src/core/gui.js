@@ -1,6 +1,7 @@
 // GUI の貸出（lease）。同時に GODRA_MAX_GUI 個まで（既定 1）。docs/design.md §6.1
 // 貸出は slot ごとに 1 ファイル（slot 0 は lease.json、それ以降は lease-<n>.json）。slot はウィンドウの置き場所も決める。
 import fs from 'node:fs';
+import crypto from 'node:crypto';
 import path from 'node:path';
 import { EXIT, GodraError } from './errors.js';
 import { stateDir, sessionDir } from './paths.js';
@@ -8,7 +9,7 @@ import { isAlive, readSession, stopSession } from './session.js';
 import { parseDuration, sleep, sleepSync } from './time.js';
 import { duration } from '../cli/format.js';
 import { intOf, setting } from './config.js';
-import { readJson, writeJsonAtomic, writeTemp } from './fsutil.js';
+import { linkNoReplace, readJson, writeJsonAtomic, writeTemp } from './fsutil.js';
 
 const dir = () => path.join(stateDir(), 'gui');
 const leaseFile = (slot = 0) => path.join(dir(), slot ? `lease-${slot}.json` : 'lease.json');
@@ -35,34 +36,43 @@ export function checkGrace(g) {
   return g;
 }
 
-// --- ファイルロック（短い読み書きの間だけ）。持ち主の PID を書き、死んでいれば奪う。
-const tryCreateLock = (lock) => {
-  const tmp = writeTemp(lock, String(process.pid), { mode: 0o600 });
+// --- ファイルロック（短い読み書きの間だけ）。先頭に持ち主の PID を書き（"<pid>:<乱数>"）、死んでいれば奪う。
+// 手放すとき・奪うときは、中身が自分の（見た）ものと同じときだけ消す（他のプロセスが奪って取り直したロックを消さない。session.js の withFileLock と同じ流儀）
+const tryCreateLock = (lock, mine) => {
+  const tmp = writeTemp(lock, mine, { mode: 0o600 });
   try {
-    fs.linkSync(tmp, lock); // 中身が入った状態で現れる
+    const res = linkNoReplace(tmp, lock); // 中身が入った状態で現れる
+    if (res === 'linked') return true;
+    if (res === 'exists') return false;
+    // ハードリンクが使えないファイルシステム: wx で作る（書き終えるまでは、空のロックに見える。読む側は 2 秒まで待つ）
+    let fd;
+    try { fd = fs.openSync(lock, 'wx', 0o600); } catch (e) { if (e.code === 'EEXIST') return false; throw e; }
+    try { fs.writeSync(fd, mine); } finally { fs.closeSync(fd); }
     return true;
-  } catch (e) {
-    if (e.code === 'EEXIST') return false;
-    throw e;
   } finally {
     fs.rmSync(tmp, { force: true });
   }
 };
 
+// 中身が expected のときだけ消す
+const removeLockIf = (lock, expected) => {
+  try { if (fs.readFileSync(lock, 'utf8') === expected) fs.rmSync(lock, { force: true }); } catch { /* 消えた・奪われた */ }
+};
+
 export function withLock(fn) {
   fs.mkdirSync(dir(), { recursive: true, mode: 0o700 });
   const lock = path.join(dir(), 'lock');
+  const mine = `${process.pid}:${crypto.randomBytes(8).toString('hex')}`;
   const t0 = Date.now();
-  while (!tryCreateLock(lock)) {
-    let holder = null;
-    try { holder = Number(fs.readFileSync(lock, 'utf8')); } catch { /* 消えた */ }
+  while (!tryCreateLock(lock, mine)) {
+    let text = null;
+    try { text = fs.readFileSync(lock, 'utf8'); } catch { /* 消えた */ }
+    const holder = Number.parseInt(text ?? '', 10) || null;
     let age = 0;
     try { age = Date.now() - fs.statSync(lock).mtimeMs; } catch { /* 消えた */ }
     // 持ち主が分からない（空・壊れた）ロックは 2 秒で、PID が使い回されて長く残るものは 30 秒で、取り直す
-    if ((holder && (!isAlive(holder) || age > 30_000)) || (!holder && age > 2000)) { // 持ち主が死んでいる／PID が使い回されて長く残っている
-      // 持ち主が死んでいる。取り除くのは、まだ同じ持ち主のときだけ
-      try { const now = Number(fs.readFileSync(lock, 'utf8')); if (holder ? now === holder : !now) fs.rmSync(lock, { force: true }); } // 消す直前にもう一度読み、持ち主が同じ（空のまま）のときだけ
-       catch { /* 競合に負けた */ }
+    if ((holder && (!isAlive(holder) || age > 30_000)) || (!holder && age > 2000)) {
+      removeLockIf(lock, text ?? ''); // 消す直前にもう一度読み、見たときと同じ中身のときだけ消す
       continue;
     }
     if (Date.now() - t0 > 8000) throw new GodraError('LOCK', 'GUI の貸出ロックを取れませんでした', { exit: EXIT.CONFLICT });
@@ -71,7 +81,7 @@ export function withLock(fn) {
   try {
     return fn();
   } finally {
-    fs.rmSync(lock, { force: true });
+    removeLockIf(lock, mine); // 取り直された（奪われた）ロックは消さない
   }
 }
 

@@ -18,7 +18,7 @@ export function writeTombstone(ctx, obj) {
 
 // supervisor.log への追記（書けなくても止めない）
 export function appendSupervisorLog(ctx, text) {
-  try { fs.appendFileSync(path.join(ctx.sdir, 'supervisor.log'), text); } catch { /* 無視 */ }
+  try { fs.appendFileSync(path.join(ctx.sdir, 'supervisor.log'), text, { mode: 0o600 }); } catch { /* 無視 */ }
 }
 
 // godot.log のローテーション（追記モードで開いているので、空にしても、先頭から続けて書ける）

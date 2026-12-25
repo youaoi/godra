@@ -44,7 +44,11 @@ godra userdir --diff          # 追加 (+)・変更 (~)・削除 (-)。テキス
 ```
 
 - 読むのは、そのセッションの `user://` の中だけです。symlink はたどりません。
-- ゲーム（ブリッジ）が返した `user://` の場所は、**そのセッションのデータの場所の中か**を supervisor が確かめます（`--data isolated` ならセッションの隔離データ、`--data <パス>` ならそのパス、`--data shared` なら実際の Godot の置き場: `~/Library/Application Support`・`~/.local/share`・`$XDG_DATA_HOME`）。外なら `USERDIR_OUTSIDE`（終了コード 1）で、走査も基準の保存もしません。置き場を変えている人は、環境変数 `GODRA_USERDIR_ALLOW`（`:` 区切りの絶対パス）で、許す場所を足せます。`godra egg serve` のセッション（Egg）では、`user://` が Mac に無いので `WRONG_MODE`（終了コード 4）です。
+- ゲーム（ブリッジ）が返した `user://` の場所は、**そのセッションのデータの場所の中か**を supervisor が確かめます。外なら `USERDIR_OUTSIDE`（終了コード 1）で、走査も基準の保存もしません。`godra egg serve` のセッション（Egg）では、`user://` が Mac に無いので `WRONG_MODE`（終了コード 4）です。
+  - `--data isolated`（既定）: セッションの隔離データ。`--data <パス>`: そのパス。
+  - `--data shared`: 実際の Godot の `user://` の置き場だけです（macOS: `~/Library/Application Support/Godot/app_userdata`、Linux: `$XDG_DATA_HOME`（無ければ `~/.local/share`）の `godot/app_userdata`、Windows: `%APPDATA%/Godot/app_userdata`）。OS のアプリデータ全体（ほかのアプリのフォルダ）は通りません。`project.godot` の `application/config/use_custom_user_dir=true` と `custom_user_dir_name` があるときは、その 1 フォルダ（OS のデータ置き場の下）も通ります（名前に `..` や絶対パスは使えません）。
+  - **状態フォルダ（`GODRA_HOME`）の中と、その親は、どの場合でも通りません**（自セッションの隔離データだけが例外です）。トークンや `exec.log` があるためで、`--data` や `GODRA_USERDIR_ALLOW` でも外せません。
+  - 置き場を変えている人は、環境変数 `GODRA_USERDIR_ALLOW`（`:` 区切りの絶対パス）で、許す場所を足せます。以前の `--data shared` は `~/Library/Application Support` や `~/.local/share` の全体を通していたので、それらの下の別の場所（`Godot` 以外）を使っていた人は、この環境変数で足してください。
 - `logs/` `shader_cache/` `vulkan/` は除きます（`--all` で含める。範囲は `--snapshot` のときに決まります）。
 - 内容の差分は、UTF-8 で 128KB 以下（合計 8MB まで）のファイルだけです。JSON は整形してから比べます。
 - キー名（または ConfigFile のセクション名）に `key` `token` `secret` `password` `passwd` `auth` `credential` を含む値は、`<redacted>` にして出します（比較は元の値で行うので、秘密だけの変化も行に出ます）。`--show-secrets` でそのまま出します。

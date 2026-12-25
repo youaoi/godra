@@ -140,6 +140,8 @@ runs:
           echo "artifacts-path=$OUT_DIR/artifacts" >> "$GITHUB_OUTPUT"
         fi
         add_words "$EXTRA_ARGS"
+        # シナリオは -- のあとに置く（- で始まるパスを、オプションと取り違えない）
+        args+=(--)
         add_words "$SCENARIOS"
         godra "${args[@]}"
 

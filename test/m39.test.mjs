@@ -157,16 +157,16 @@ test('userdir の検証: 隔離データ・--data のパス・shared それぞ�
   fs.mkdirSync(path.join(custom, 'x'), { recursive: true });
   assert.ok(checkUserDir(path.join(custom, 'x'), { data: custom, id, env: {} }));
   assert.equal(checkUserDir(inHome, { data: custom, id, env: {} }), null, '別の場所は通らない');
-  // shared: 実際の Godot の置き場（home の Application Support・.local/share・XDG_DATA_HOME）
+  // shared: 実際の Godot の user:// の置き場（OS ごとの Godot/app_userdata だけ。アプリデータ全体ではない。m55 で詳しく）
   const fakeHome = path.join(root, 'fake-home');
   fs.mkdirSync(path.join(fakeHome, 'Library', 'Application Support', 'Godot', 'app_userdata', 'p'), { recursive: true });
   fs.mkdirSync(path.join(fakeHome, '.ssh'), { recursive: true });
-  const sh = (env = {}) => ({ data: 'shared', id, env, home: fakeHome });
+  const sh = (env = {}, platform = 'darwin') => ({ data: 'shared', id, env, home: fakeHome, platform });
   assert.ok(checkUserDir(path.join(fakeHome, 'Library', 'Application Support', 'Godot', 'app_userdata', 'p'), sh()));
-  assert.ok(checkUserDir(path.join(fakeHome, '.local', 'share', 'godot', 'app_userdata', 'p'), sh()));
+  assert.ok(checkUserDir(path.join(fakeHome, '.local', 'share', 'godot', 'app_userdata', 'p'), sh({}, 'linux')));
   assert.equal(checkUserDir(path.join(fakeHome, '.ssh'), sh()), null, 'ホームのほかの場所（.ssh など）は通らない');
   assert.equal(checkUserDir(fakeHome, sh()), null);
-  assert.ok(checkUserDir(path.join(root, 'xdg', 'godot'), sh({ XDG_DATA_HOME: path.join(root, 'xdg') })));
+  assert.ok(checkUserDir(path.join(root, 'xdg', 'godot', 'app_userdata', 'p'), sh({ XDG_DATA_HOME: path.join(root, 'xdg') }, 'linux')));
   // GODRA_USERDIR_ALLOW: 置き場を変えている人が、明示して許す（絶対パスだけ。: 区切り）
   const extra = path.join(root, 'extra-allowed');
   fs.mkdirSync(extra, { recursive: true });

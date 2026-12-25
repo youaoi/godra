@@ -3,6 +3,9 @@ import fs from 'node:fs';
 import { isAlive } from '../core/session.js';
 import { linkNoReplace, writeTemp } from '../core/fsutil.js';
 
+// link が使えない FS では、wx で作った直後の一瞬、lock の中身が空に見える。これより新しい壊れた lock は、消さない
+const RECENT_MS = 3000;
+
 export function acquireLock(lockFile) {
   for (let attempt = 0; attempt < 2; attempt++) {
     try {
@@ -14,7 +17,12 @@ export function acquireLock(lockFile) {
       } finally {
         fs.rmSync(tmp, { force: true });
       }
-      if (res === 'unsupported') throw Object.assign(new Error('link が使えないファイルシステムです'), { code: 'ENOTSUP' });
+      if (res === 'unsupported') {
+        // ハードリンクが使えないファイルシステム: wx で排他的に作る。書き終えるまでの一瞬は、中身が空に見える（読む側が待つ）
+        const fd = fs.openSync(lockFile, 'wx', 0o600); // 既にあれば EEXIST
+        try { fs.writeSync(fd, JSON.stringify({ pid: process.pid, at: Date.now() })); } finally { fs.closeSync(fd); }
+        return true;
+      }
       if (res === 'exists') throw Object.assign(new Error('lock が既にあります'), { code: 'EEXIST' });
       return true;
     } catch (e) {
@@ -25,7 +33,10 @@ export function acquireLock(lockFile) {
         // 消す直前にもう一度読み、同じ（死んだ）持ち主のときだけ消す
         const again = JSON.parse(fs.readFileSync(lockFile, 'utf8'));
         if (again.pid !== held.pid || again.at !== held.at) continue;
-      } catch { /* 壊れた lock は残骸とみなす */ }
+      } catch {
+        // 読めない・壊れた lock は残骸とみなす。ただし、できたばかり（書き込み中かもしれない）なら、相手が持ち主
+        try { if (Date.now() - fs.statSync(lockFile).mtimeMs < RECENT_MS) return false; } catch { /* 消えた */ }
+      }
       fs.rmSync(lockFile, { force: true });
     }
   }

@@ -37,7 +37,7 @@ jobs:
           registry-url: https://registry.npmjs.org
       # 信頼済みパブリッシングは npm 11.5.1 以上が必要。版は固定する（latest は、公開のたびに中身が変わりうる）。
       # 上げるときは、この行だけを変える（11.5.1 以上であること）。
-      - run: npm install -g npm@11.6.2
+      - run: npm install -g --ignore-scripts npm@11.6.2
       - run: npm --version
       - name: タグと package.json の版が同じことを確かめ、公開先の dist-tag を決める
         id: meta

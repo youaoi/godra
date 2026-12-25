@@ -50,17 +50,32 @@ export function isolatedEnv(home) {
 
 export function runImport(godot, projectDir, env, logFile, timeoutMs = 300_000) {
   return new Promise((resolve, reject) => {
-    const out = fs.openSync(logFile, 'a');
-    const child = spawn(godot, ['--headless', '--path', projectDir, '--import'], { env, stdio: ['ignore', out, out] });
-    const timer = setTimeout(() => child.kill('SIGKILL'), timeoutMs);
-    child.on('exit', (code, signal) => {
+    const out = fs.openSync(logFile, 'a', 0o600);
+    let child;
+    try {
+      child = spawn(godot, ['--headless', '--path', projectDir, '--import'], { env, stdio: ['ignore', out, out] });
+    } catch (e) {
+      fs.closeSync(out);
+      reject(importError(`--import を起動できませんでした（${e.code ?? e.message}）`, logFile));
+      return;
+    }
+    let done = false;
+    const finish = (err) => {
+      if (done) return;
+      done = true;
       clearTimeout(timer);
       fs.closeSync(out);
-      if (code === 0) resolve();
-      else reject(new GodraError('IMPORT_FAILED', `--import が失敗しました（code=${code ?? signal}）`, { exit: EXIT.DEAD, hint: `ログ: ${logFile}` }));
-    });
+      if (err) reject(err);
+      else resolve();
+    };
+    const timer = setTimeout(() => child.kill('SIGKILL'), timeoutMs);
+    // spawn の失敗（実行できない・見つからない）は 'error' だけが来て、'exit' は来ない。待たずに、fd を閉じて断る
+    child.on('error', (e) => finish(importError(`--import を起動できませんでした（${e.code ?? e.message}）`, logFile)));
+    child.on('exit', (code, signal) => finish(code === 0 ? null : importError(`--import が失敗しました（code=${code ?? signal}）`, logFile)));
   });
 }
+
+const importError = (message, logFile) => new GodraError('IMPORT_FAILED', message, { exit: EXIT.DEAD, hint: `ログ: ${logFile}` });
 
 // プロセスの開始時刻（PID の使い回しを見分けるため）。取れなければ null
 export function startTimeOf(pid) {
