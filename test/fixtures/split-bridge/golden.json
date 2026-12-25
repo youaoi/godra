@@ -1,0 +1,2833 @@
+{
+ "godot": "headless",
+ "log": [
+  "SCRIPT ERROR: Parse Error: Expected expression after \"+\" operator.",
+  "SCRIPT ERROR: Parse Error: Expected expression after \"+\" operator.",
+  "SCRIPT ERROR: Parse Error: Expected expression for variable initial value after \"=\".",
+  "SCRIPT ERROR: Parse Error: Expected grouping expression.",
+  "SCRIPT ERROR: Invalid call. Nonexistent function 'nope' in base 'Control (main.gd)'.",
+  "SCRIPT ERROR: Parse Error: Expected closing \")\" after grouping expression.",
+  "SCRIPT ERROR: Parse Error: Expected grouping expression.",
+  "SCRIPT ERROR: Parse Error: Expected expression after \"+\" operator.",
+  "SCRIPT ERROR: Invalid call. Nonexistent function 'nope' in base 'Control (main.gd)'.",
+  "SCRIPT ERROR: Parse Error: Expected expression after \"+\" operator.",
+  "SCRIPT ERROR: Invalid call. Nonexistent function 'nope' in base 'Control (main.gd)'.",
+  "SCRIPT ERROR: Parse Error: Expected expression after \"+\" operator.",
+  "SCRIPT ERROR: Invalid call. Nonexistent function 'nope' in base 'Control (main.gd)'."
+ ],
+ "steps": [
+  [
+   "state",
+   "state",
+   {
+    "ok": true,
+    "result": {
+     "headless": true,
+     "nodes": 12,
+     "paused": true,
+     "scene": "res://main.tscn",
+     "watched": [
+      {
+       "path": "/root/Main",
+       "state": {
+        "ok_presses": 0,
+        "pings": 0
+       },
+       "type": "Control"
+      }
+     ]
+    }
+   }
+  ],
+  [
+   "state fields",
+   "state",
+   {
+    "ok": true,
+    "result": {
+     "group": [
+      {
+       "path": "/root/Main",
+       "state": {
+        "ok_presses": 0,
+        "pings": 0
+       },
+       "type": "Control"
+      }
+     ],
+     "headless": true,
+     "nodes": 12,
+     "paused": true,
+     "scene": "res://main.tscn"
+    }
+   }
+  ],
+  [
+   "state path",
+   "state",
+   {
+    "ok": true,
+    "result": {
+     "headless": true,
+     "node": {
+      "children": [
+       {
+        "child_count": 0,
+        "path": "/root/Main/Ok",
+        "props": {
+         "disabled": false,
+         "global_position": [
+          10,
+          10
+         ],
+         "modulate": "ffffffff",
+         "position": [
+          10,
+          10
+         ],
+         "rotation": 0,
+         "scale": [
+          1,
+          1
+         ],
+         "size": [
+          80,
+          31
+         ],
+         "text": "OK",
+         "visible": true,
+         "z_index": 0
+        },
+        "type": "Button"
+       },
+       {
+        "child_count": 0,
+        "path": "/root/Main/Ok2",
+        "props": {
+         "disabled": false,
+         "global_position": [
+          10,
+          100
+         ],
+         "modulate": "ffffffff",
+         "position": [
+          10,
+          100
+         ],
+         "rotation": 0,
+         "scale": [
+          1,
+          1
+         ],
+         "size": [
+          80,
+          31
+         ],
+         "text": "OK2",
+         "visible": true,
+         "z_index": 0
+        },
+        "type": "Button"
+       },
+       {
+        "child_count": 0,
+        "path": "/root/Main/Tip",
+        "props": {
+         "disabled": false,
+         "global_position": [
+          100,
+          10
+         ],
+         "modulate": "ffffffff",
+         "position": [
+          100,
+          10
+         ],
+         "rotation": 0,
+         "scale": [
+          1,
+          1
+         ],
+         "size": [
+          40,
+          30
+         ],
+         "text": "",
+         "visible": true,
+         "z_index": 0
+        },
+        "type": "Button"
+       },
+       {
+        "child_count": 0,
+        "path": "/root/Main/Under",
+        "props": {
+         "disabled": false,
+         "global_position": [
+          10,
+          160
+         ],
+         "modulate": "ffffffff",
+         "position": [
+          10,
+          160
+         ],
+         "rotation": 0,
+         "scale": [
+          1,
+          1
+         ],
+         "size": [
+          80,
+          30
+         ],
+         "text": "",
+         "visible": true,
+         "z_index": 0
+        },
+        "type": "Button"
+       },
+       {
+        "child_count": 0,
+        "path": "/root/Main/Cover",
+        "props": {
+         "global_position": [
+          10,
+          160
+         ],
+         "modulate": "ffffffff",
+         "position": [
+          10,
+          160
+         ],
+         "rotation": 0,
+         "scale": [
+          1,
+          1
+         ],
+         "size": [
+          80,
+          30
+         ],
+         "text": "Cover",
+         "visible": true,
+         "z_index": 0
+        },
+        "type": "Label"
+       },
+       {
+        "child_count": 0,
+        "path": "/root/Main/Line",
+        "props": {
+         "global_position": [
+          10,
+          60
+         ],
+         "modulate": "ffffffff",
+         "position": [
+          10,
+          60
+         ],
+         "rotation": 0,
+         "scale": [
+          1,
+          1
+         ],
+         "size": [
+          120,
+          31
+         ],
+         "text": "",
+         "visible": true,
+         "z_index": 0
+        },
+        "type": "LineEdit"
+       },
+       {
+        "child_count": 1,
+        "path": "/root/Main/Cont",
+        "props": {
+         "global_position": [
+          150,
+          10
+         ],
+         "modulate": "ffffffff",
+         "position": [
+          150,
+          10
+         ],
+         "rotation": 0,
+         "scale": [
+          1,
+          1
+         ],
+         "size": [
+          150,
+          100
+         ],
+         "visible": true,
+         "z_index": 0
+        },
+        "type": "SubViewportContainer"
+       }
+      ],
+      "path": "/root/Main",
+      "props": {
+       "global_position": [
+        0,
+        0
+       ],
+       "log": [],
+       "modulate": "ffffffff",
+       "ok_presses": 0,
+       "pings": 0,
+       "position": [
+        0,
+        0
+       ],
+       "rotation": 0,
+       "scale": [
+        1,
+        1
+       ],
+       "size": [
+        320,
+        240
+       ],
+       "sub_presses": 0,
+       "submitted": "",
+       "ticks": 0,
+       "visible": true,
+       "z_index": 0
+      },
+      "type": "Control"
+     },
+     "nodes": 12,
+     "paused": true,
+     "scene": "res://main.tscn"
+    }
+   }
+  ],
+  [
+   "state path fields",
+   "state",
+   {
+    "ok": true,
+    "result": {
+     "headless": true,
+     "node": {
+      "child_count": 0,
+      "path": "/root/Main/Ok",
+      "props": {
+       "size": [
+        80,
+        31
+       ],
+       "text": "OK",
+       "visible": true
+      },
+      "type": "Button"
+     },
+     "nodes": 12,
+     "paused": true,
+     "scene": "res://main.tscn"
+    }
+   }
+  ],
+  [
+   "state path 無し",
+   "state",
+   {
+    "error": {
+     "code": "NODE_NOT_FOUND",
+     "hint": "godra find <pattern> で探せます",
+     "message": "ノードが見つかりません: /root/Nope"
+    },
+    "ok": false
+   }
+  ],
+  [
+   "find 全部",
+   "find",
+   {
+    "ok": true,
+    "result": {
+     "matches": [
+      {
+       "path": "/root/GodraBridge",
+       "type": "Node"
+      },
+      {
+       "path": "/root/Main",
+       "type": "Control"
+      },
+      {
+       "path": "/root/Main/Ok",
+       "type": "Button"
+      },
+      {
+       "path": "/root/Main/Ok2",
+       "type": "Button"
+      },
+      {
+       "path": "/root/Main/Tip",
+       "type": "Button"
+      },
+      {
+       "path": "/root/Main/Under",
+       "type": "Button"
+      },
+      {
+       "path": "/root/Main/Cover",
+       "type": "Label"
+      },
+      {
+       "path": "/root/Main/Line",
+       "type": "LineEdit"
+      },
+      {
+       "path": "/root/Main/Cont",
+       "type": "SubViewportContainer"
+      },
+      {
+       "path": "/root/Main/Cont/Sub",
+       "type": "SubViewport"
+      },
+      {
+       "path": "/root/Main/Cont/Sub/SubBtn",
+       "type": "Button"
+      }
+     ],
+     "total": 11
+    }
+   }
+  ],
+  [
+   "find pattern",
+   "find",
+   {
+    "ok": true,
+    "result": {
+     "matches": [
+      {
+       "path": "/root/Main/Cont/Sub/SubBtn",
+       "type": "Button"
+      }
+     ],
+     "total": 1
+    }
+   }
+  ],
+  [
+   "find type",
+   "find",
+   {
+    "ok": true,
+    "result": {
+     "matches": [
+      {
+       "path": "/root/Main/Ok",
+       "type": "Button"
+      },
+      {
+       "path": "/root/Main/Ok2",
+       "type": "Button"
+      },
+      {
+       "path": "/root/Main/Tip",
+       "type": "Button"
+      },
+      {
+       "path": "/root/Main/Under",
+       "type": "Button"
+      },
+      {
+       "path": "/root/Main/Cont/Sub/SubBtn",
+       "type": "Button"
+      }
+     ],
+     "total": 5
+    }
+   }
+  ],
+  [
+   "find script",
+   "find",
+   {
+    "ok": true,
+    "result": {
+     "matches": [
+      {
+       "path": "/root/Main",
+       "type": "Control"
+      },
+      {
+       "path": "/root/Main/Ok",
+       "type": "Button"
+      },
+      {
+       "path": "/root/Main/Ok2",
+       "type": "Button"
+      }
+     ],
+     "total": 9
+    }
+   }
+  ],
+  [
+   "exec 式",
+   "exec",
+   {
+    "ok": true,
+    "result": {
+     "value": 3
+    }
+   }
+  ],
+  [
+   "exec 文",
+   "exec",
+   {
+    "ok": true,
+    "result": {
+     "value": 6
+    }
+   }
+  ],
+  [
+   "exec 型",
+   "exec",
+   {
+    "ok": true,
+    "result": {
+     "value": [
+      [
+       1,
+       2
+      ],
+      [
+       1,
+       2,
+       3
+      ],
+      "ff0000ff",
+      "sn",
+      "a/b",
+      "Rect2(1, 2, 3, 4)",
+      1.5,
+      "inf",
+      null,
+      true
+     ]
+    }
+   }
+  ],
+  [
+   "exec 辞書の入れ子",
+   "exec",
+   {
+    "ok": true,
+    "result": {
+     "value": {
+      "3": [
+       1,
+       [
+        2,
+        "[…]"
+       ]
+      ],
+      "a": {
+       "b": {
+        "c": "{…}"
+       }
+      }
+     }
+    }
+   }
+  ],
+  [
+   "exec 長い配列",
+   "exec",
+   {
+    "ok": true,
+    "result": {
+     "value": [
+      0,
+      1,
+      2,
+      3,
+      4,
+      5,
+      6,
+      7,
+      8,
+      9,
+      10,
+      11,
+      12,
+      13,
+      14,
+      15,
+      16,
+      17,
+      18,
+      19,
+      20,
+      21,
+      22,
+      23,
+      24,
+      25,
+      26,
+      27,
+      28,
+      29,
+      30,
+      31,
+      32,
+      33,
+      34,
+      35,
+      36,
+      37,
+      38,
+      39,
+      40,
+      41,
+      42,
+      43,
+      44,
+      45,
+      46,
+      47,
+      48,
+      49
+     ]
+    }
+   }
+  ],
+  [
+   "exec Node",
+   "exec",
+   {
+    "ok": true,
+    "result": {
+     "value": "Button(/root/Main/Ok)"
+    }
+   }
+  ],
+  [
+   "exec Object",
+   "exec",
+   {
+    "ok": true,
+    "result": {
+     "value": "<RandomNumberGenerator#-"
+    }
+   }
+  ],
+  [
+   "exec 戻り値なしの呼び出し",
+   "exec",
+   {
+    "ok": true,
+    "result": {
+     "value": null
+    }
+   }
+  ],
+  [
+   "exec 戻り値ありの呼び出し",
+   "exec",
+   {
+    "ok": true,
+    "result": {
+     "value": 0
+    }
+   }
+  ],
+  [
+   "exec 代入",
+   "exec",
+   {
+    "ok": true,
+    "result": {
+     "value": null
+    }
+   }
+  ],
+  [
+   "exec コンパイルエラー",
+   "exec",
+   {
+    "error": {
+     "code": "COMPILE_ERROR",
+     "message": "1 行目: Parse Error: Expected expression after \"+\" operator."
+    },
+    "ok": false
+   }
+  ],
+  [
+   "exec 文のコンパイルエラー",
+   "exec",
+   {
+    "error": {
+     "code": "COMPILE_ERROR",
+     "message": "1 行目: Parse Error: Expected expression for variable initial value after \"=\"."
+    },
+    "ok": false
+   }
+  ],
+  [
+   "exec 実行時エラー",
+   "exec",
+   {
+    "error": {
+     "code": "RUNTIME_ERROR",
+     "message": "1 行目: Invalid call. Nonexistent function 'nope' in base 'Control (main.gd)'."
+    },
+    "ok": false
+   }
+  ],
+  [
+   "exec コメント付き",
+   "exec",
+   {
+    "ok": true,
+    "result": {
+     "value": null
+    }
+   }
+  ],
+  [
+   "exec 文字列の中の記号",
+   "exec",
+   {
+    "ok": true,
+    "result": {
+     "value": "a = (b)1"
+    }
+   }
+  ],
+  [
+   "exec pings を戻す",
+   "exec",
+   {
+    "ok": true,
+    "result": {
+     "value": null
+    }
+   }
+  ],
+  [
+   "exec 空",
+   "exec",
+   {
+    "ok": true,
+    "result": {
+     "value": null
+    }
+   }
+  ],
+  [
+   "step 3",
+   "step",
+   {
+    "ok": true,
+    "result": {
+     "frames": 3,
+     "reports": []
+    }
+   }
+  ],
+  [
+   "step until",
+   "step",
+   {
+    "ok": true,
+    "result": {
+     "frames": 9,
+     "met": true,
+     "reports": [
+      {
+       "after": 12,
+       "before": 3,
+       "expr": "get_tree().root.get_node(\"Main\").ticks"
+      }
+     ]
+    }
+   }
+  ],
+  [
+   "step until 届かない",
+   "step",
+   {
+    "ok": true,
+    "result": {
+     "frames": 4,
+     "met": false,
+     "reports": []
+    }
+   }
+  ],
+  [
+   "step ms",
+   "step",
+   {
+    "ok": true,
+    "result": {
+     "frames": 6,
+     "reports": []
+    }
+   }
+  ],
+  [
+   "step n=0",
+   "step",
+   {
+    "error": {
+     "code": "BAD_ARGS",
+     "hint": "",
+     "message": "step は 1 フレーム以上を指定してください"
+    },
+    "ok": false
+   }
+  ],
+  [
+   "step until コンパイルエラー",
+   "step",
+   {
+    "error": {
+     "code": "COMPILE_ERROR",
+     "hint": "",
+     "message": "--until: 1 行目: Parse Error: Expected expression after \"+\" operator."
+    },
+    "ok": false
+   }
+  ],
+  [
+   "step report 実行時エラー",
+   "step",
+   {
+    "error": {
+     "code": "RUNTIME_ERROR",
+     "hint": "",
+     "message": "--report: 1 行目: Invalid call. Nonexistent function 'nope' in base 'Control (main.gd)'."
+    },
+    "ok": false
+   }
+  ],
+  [
+   "step report コンパイルエラー",
+   "step",
+   {
+    "error": {
+     "code": "COMPILE_ERROR",
+     "hint": "",
+     "message": "--report: 1 行目: Parse Error: Expected expression after \"+\" operator."
+    },
+    "ok": false
+   }
+  ],
+  [
+   "step until 実行時エラー",
+   "step",
+   {
+    "error": {
+     "code": "RUNTIME_ERROR",
+     "hint": "",
+     "message": "--until: 1 行目: Invalid call. Nonexistent function 'nope' in base 'Control (main.gd)'."
+    },
+    "ok": false
+   }
+  ],
+  [
+   "key: input",
+   "input",
+   {
+    "ok": true,
+    "result": {
+     "frozen": true,
+     "queued": 6,
+     "span": 3,
+     "warnings": []
+    }
+   }
+  ],
+  [
+   "step 6",
+   "step",
+   {
+    "ok": true,
+    "result": {
+     "frames": 6,
+     "reports": []
+    }
+   }
+  ],
+  [
+   "key: 受け取った入力",
+   "exec",
+   {
+    "ok": true,
+    "result": {
+     "value": [
+      "23 Key kc=65 uni=0 pressed=true ctrl=false shift=false",
+      "23 Key kc=83 uni=0 pressed=true ctrl=true shift=false",
+      "24 Key kc=65 uni=0 pressed=false ctrl=false shift=false",
+      "25 Key kc=83 uni=0 pressed=false ctrl=true shift=false",
+      "25 Key kc=4194309 uni=0 pressed=true ctrl=false shift=false",
+      "26 Key kc=4194309 uni=0 pressed=false ctrl=false shift=false"
+     ]
+    }
+   }
+  ],
+  [
+   "action: input",
+   "input",
+   {
+    "ok": true,
+    "result": {
+     "frozen": true,
+     "queued": 4,
+     "span": 5,
+     "warnings": []
+    }
+   }
+  ],
+  [
+   "step 6",
+   "step",
+   {
+    "ok": true,
+    "result": {
+     "frames": 6,
+     "reports": []
+    }
+   }
+  ],
+  [
+   "action: 受け取った入力",
+   "exec",
+   {
+    "ok": true,
+    "result": {
+     "value": [
+      "29 Action jump pressed=true strength=0.50",
+      "30 Action jump pressed=false strength=1.00",
+      "32 Action jump pressed=true strength=1.00",
+      "34 Action jump pressed=false strength=1.00"
+     ]
+    }
+   }
+  ],
+  [
+   "text: input",
+   "input",
+   {
+    "ok": true,
+    "result": {
+     "frozen": true,
+     "queued": 8,
+     "span": 7,
+     "warnings": []
+    }
+   }
+  ],
+  [
+   "step 12",
+   "step",
+   {
+    "ok": true,
+    "result": {
+     "frames": 12,
+     "reports": []
+    }
+   }
+  ],
+  [
+   "text: 受け取った入力",
+   "exec",
+   {
+    "ok": true,
+    "result": {
+     "value": [
+      "35 Key kc=65 uni=97 pressed=true ctrl=false shift=false",
+      "36 Key kc=65 uni=97 pressed=false ctrl=false shift=false",
+      "37 Key kc=66 uni=66 pressed=true ctrl=false shift=false",
+      "38 Key kc=66 uni=66 pressed=false ctrl=false shift=false",
+      "39 Key kc=49 uni=49 pressed=true ctrl=false shift=false",
+      "40 Key kc=49 uni=49 pressed=false ctrl=false shift=false",
+      "41 Key kc=0 uni=12354 pressed=true ctrl=false shift=false",
+      "42 Key kc=0 uni=12354 pressed=false ctrl=false shift=false"
+     ]
+    }
+   }
+  ],
+  [
+   "click: input",
+   "input",
+   {
+    "ok": true,
+    "result": {
+     "frozen": true,
+     "queued": 6,
+     "span": 3,
+     "warnings": []
+    }
+   }
+  ],
+  [
+   "step 6",
+   "step",
+   {
+    "ok": true,
+    "result": {
+     "frames": 6,
+     "reports": []
+    }
+   }
+  ],
+  [
+   "click: 受け取った入力",
+   "exec",
+   {
+    "ok": true,
+    "result": {
+     "value": [
+      "47 MouseMotion pos=20.00,20.00 rel=0.00,0.00 mask=0",
+      "47 MouseButton pos=20.00,20.00 btn=1 pressed=true dbl=false factor=1.00 mask=1",
+      "48 MouseButton pos=20.00,20.00 btn=1 pressed=false dbl=false factor=1.00 mask=0",
+      "49 MouseMotion pos=25.00,25.00 rel=5.00,5.00 mask=0",
+      "49 MouseButton pos=25.00,25.00 btn=2 pressed=true dbl=false factor=1.00 mask=2",
+      "50 MouseButton pos=25.00,25.00 btn=2 pressed=false dbl=false factor=1.00 mask=0"
+     ]
+    }
+   }
+  ],
+  [
+   "double_click: input",
+   "input",
+   {
+    "ok": true,
+    "result": {
+     "frozen": true,
+     "queued": 5,
+     "span": 3,
+     "warnings": []
+    }
+   }
+  ],
+  [
+   "step 6",
+   "step",
+   {
+    "ok": true,
+    "result": {
+     "frames": 6,
+     "reports": []
+    }
+   }
+  ],
+  [
+   "double_click: 受け取った入力",
+   "exec",
+   {
+    "ok": true,
+    "result": {
+     "value": [
+      "53 MouseMotion pos=200.00,200.00 rel=175.00,175.00 mask=0",
+      "53 MouseButton pos=200.00,200.00 btn=1 pressed=true dbl=false factor=1.00 mask=1",
+      "54 MouseButton pos=200.00,200.00 btn=1 pressed=false dbl=false factor=1.00 mask=0",
+      "55 MouseButton pos=200.00,200.00 btn=1 pressed=true dbl=true factor=1.00 mask=1",
+      "56 MouseButton pos=200.00,200.00 btn=1 pressed=false dbl=false factor=1.00 mask=0"
+     ]
+    }
+   }
+  ],
+  [
+   "long_press: input",
+   "input",
+   {
+    "ok": true,
+    "result": {
+     "frozen": true,
+     "queued": 3,
+     "span": 4,
+     "warnings": []
+    }
+   }
+  ],
+  [
+   "step 6",
+   "step",
+   {
+    "ok": true,
+    "result": {
+     "frames": 6,
+     "reports": []
+    }
+   }
+  ],
+  [
+   "long_press: 受け取った入力",
+   "exec",
+   {
+    "ok": true,
+    "result": {
+     "value": [
+      "59 MouseMotion pos=200.00,200.00 rel=0.00,0.00 mask=0",
+      "59 MouseButton pos=200.00,200.00 btn=1 pressed=true dbl=false factor=1.00 mask=1",
+      "63 MouseButton pos=200.00,200.00 btn=1 pressed=false dbl=false factor=1.00 mask=0"
+     ]
+    }
+   }
+  ],
+  [
+   "mouse_move: input",
+   "input",
+   {
+    "ok": true,
+    "result": {
+     "frozen": true,
+     "queued": 3,
+     "span": 1,
+     "warnings": []
+    }
+   }
+  ],
+  [
+   "step 6",
+   "step",
+   {
+    "ok": true,
+    "result": {
+     "frames": 6,
+     "reports": []
+    }
+   }
+  ],
+  [
+   "mouse_move: 受け取った入力",
+   "exec",
+   {
+    "ok": true,
+    "result": {
+     "value": [
+      "65 MouseMotion pos=10.00,10.00 rel=-190.00,-190.00 mask=0",
+      "66 MouseMotion pos=30.00,50.00 rel=20.00,40.00 mask=0",
+      "66 MouseMotion pos=31.00,51.00 rel=1.00,1.00 mask=0"
+     ]
+    }
+   }
+  ],
+  [
+   "scroll: input",
+   "input",
+   {
+    "ok": true,
+    "result": {
+     "frozen": true,
+     "queued": 6,
+     "span": 0,
+     "warnings": []
+    }
+   }
+  ],
+  [
+   "step 6",
+   "step",
+   {
+    "ok": true,
+    "result": {
+     "frames": 6,
+     "reports": []
+    }
+   }
+  ],
+  [
+   "scroll: 受け取った入力",
+   "exec",
+   {
+    "ok": true,
+    "result": {
+     "value": [
+      "71 MouseMotion pos=50.00,50.00 rel=19.00,-1.00 mask=0",
+      "71 MouseButton pos=50.00,50.00 btn=5 pressed=true dbl=false factor=2.00 mask=0",
+      "71 MouseButton pos=50.00,50.00 btn=5 pressed=false dbl=false factor=2.00 mask=0",
+      "71 MouseMotion pos=50.00,50.00 rel=0.00,0.00 mask=0",
+      "71 MouseButton pos=50.00,50.00 btn=6 pressed=true dbl=false factor=1.00 mask=0",
+      "71 MouseButton pos=50.00,50.00 btn=6 pressed=false dbl=false factor=1.00 mask=0"
+     ]
+    }
+   }
+  ],
+  [
+   "drag: input",
+   "input",
+   {
+    "ok": true,
+    "result": {
+     "frozen": true,
+     "queued": 6,
+     "span": 4,
+     "warnings": []
+    }
+   }
+  ],
+  [
+   "step 6",
+   "step",
+   {
+    "ok": true,
+    "result": {
+     "frames": 6,
+     "reports": []
+    }
+   }
+  ],
+  [
+   "drag: 受け取った入力",
+   "exec",
+   {
+    "ok": true,
+    "result": {
+     "value": [
+      "77 MouseMotion pos=10.00,100.00 rel=-40.00,50.00 mask=0",
+      "77 MouseButton pos=10.00,100.00 btn=1 pressed=true dbl=false factor=1.00 mask=1",
+      "78 MouseMotion pos=40.00,120.00 rel=30.00,20.00 mask=1",
+      "79 MouseMotion pos=70.00,140.00 rel=30.00,20.00 mask=1",
+      "80 MouseMotion pos=100.00,160.00 rel=30.00,20.00 mask=1",
+      "81 MouseButton pos=100.00,160.00 btn=1 pressed=false dbl=false factor=1.00 mask=0"
+     ]
+    }
+   }
+  ],
+  [
+   "touch: input",
+   "input",
+   {
+    "ok": true,
+    "result": {
+     "frozen": true,
+     "queued": 6,
+     "span": 5,
+     "warnings": []
+    }
+   }
+  ],
+  [
+   "step 6",
+   "step",
+   {
+    "ok": true,
+    "result": {
+     "frames": 6,
+     "reports": []
+    }
+   }
+  ],
+  [
+   "touch: 受け取った入力",
+   "exec",
+   {
+    "ok": true,
+    "result": {
+     "value": [
+      "83 MouseButton pos=40.00,40.00 btn=1 pressed=true dbl=false factor=1.00 mask=1",
+      "83 Touch idx=1 pos=40.00,40.00 pressed=true",
+      "84 MouseButton pos=40.00,40.00 btn=1 pressed=false dbl=false factor=1.00 mask=0",
+      "84 Touch idx=1 pos=40.00,40.00 pressed=false",
+      "85 MouseButton pos=60.00,60.00 btn=1 pressed=true dbl=false factor=1.00 mask=1",
+      "85 Touch idx=0 pos=60.00,60.00 pressed=true",
+      "86 MouseMotion pos=70.00,80.00 rel=10.00,20.00 mask=1",
+      "86 Drag idx=0 pos=70.00,80.00 rel=10.00,20.00",
+      "87 MouseMotion pos=75.00,90.00 rel=5.00,10.00 mask=1",
+      "87 Drag idx=0 pos=75.00,90.00 rel=5.00,10.00",
+      "88 MouseButton pos=75.00,90.00 btn=1 pressed=false dbl=false factor=1.00 mask=0",
+      "88 Touch idx=0 pos=75.00,90.00 pressed=false"
+     ]
+    }
+   }
+  ],
+  [
+   "swipe: input",
+   "input",
+   {
+    "ok": true,
+    "result": {
+     "frozen": true,
+     "queued": 6,
+     "span": 5,
+     "warnings": []
+    }
+   }
+  ],
+  [
+   "step 12",
+   "step",
+   {
+    "ok": true,
+    "result": {
+     "frames": 12,
+     "reports": []
+    }
+   }
+  ],
+  [
+   "swipe: 受け取った入力",
+   "exec",
+   {
+    "ok": true,
+    "result": {
+     "value": [
+      "89 MouseButton pos=10.00,10.00 btn=1 pressed=true dbl=false factor=1.00 mask=1",
+      "89 Touch idx=2 pos=10.00,10.00 pressed=true",
+      "90 MouseMotion pos=30.00,30.00 rel=20.00,20.00 mask=1",
+      "90 Drag idx=2 pos=30.00,30.00 rel=20.00,20.00",
+      "91 MouseMotion pos=50.00,50.00 rel=20.00,20.00 mask=1",
+      "91 Drag idx=2 pos=50.00,50.00 rel=20.00,20.00",
+      "92 MouseMotion pos=70.00,70.00 rel=20.00,20.00 mask=1",
+      "92 Drag idx=2 pos=70.00,70.00 rel=20.00,20.00",
+      "93 MouseMotion pos=90.00,90.00 rel=20.00,20.00 mask=1",
+      "93 Drag idx=2 pos=90.00,90.00 rel=20.00,20.00",
+      "94 MouseButton pos=90.00,90.00 btn=1 pressed=false dbl=false factor=1.00 mask=0",
+      "94 Touch idx=2 pos=90.00,90.00 pressed=false"
+     ]
+    }
+   }
+  ],
+  [
+   "pinch: input",
+   "input",
+   {
+    "ok": true,
+    "result": {
+     "frozen": true,
+     "queued": 13,
+     "span": 4,
+     "warnings": []
+    }
+   }
+  ],
+  [
+   "step 10",
+   "step",
+   {
+    "ok": true,
+    "result": {
+     "frames": 10,
+     "reports": []
+    }
+   }
+  ],
+  [
+   "pinch: 受け取った入力",
+   "exec",
+   {
+    "ok": true,
+    "result": {
+     "value": [
+      "101 MouseButton pos=80.00,100.00 btn=1 pressed=true dbl=false factor=1.00 mask=1",
+      "101 Touch idx=0 pos=80.00,100.00 pressed=true",
+      "101 Touch idx=1 pos=120.00,100.00 pressed=true",
+      "102 MouseMotion pos=73.33,100.00 rel=-6.67,0.00 mask=1",
+      "102 Drag idx=0 pos=73.33,100.00 rel=-6.67,0.00",
+      "102 Drag idx=1 pos=126.67,100.00 rel=6.67,0.00",
+      "102 Magnify pos=100.00,100.00 factor=1.333",
+      "103 MouseMotion pos=66.67,100.00 rel=-6.67,0.00 mask=1",
+      "103 Drag idx=0 pos=66.67,100.00 rel=-6.67,0.00",
+      "103 Drag idx=1 pos=133.33,100.00 rel=6.67,0.00",
+      "103 Magnify pos=100.00,100.00 factor=1.250",
+      "104 MouseMotion pos=60.00,100.00 rel=-6.67,0.00 mask=1",
+      "104 Drag idx=0 pos=60.00,100.00 rel=-6.67,0.00",
+      "104 Drag idx=1 pos=140.00,100.00 rel=6.67,0.00",
+      "104 Magnify pos=100.00,100.00 factor=1.200",
+      "105 MouseButton pos=60.00,100.00 btn=1 pressed=false dbl=false factor=1.00 mask=0",
+      "105 Touch idx=0 pos=60.00,100.00 pressed=false",
+      "105 Touch idx=1 pos=140.00,100.00 pressed=false"
+     ]
+    }
+   }
+  ],
+  [
+   "pinch gesture: input",
+   "input",
+   {
+    "ok": true,
+    "result": {
+     "frozen": true,
+     "queued": 2,
+     "span": 2,
+     "warnings": []
+    }
+   }
+  ],
+  [
+   "step 8",
+   "step",
+   {
+    "ok": true,
+    "result": {
+     "frames": 8,
+     "reports": []
+    }
+   }
+  ],
+  [
+   "pinch gesture: 受け取った入力",
+   "exec",
+   {
+    "ok": true,
+    "result": {
+     "value": [
+      "112 Magnify pos=100.00,100.00 factor=1.500",
+      "113 Magnify pos=100.00,100.00 factor=1.333"
+     ]
+    }
+   }
+  ],
+  [
+   "joy: input",
+   "input",
+   {
+    "ok": true,
+    "result": {
+     "frozen": true,
+     "queued": 4,
+     "span": 4,
+     "warnings": []
+    }
+   }
+  ],
+  [
+   "step 6",
+   "step",
+   {
+    "ok": true,
+    "result": {
+     "frames": 6,
+     "reports": []
+    }
+   }
+  ],
+  [
+   "joy: 受け取った入力",
+   "exec",
+   {
+    "ok": true,
+    "result": {
+     "value": [
+      "119 JoyButton dev=1 idx=3 pressed=true",
+      "120 JoyButton dev=1 idx=3 pressed=false",
+      "121 JoyMotion dev=0 axis=1 value=-0.75",
+      "123 JoyMotion dev=0 axis=1 value=0.00"
+     ]
+    }
+   }
+  ],
+  [
+   "window 座標: input",
+   "input",
+   {
+    "ok": true,
+    "result": {
+     "frozen": true,
+     "queued": 6,
+     "span": 1,
+     "warnings": [
+      "click 400,400 はウィンドウの外です（座標系=viewport。ウィンドウ 320x240、画面 320x240、画面→ウィンドウの倍率 1.0000）"
+     ]
+    }
+   }
+  ],
+  [
+   "step 6",
+   "step",
+   {
+    "ok": true,
+    "result": {
+     "frames": 6,
+     "reports": []
+    }
+   }
+  ],
+  [
+   "window 座標: 受け取った入力",
+   "exec",
+   {
+    "ok": true,
+    "result": {
+     "value": [
+      "125 MouseMotion pos=5.00,6.00 rel=-95.00,-154.00 mask=0",
+      "125 MouseButton pos=5.00,6.00 btn=1 pressed=true dbl=false factor=1.00 mask=1",
+      "125 MouseMotion pos=400.00,400.00 rel=395.00,394.00 mask=0",
+      "125 MouseButton pos=400.00,400.00 btn=1 pressed=true dbl=false factor=1.00 mask=1",
+      "126 MouseButton pos=5.00,6.00 btn=1 pressed=false dbl=false factor=1.00 mask=0",
+      "126 MouseButton pos=400.00,400.00 btn=1 pressed=false dbl=false factor=1.00 mask=0"
+     ]
+    }
+   }
+  ],
+  [
+   "click_node（ボタンを押す）: input",
+   "input",
+   {
+    "ok": true,
+    "result": {
+     "frozen": true,
+     "queued": 3,
+     "span": 1,
+     "warnings": []
+    }
+   }
+  ],
+  [
+   "step 6",
+   "step",
+   {
+    "ok": true,
+    "result": {
+     "frames": 6,
+     "reports": []
+    }
+   }
+  ],
+  [
+   "click_node（ボタンを押す）: 受け取った入力",
+   "exec",
+   {
+    "ok": true,
+    "result": {
+     "value": [
+      "131 MouseMotion pos=50.00,25.50 rel=-350.00,-374.50 mask=0",
+      "131 MouseButton pos=50.00,25.50 btn=1 pressed=true dbl=false factor=1.00 mask=1",
+      "132 MouseButton pos=50.00,25.50 btn=1 pressed=false dbl=false factor=1.00 mask=0"
+     ]
+    }
+   }
+  ],
+  [
+   "click_node（SubViewport 内）: input",
+   "input",
+   {
+    "ok": true,
+    "result": {
+     "frozen": true,
+     "queued": 3,
+     "span": 1,
+     "warnings": []
+    }
+   }
+  ],
+  [
+   "step 6",
+   "step",
+   {
+    "ok": true,
+    "result": {
+     "frames": 6,
+     "reports": []
+    }
+   }
+  ],
+  [
+   "click_node（SubViewport 内）: 受け取った入力",
+   "exec",
+   {
+    "ok": true,
+    "result": {
+     "value": [
+      "137 MouseMotion pos=190.00,35.50 rel=140.00,10.00 mask=0",
+      "137 MouseButton pos=190.00,35.50 btn=1 pressed=true dbl=false factor=1.00 mask=1",
+      "138 MouseButton pos=190.00,35.50 btn=1 pressed=false dbl=false factor=1.00 mask=0"
+     ]
+    }
+   }
+  ],
+  [
+   "long_press_node / double_click_node: input",
+   "input",
+   {
+    "ok": true,
+    "result": {
+     "frozen": true,
+     "queued": 8,
+     "span": 9,
+     "warnings": []
+    }
+   }
+  ],
+  [
+   "step 14",
+   "step",
+   {
+    "ok": true,
+    "result": {
+     "frames": 14,
+     "reports": []
+    }
+   }
+  ],
+  [
+   "long_press_node / double_click_node: 受け取った入力",
+   "exec",
+   {
+    "ok": true,
+    "result": {
+     "value": [
+      "143 MouseMotion pos=50.00,25.50 rel=-140.00,-10.00 mask=0",
+      "143 MouseButton pos=50.00,25.50 btn=1 pressed=true dbl=false factor=1.00 mask=1",
+      "146 MouseButton pos=50.00,25.50 btn=1 pressed=false dbl=false factor=1.00 mask=0",
+      "149 MouseMotion pos=70.00,75.50 rel=20.00,50.00 mask=0",
+      "149 MouseButton pos=70.00,75.50 btn=1 pressed=true dbl=false factor=1.00 mask=1",
+      "150 MouseButton pos=70.00,75.50 btn=1 pressed=false dbl=false factor=1.00 mask=0",
+      "151 MouseButton pos=70.00,75.50 btn=1 pressed=true dbl=true factor=1.00 mask=1",
+      "152 MouseButton pos=70.00,75.50 btn=1 pressed=false dbl=false factor=1.00 mask=0"
+     ]
+    }
+   }
+  ],
+  [
+   "mouse_move_node / scroll_node / drag_node: input",
+   "input",
+   {
+    "ok": true,
+    "result": {
+     "frozen": true,
+     "queued": 9,
+     "span": 3,
+     "warnings": []
+    }
+   }
+  ],
+  [
+   "step 8",
+   "step",
+   {
+    "ok": true,
+    "result": {
+     "frames": 8,
+     "reports": []
+    }
+   }
+  ],
+  [
+   "mouse_move_node / scroll_node / drag_node: 受け取った入力",
+   "exec",
+   {
+    "ok": true,
+    "result": {
+     "value": [
+      "157 MouseMotion pos=50.00,25.50 rel=-20.00,-50.00 mask=0",
+      "157 MouseMotion pos=50.00,25.50 rel=0.00,0.00 mask=0",
+      "157 MouseButton pos=50.00,25.50 btn=4 pressed=true dbl=false factor=1.00 mask=0",
+      "157 MouseButton pos=50.00,25.50 btn=4 pressed=false dbl=false factor=1.00 mask=0",
+      "157 MouseMotion pos=50.00,25.50 rel=0.00,0.00 mask=0",
+      "157 MouseButton pos=50.00,25.50 btn=1 pressed=true dbl=false factor=1.00 mask=1",
+      "158 MouseMotion pos=60.00,50.50 rel=10.00,25.00 mask=1",
+      "159 MouseMotion pos=70.00,75.50 rel=10.00,25.00 mask=1",
+      "160 MouseButton pos=70.00,75.50 btn=1 pressed=false dbl=false factor=1.00 mask=0"
+     ]
+    }
+   }
+  ],
+  [
+   "ボタンの押下数",
+   "exec",
+   {
+    "ok": true,
+    "result": {
+     "value": 51
+    }
+   }
+  ],
+  [
+   "seq 的な複数: input",
+   "input",
+   {
+    "ok": true,
+    "result": {
+     "frozen": true,
+     "queued": 7,
+     "span": 3,
+     "warnings": []
+    }
+   }
+  ],
+  [
+   "step 6",
+   "step",
+   {
+    "ok": true,
+    "result": {
+     "frames": 6,
+     "reports": []
+    }
+   }
+  ],
+  [
+   "seq 的な複数: 受け取った入力",
+   "exec",
+   {
+    "ok": true,
+    "result": {
+     "value": [
+      "165 Key kc=66 uni=0 pressed=true ctrl=false shift=false",
+      "166 Key kc=66 uni=0 pressed=false ctrl=false shift=false",
+      "166 MouseMotion pos=1.00,1.00 rel=-69.00,-74.50 mask=0",
+      "166 MouseButton pos=1.00,1.00 btn=1 pressed=true dbl=false factor=1.00 mask=1",
+      "167 MouseButton pos=1.00,1.00 btn=1 pressed=false dbl=false factor=1.00 mask=0",
+      "167 Key kc=90 uni=122 pressed=true ctrl=false shift=false",
+      "168 Key kc=90 uni=122 pressed=false ctrl=false shift=false"
+     ]
+    }
+   }
+  ],
+  [
+   "入力エラー: 不明な種類",
+   "input",
+   {
+    "error": {
+     "code": "INPUT_UNKNOWN",
+     "hint": "key | action | text | click | double_click | long_press | mouse_move | drag | scroll（各 *_node あり）| touch | swipe | pinch | joy_button | joy_axis | seq",
+     "message": "不明な入力の種類: warp"
+    },
+    "ok": false
+   }
+  ],
+  [
+   "入力エラー: KEY 不明",
+   "input",
+   {
+    "error": {
+     "code": "KEY_UNKNOWN",
+     "hint": "例: Space, Enter, A, Ctrl+S, Left",
+     "message": "不明なキー: NoSuchKey"
+    },
+    "ok": false
+   }
+  ],
+  [
+   "入力エラー: ACTION 不明",
+   "input",
+   {
+    "error": {
+     "code": "ACTION_UNKNOWN",
+     "hint": "InputMap にあるアクション名を指定してください",
+     "message": "不明なアクション: nope"
+    },
+    "ok": false
+   }
+  ],
+  [
+   "入力エラー: scroll 方向",
+   "input",
+   {
+    "error": {
+     "code": "BAD_ARGS",
+     "hint": "",
+     "message": "scroll の方向は up | down | left | right です（指定: sideways）"
+    },
+    "ok": false
+   }
+  ],
+  [
+   "入力エラー: 座標が無い",
+   "input",
+   {
+    "error": {
+     "code": "BAD_ARGS",
+     "hint": "",
+     "message": "click には x,y の数値が必要です"
+    },
+    "ok": false
+   }
+  ],
+  [
+   "入力エラー: 座標が文字",
+   "input",
+   {
+    "error": {
+     "code": "BAD_ARGS",
+     "hint": "",
+     "message": "click には x,y の数値が必要です"
+    },
+    "ok": false
+   }
+  ],
+  [
+   "入力エラー: ノード無し",
+   "input",
+   {
+    "error": {
+     "code": "NODE_NOT_FOUND",
+     "hint": "godra find <pattern> で探せます",
+     "message": "ノードが見つかりません: /root/Nope"
+    },
+    "ok": false
+   }
+  ],
+  [
+   "入力エラー: Control でない",
+   "input",
+   {
+    "error": {
+     "code": "NOT_CLICKABLE",
+     "hint": "指したい Control のパスを指定してください",
+     "message": "/root は Control / Node2D ではありません（Window）"
+    },
+    "ok": false
+   }
+  ],
+  [
+   "入力エラー: drag 終点無し",
+   "input",
+   {
+    "error": {
+     "code": "BAD_ARGS",
+     "hint": "",
+     "message": "drag の終点 には x,y の数値が必要です"
+    },
+    "ok": false
+   }
+  ],
+  [
+   "入力エラー: pinch 距離",
+   "input",
+   {
+    "error": {
+     "code": "BAD_ARGS",
+     "hint": "",
+     "message": "pinch の --from / --to は 0 より大きい距離（ピクセル）です"
+    },
+    "ok": false
+   }
+  ],
+  [
+   "入力エラー: joy_axis 範囲",
+   "input",
+   {
+    "error": {
+     "code": "BAD_ARGS",
+     "hint": "",
+     "message": "joy_axis の値は -1.0〜1.0 です（指定: 2.0）"
+    },
+    "ok": false
+   }
+  ],
+  [
+   "入力エラー: ms 指定",
+   "input",
+   {
+    "ok": true,
+    "result": {
+     "frozen": true,
+     "queued": 3,
+     "span": 7,
+     "warnings": []
+    }
+   }
+  ],
+  [
+   "入力エラー: _node の drag",
+   "input",
+   {
+    "error": {
+     "code": "NODE_NOT_FOUND",
+     "hint": "godra find <pattern> で探せます",
+     "message": "ノードが見つかりません: "
+    },
+    "ok": false
+   }
+  ],
+  [
+   "入力エラー: _node の touch は無い",
+   "input",
+   {
+    "error": {
+     "code": "INPUT_UNKNOWN",
+     "hint": "key | action | text | click | double_click | long_press | mouse_move | drag | scroll（各 *_node あり）| touch | swipe | pinch | joy_button | joy_axis | seq",
+     "message": "不明な入力の種類: touch_node"
+    },
+    "ok": false
+   }
+  ],
+  [
+   "入力エラー: events の要素",
+   "input",
+   {
+    "error": {
+     "code": "BAD_ARGS",
+     "hint": "",
+     "message": "events の各要素はオブジェクトです"
+    },
+    "ok": false
+   }
+  ],
+  [
+   "入力: events 空",
+   "input",
+   {
+    "ok": true,
+    "result": {
+     "frozen": true,
+     "queued": 0,
+     "span": 0,
+     "warnings": []
+    }
+   }
+  ],
+  [
+   "入力: 警告つき（disabled）",
+   "input",
+   {
+    "ok": true,
+    "result": {
+     "frozen": true,
+     "queued": 3,
+     "span": 1,
+     "warnings": []
+    }
+   }
+  ],
+  [
+   "step 4",
+   "step",
+   {
+    "ok": true,
+    "result": {
+     "frames": 4,
+     "reports": []
+    }
+   }
+  ],
+  [
+   "入力: 掃除",
+   "exec",
+   {
+    "ok": true,
+    "result": {
+     "value": [
+      "171 MouseMotion pos=50.00,25.50 rel=49.00,24.50 mask=0",
+      "171 MouseButton pos=50.00,25.50 btn=1 pressed=true dbl=false factor=1.00 mask=1",
+      "172 MouseButton pos=50.00,25.50 btn=1 pressed=false dbl=false factor=1.00 mask=0"
+     ]
+    }
+   }
+  ],
+  [
+   "wait_for node（既にある）",
+   "wait_for",
+   {
+    "ok": true,
+    "result": {
+     "detail": "/root/Main/Ok: 存在=true 表示=true",
+     "frames": 0,
+     "frozen": false,
+     "kind": "node",
+     "met": true,
+     "ms": 0,
+     "status": "met"
+    }
+   }
+  ],
+  [
+   "wait_for node（凍結中、上限まで）",
+   "wait_for",
+   {
+    "ok": true,
+    "result": {
+     "detail": "/root/Main/Late: 存在=false 表示=false",
+     "frames": 5,
+     "frozen": true,
+     "kind": "node",
+     "met": false,
+     "ms": 83,
+     "status": "timeout"
+    }
+   }
+  ],
+  [
+   "wait_for 条件が無い",
+   "wait_for",
+   {
+    "error": {
+     "code": "BAD_ARGS",
+     "hint": "",
+     "message": "待つ条件がありません（node / signal / expr / idle）"
+    },
+    "ok": false
+   }
+  ],
+  [
+   "wait_for mode 不明",
+   "wait_for",
+   {
+    "error": {
+     "code": "BAD_ARGS",
+     "hint": "exists | missing | visible | hidden",
+     "message": "不明な条件: nope"
+    },
+    "ok": false
+   }
+  ],
+  [
+   "wait_for に式",
+   "wait_for",
+   {
+    "error": {
+     "code": "BAD_ARGS",
+     "hint": "",
+     "message": "式（--expr）は wait_for_expr でだけ待てます"
+    },
+    "ok": false
+   }
+  ],
+  [
+   "wait_for_expr（満たす）",
+   "wait_for_expr",
+   {
+    "ok": true,
+    "result": {
+     "detail": "式の値: true",
+     "frames": 0,
+     "frozen": false,
+     "kind": "expr",
+     "met": true,
+     "ms": 0,
+     "status": "met"
+    }
+   }
+  ],
+  [
+   "wait_for_expr（上限まで）",
+   "wait_for_expr",
+   {
+    "ok": true,
+    "result": {
+     "detail": "式の値: false",
+     "frames": 3,
+     "frozen": true,
+     "kind": "expr",
+     "met": false,
+     "ms": 50,
+     "status": "timeout"
+    }
+   }
+  ],
+  [
+   "wait_for_expr（コンパイルエラー）",
+   "wait_for_expr",
+   {
+    "error": {
+     "code": "COMPILE_ERROR",
+     "hint": "",
+     "message": "--expr: 1 行目: Parse Error: Expected expression after \"+\" operator."
+    },
+    "ok": false
+   }
+  ],
+  [
+   "wait_for_expr（実行時エラー）",
+   "wait_for_expr",
+   {
+    "error": {
+     "code": "RUNTIME_ERROR",
+     "hint": "",
+     "message": "--expr: 1 行目: Invalid call. Nonexistent function 'nope' in base 'Control (main.gd)'."
+    },
+    "ok": false
+   }
+  ],
+  [
+   "wait_for idle",
+   "wait_for",
+   {
+    "ok": true,
+    "result": {
+     "detail": "state が変わらないフレーム: 2 / 2",
+     "frames": 2,
+     "frozen": true,
+     "kind": "idle",
+     "met": true,
+     "ms": 33,
+     "status": "met"
+    }
+   }
+  ],
+  [
+   "wait_for signal 無し",
+   "wait_for",
+   {
+    "error": {
+     "code": "SIGNAL_UNKNOWN",
+     "hint": "シグナル名を確かめてください",
+     "message": "/root/Main にシグナル nope がありません（Control）"
+    },
+    "ok": false
+   }
+  ],
+  [
+   "wait_for signal ノード無し",
+   "wait_for",
+   {
+    "error": {
+     "code": "NODE_NOT_FOUND",
+     "hint": "godra find <pattern> で探せます",
+     "message": "ノードが見つかりません: /root/Nope"
+    },
+    "ok": false
+   }
+  ],
+  [
+   "wait_for signal（来ない）",
+   "wait_for",
+   {
+    "ok": true,
+    "result": {
+     "detail": "/root/Main の pinged: まだ発火していません",
+     "frames": 3,
+     "frozen": true,
+     "kind": "signal",
+     "met": false,
+     "ms": 50,
+     "status": "timeout"
+    }
+   }
+  ],
+  [
+   "emit（待っているところへ）",
+   "emit",
+   {
+    "ok": true,
+    "result": {
+     "emitted": true,
+     "receivers": 2
+    }
+   }
+  ],
+  [
+   "wait_for signal（来る）",
+   "wait_for",
+   {
+    "ok": true,
+    "result": {
+     "detail": "/root/Main の pinged: 発火した",
+     "frozen": true,
+     "kind": "signal",
+     "met": true,
+     "status": "met"
+    }
+   }
+  ],
+  [
+   "emit",
+   "emit",
+   {
+    "ok": true,
+    "result": {
+     "emitted": true,
+     "receivers": 1
+    }
+   }
+  ],
+  [
+   "emit 引数の数",
+   "emit",
+   {
+    "error": {
+     "code": "ARGS_MISMATCH",
+     "hint": "--arg を、シグナルの引数の数だけ付けてください",
+     "message": "シグナル pinged は引数 1 個ですが、0 個渡されました"
+    },
+    "ok": false
+   }
+  ],
+  [
+   "emit シグナル無し",
+   "emit",
+   {
+    "error": {
+     "code": "SIGNAL_UNKNOWN",
+     "hint": "",
+     "message": "/root/Main にシグナル nope がありません（Control）"
+    },
+    "ok": false
+   }
+  ],
+  [
+   "emit ノード無し",
+   "emit",
+   {
+    "error": {
+     "code": "NODE_NOT_FOUND",
+     "hint": "godra find <pattern> で探せます",
+     "message": "ノードが見つかりません: /root/Nope"
+    },
+    "ok": false
+   }
+  ],
+  [
+   "call",
+   "call",
+   {
+    "ok": true,
+    "result": {
+     "value": 18
+    }
+   }
+  ],
+  [
+   "call 既定の引数",
+   "call",
+   {
+    "ok": true,
+    "result": {
+     "value": 19
+    }
+   }
+  ],
+  [
+   "call 引数の数",
+   "call",
+   {
+    "error": {
+     "code": "ARGS_MISMATCH",
+     "hint": "--arg を引数の数だけ付けてください",
+     "message": "ping は引数 1〜2 個ですが、0 個渡されました"
+    },
+    "ok": false
+   }
+  ],
+  [
+   "call 型つき引数",
+   "call",
+   {
+    "ok": true,
+    "result": {
+     "value": null
+    }
+   }
+  ],
+  [
+   "call Color",
+   "call",
+   {
+    "ok": true,
+    "result": {
+     "value": null
+    }
+   }
+  ],
+  [
+   "call private",
+   "call",
+   {
+    "error": {
+     "code": "PRIVATE_METHOD",
+     "hint": "呼ぶには --allow-private を付けてください",
+     "message": "_process は private（_ で始まる）です"
+    },
+    "ok": false
+   }
+  ],
+  [
+   "call private 許可",
+   "call",
+   {
+    "ok": true,
+    "result": {
+     "value": "1.00,2.00"
+    }
+   }
+  ],
+  [
+   "call ブロック",
+   "call",
+   {
+    "error": {
+     "code": "METHOD_BLOCKED",
+     "hint": "呼びたいメソッドを直接指定してください",
+     "message": "call_deferred は call では呼べません"
+    },
+    "ok": false
+   }
+  ],
+  [
+   "call 式",
+   "call",
+   {
+    "error": {
+     "code": "BAD_METHOD",
+     "hint": "式を評価したいときは godra exec を使ってください",
+     "message": "メソッド名は識別子だけです（式は書けません）: ping(1)"
+    },
+    "ok": false
+   }
+  ],
+  [
+   "call メソッド無し",
+   "call",
+   {
+    "error": {
+     "code": "METHOD_NOT_FOUND",
+     "hint": "",
+     "message": "/root/Main にメソッド nope がありません（Control）"
+    },
+    "ok": false
+   }
+  ],
+  [
+   "call ノード無し",
+   "call",
+   {
+    "error": {
+     "code": "NODE_NOT_FOUND",
+     "hint": "godra find <pattern> で探せます",
+     "message": "ノードが見つかりません: /root/Nope"
+    },
+    "ok": false
+   }
+  ],
+  [
+   "emit / call の結果",
+   "exec",
+   {
+    "ok": true,
+    "result": {
+     "value": 19
+    }
+   }
+  ],
+  [
+   "type_into",
+   "type_into",
+   {
+    "ok": true,
+    "result": {
+     "chars": 7,
+     "frozen": true,
+     "path": "/root/Main/Line",
+     "queued": 16,
+     "type": "LineEdit",
+     "warnings": []
+    }
+   }
+  ],
+  [
+   "step 3",
+   "step",
+   {
+    "ok": true,
+    "result": {
+     "frames": 3,
+     "reports": []
+    }
+   }
+  ],
+  [
+   "type_into の結果",
+   "exec",
+   {
+    "ok": true,
+    "result": {
+     "value": [
+      "hello あ",
+      "hello あ"
+     ]
+    }
+   }
+  ],
+  [
+   "type_into clear",
+   "type_into",
+   {
+    "ok": true,
+    "result": {
+     "chars": 1,
+     "frozen": true,
+     "path": "/root/Main/Line",
+     "queued": 2,
+     "type": "LineEdit",
+     "warnings": []
+    }
+   }
+  ],
+  [
+   "step 3",
+   "step",
+   {
+    "ok": true,
+    "result": {
+     "frames": 3,
+     "reports": []
+    }
+   }
+  ],
+  [
+   "type_into clear の結果",
+   "exec",
+   {
+    "ok": true,
+    "result": {
+     "value": ""
+    }
+   }
+  ],
+  [
+   "type_into ボタン",
+   "type_into",
+   {
+    "error": {
+     "code": "NOT_TEXT_INPUT",
+     "hint": "文字を入れられるのは LineEdit・TextEdit（CodeEdit を含む）です",
+     "message": "/root/Main/Ok は LineEdit / TextEdit ではありません（Button）"
+    },
+    "ok": false
+   }
+  ],
+  [
+   "type_into ノード無し",
+   "type_into",
+   {
+    "error": {
+     "code": "NODE_NOT_FOUND",
+     "hint": "godra find <pattern> で探せます",
+     "message": "ノードが見つかりません: /root/Nope"
+    },
+    "ok": false
+   }
+  ],
+  [
+   "press",
+   "press",
+   {
+    "ok": true,
+    "result": {
+     "frozen": true,
+     "matches": 1,
+     "path": "/root/Main/Ok",
+     "queued": 3,
+     "text": "OK",
+     "type": "Button",
+     "warnings": []
+    }
+   }
+  ],
+  [
+   "step 4",
+   "step",
+   {
+    "ok": true,
+    "result": {
+     "frames": 4,
+     "reports": []
+    }
+   }
+  ],
+  [
+   "press 部分一致 + type",
+   "press",
+   {
+    "error": {
+     "code": "AMBIGUOUS",
+     "hint": "--index N で選ぶか、--type / --within で絞ってください",
+     "message": "表示テキスト \"O\" の候補が 2 個あります:\n  [0] /root/Main/Ok (Button) \"OK\"\n  [1] /root/Main/Ok2 (Button) \"OK2\""
+    },
+    "ok": false
+   }
+  ],
+  [
+   "step 4",
+   "step",
+   {
+    "ok": true,
+    "result": {
+     "frames": 4,
+     "reports": []
+    }
+   }
+  ],
+  [
+   "press 無い",
+   "press",
+   {
+    "error": {
+     "code": "NOT_FOUND",
+     "hint": "見えているテキスト: \"OK\"(Button), \"OK2\"(Button), \"Cover\"(Label), \"Cover\"(Button に重ねた Label)",
+     "message": "表示テキスト \"Nothing\" の押せる Control が見つかりません"
+    },
+    "ok": false
+   }
+  ],
+  [
+   "press 空",
+   "press",
+   {
+    "error": {
+     "code": "BAD_ARGS",
+     "hint": "",
+     "message": "押す対象の表示テキストが空です"
+    },
+    "ok": false
+   }
+  ],
+  [
+   "press 曖昧",
+   "press",
+   {
+    "error": {
+     "code": "AMBIGUOUS",
+     "hint": "--index N で選ぶか、--type / --within で絞ってください",
+     "message": "表示テキスト \"K\" の候補が 2 個あります:\n  [0] /root/Main/Ok (Button) \"OK\"\n  [1] /root/Main/Ok2 (Button) \"OK2\""
+    },
+    "ok": false
+   }
+  ],
+  [
+   "press 曖昧 index",
+   "press",
+   {
+    "ok": true,
+    "result": {
+     "frozen": true,
+     "matches": 2,
+     "path": "/root/Main/Ok2",
+     "queued": 3,
+     "text": "OK2",
+     "type": "Button",
+     "warnings": []
+    }
+   }
+  ],
+  [
+   "step 4",
+   "step",
+   {
+    "ok": true,
+    "result": {
+     "frames": 4,
+     "reports": []
+    }
+   }
+  ],
+  [
+   "press tooltip",
+   "press",
+   {
+    "ok": true,
+    "result": {
+     "frozen": true,
+     "matched_by": "tooltip",
+     "matches": 1,
+     "path": "/root/Main/Tip",
+     "queued": 3,
+     "text": "Hint me",
+     "type": "Button",
+     "warnings": []
+    }
+   }
+  ],
+  [
+   "press 重ねた Label",
+   "press",
+   {
+    "ok": true,
+    "result": {
+     "frozen": true,
+     "matched_by": "label",
+     "matches": 1,
+     "path": "/root/Main/Under",
+     "queued": 3,
+     "text": "Cover",
+     "type": "Button",
+     "warnings": []
+    }
+   }
+  ],
+  [
+   "step 4",
+   "step",
+   {
+    "ok": true,
+    "result": {
+     "frames": 4,
+     "reports": []
+    }
+   }
+  ],
+  [
+   "press 別 Viewport",
+   "press",
+   {
+    "error": {
+     "code": "NOT_FOUND",
+     "hint": "見えているテキスト: \"OK\"(Button), \"OK2\"(Button), \"Cover\"(Label), \"Cover\"(Button に重ねた Label)",
+     "message": "表示テキスト \"Sub\" の押せる Control が見つかりません"
+    },
+    "ok": false
+   }
+  ],
+  [
+   "press index 範囲外",
+   "press",
+   {
+    "error": {
+     "code": "BAD_ARGS",
+     "hint": "",
+     "message": "--index 5 は範囲外です（候補は 1 個）"
+    },
+    "ok": false
+   }
+  ],
+  [
+   "press within 無し",
+   "press",
+   {
+    "error": {
+     "code": "NODE_NOT_FOUND",
+     "hint": "godra find <pattern> で探せます",
+     "message": "ノードが見つかりません: /root/Nope"
+    },
+    "ok": false
+   }
+  ],
+  [
+   "press の結果",
+   "exec",
+   {
+    "ok": true,
+    "result": {
+     "value": 7
+    }
+   }
+  ],
+  [
+   "monkey",
+   "monkey",
+   {
+    "ok": true,
+    "result": {
+     "clicks": 4,
+     "errors": [],
+     "frames": 18,
+     "idle": 0,
+     "keys": 2,
+     "ms_per_step": 3,
+     "seed": 7,
+     "seq": [
+      {
+       "at": "0f",
+       "kind": "click",
+       "note": "/root/Main/Under",
+       "x": 50,
+       "y": 175
+      },
+      {
+       "at": "3f",
+       "kind": "click",
+       "note": "/root/Main/Tip",
+       "x": 120,
+       "y": 25
+      },
+      {
+       "at": "6f",
+       "kind": "click",
+       "note": "/root/Main/Ok",
+       "x": 51,
+       "y": 28
+      },
+      {
+       "at": "9f",
+       "kind": "click",
+       "note": "/root/Main/Tip",
+       "x": 120,
+       "y": 25
+      },
+      {
+       "at": "12f",
+       "key": "Space",
+       "kind": "key"
+      },
+      {
+       "at": "15f",
+       "key": "Space",
+       "kind": "key"
+      }
+     ],
+     "skipped": 0,
+     "status": "steps",
+     "steps": 6,
+     "texts": 0
+    }
+   }
+  ],
+  [
+   "monkey の入力",
+   "exec",
+   {
+    "ok": true,
+    "result": {
+     "value": 49
+    }
+   }
+  ],
+  [
+   "monkey キー不明",
+   "monkey",
+   {
+    "error": {
+     "code": "KEY_UNKNOWN",
+     "hint": "例: Space, Enter, A, Left",
+     "message": "不明なキー: NoSuchKey"
+    },
+    "ok": false
+   }
+  ],
+  [
+   "monkey ボタンだけ",
+   "monkey",
+   {
+    "ok": true,
+    "result": {
+     "clicks": 4,
+     "errors": [],
+     "frames": 8,
+     "idle": 0,
+     "keys": 0,
+     "ms_per_step": 2,
+     "seed": 3,
+     "seq": [
+      {
+       "at": "0f",
+       "kind": "click",
+       "note": "/root/Main/Ok",
+       "x": 51,
+       "y": 28
+      },
+      {
+       "at": "2f",
+       "kind": "click",
+       "note": "/root/Main/Tip",
+       "x": 120,
+       "y": 25
+      },
+      {
+       "at": "4f",
+       "kind": "click",
+       "note": "/root/Main/Under",
+       "x": 50,
+       "y": 175
+      },
+      {
+       "at": "6f",
+       "kind": "click",
+       "note": "/root/Main/Ok2",
+       "x": 50,
+       "y": 115.5
+      }
+     ],
+     "skipped": 0,
+     "status": "steps",
+     "steps": 4,
+     "texts": 0
+    }
+   }
+  ],
+  [
+   "monkey ms 指定",
+   "monkey",
+   {
+    "ok": true,
+    "result": {
+     "clicks": 1,
+     "errors": [],
+     "frames": 3,
+     "idle": 0,
+     "keys": 0,
+     "ms_per_step": 3,
+     "seed": 0,
+     "seq": [
+      {
+       "at": "0f",
+       "kind": "click",
+       "note": "/root/Main/Under",
+       "x": 50,
+       "y": 175
+      }
+     ],
+     "skipped": 0,
+     "status": "steps",
+     "steps": 1,
+     "texts": 0
+    }
+   }
+  ],
+  [
+   "shot",
+   "shot",
+   {
+    "error": {
+     "code": "WRONG_MODE",
+     "hint": "godra start --gui --restart",
+     "message": "headless では撮れません"
+    },
+    "ok": false
+   }
+  ],
+  [
+   "不明なコマンド",
+   "no_such_command",
+   {
+    "error": {
+     "code": "UNKNOWN_CMD",
+     "message": "未対応のコマンド: no_such_command"
+    },
+    "ok": false
+   }
+  ],
+  [
+   "thaw",
+   "thaw",
+   {
+    "ok": true,
+    "result": {
+     "frozen": false
+    }
+   }
+  ],
+  [
+   "step（凍結していない）",
+   "step",
+   {
+    "error": {
+     "code": "NOT_FROZEN",
+     "hint": "godra freeze してから step してください",
+     "message": "凍結していません"
+    },
+    "ok": false
+   }
+  ],
+  [
+   "freeze",
+   "freeze",
+   {
+    "ok": true,
+    "result": {
+     "frozen": true
+    }
+   }
+  ],
+  [
+   "freeze（2 回目）",
+   "freeze",
+   {
+    "ok": true,
+    "result": {
+     "frozen": true
+    }
+   }
+  ]
+ ]
+}
