@@ -3,13 +3,15 @@
 // - ペアリング URI と、端末への表示（QR・--no-qr・--show-uri・幅が足りないとき・長すぎるとき・非 TTY・--json）
 // - トークンが、ps・セッションのファイル・ログ・bundle のどこにも出ていないこと
 // 実際のカメラ相当の読み取り（macOS の CoreImage）は、手元でだけ確かめる（test/manual/qr-decode-check.mjs）。ここは CI でも通る範囲。
-// iPhone の Godot は要らない（ios serve は Godot を起動しない）。端末の表示は、macOS の script（疑似端末）で確かめる。
+// iPhone の Godot は要らない（ios serve は Godot を起動しない）。端末の表示は、script（疑似端末。macOS と Linux）で確かめる。
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { spawn, spawnSync } from 'node:child_process';
+import { spawn } from 'node:child_process';
+import { assertBundleClean } from './helpers/unzip.mjs';
+import { spawnInPty, shQuote, skipTty } from './helpers/pty.mjs';
 import {
   MAX_BYTES, blockLayout, capacityBytes, dataCodewords, encode, formatBits, gfMul, penalty, renderTerminal, rsGenerator, rsRemainder, sizeOf, versionBits,
 } from '../src/core/qr.js';
@@ -43,15 +45,14 @@ function godra(args, { env = {}, timeout = 30_000 } = {}) {
 }
 
 const running = new Set();
-// ios serve を起動して、画面の出力がそろうまで待つ。tty のときは疑似端末（script）の中で動かす（macOS のみ）
+// ios serve を起動して、画面の出力がそろうまで待つ。tty のときは疑似端末（script）の中で動かす（macOS と Linux。test/helpers/pty.mjs）
 async function serve({ args = [], env = {}, tty = false, cols = 100 } = {}) {
   fs.rmSync(path.join(state, 'ios-token'), { force: true }); // 保存済みのトークン（m36 が確かめる）を持ち越さない。この m35 は、起動ごとに生成される前提
   const argv = ['ios', 'serve', '--port', '0', '--host', '127.0.0.1', ...args];
   let child;
   if (tty) {
-    const q = (s) => `'${String(s).replace(/'/g, `'\\''`)}'`;
-    const cmd = `stty cols ${cols}; exec ${[process.execPath, BIN, ...argv].map(q).join(' ')}`;
-    child = spawn('script', ['-q', '/dev/null', 'sh', '-c', cmd], { cwd: root, env: { ...baseEnv, ...env }, stdio: ['ignore', 'pipe', 'pipe'] }); // script の stdin は、ソケットだと断られる
+    const cmd = `stty cols ${cols}; exec ${[process.execPath, BIN, ...argv].map(shQuote).join(' ')}`;
+    child = spawnInPty(cmd, { cwd: root, env: { ...baseEnv, ...env } });
   } else {
     child = spawn(process.execPath, [BIN, ...argv], { cwd: root, env: { ...baseEnv, ...env } });
   }
@@ -445,8 +446,6 @@ test('非 TTY（パイプ）の text 出力には、QR も URI も出ない。--
   } finally { await t.stop(); }
 });
 
-const skipTty = process.platform === 'darwin' && spawnSync('script', ['-q', '/dev/null', 'true']).status !== null ? false : 'macOS の script（疑似端末）が無いため';
-
 test('TTY: 既定は QR（URI の文字は出さない）。端末に出た QR を読み戻すと、接続先とトークンが入っている。指定したトークンも入る', { skip: skipTty }, async () => {
   const given = 'Tty-Token_0123456789abcdef!';
   const s = await serve({ tty: true, env: { GODRA_TOKEN: given } });
@@ -495,34 +494,51 @@ test('TTY: --show-uri で QR の下に URI。--no-qr で QR なし。幅が足�
   } finally { await d.stop(); }
 });
 
-test('トークン（と URI）が、ps・セッションのファイル・ログ・bundle のどこにも出ていない（QR・URI・--json を出したあとも）', { skip: skipTty }, async () => {
+// トークンと URI が、ps・セッションのファイル・ログ・bundle のどこにも残っていないことを確かめる（servers は、起動済みの ios serve）
+async function assertNoLeak(servers, given) {
+  const enc = encodeURIComponent(given);
+  const hits = [];
+  const walk = (d) => {
+    for (const f of fs.readdirSync(d, { withFileTypes: true })) {
+      const p = path.join(d, f.name);
+      if (f.isDirectory()) walk(p);
+      else if (f.isFile()) { const b = fs.readFileSync(p); if (b.includes(given) || b.includes(enc) || b.includes('godra-egg://')) hits.push(p); }
+    }
+  };
+  walk(state);
+  assert.deepEqual(hits, [], 'トークンか URI がファイルに残っている');
+  for (const x of servers) assert.ok(!fs.readdirSync(path.join(state, 'sessions', x.id)).some((f) => /^start-/.test(f)), '起動のパラメータのファイルは消えている');
+  const ps = await godra(['ps', '--json']);
+  assert.ok(!ps.out.includes(given) && !ps.out.includes(enc) && !ps.out.includes('godra-egg://'));
+  const zipFile = path.join(root, `bundle-${servers[0].id}.zip`);
+  const bundle = await godra(['bundle', '-o', zipFile, '-s', servers[0].id, '--no-shot']);
+  assert.equal(bundle.code, 0, bundle.err);
+  assertBundleClean(zipFile, [given, enc], { label: 'bundle' }); // zip を読めない・空のときは、検査ごと失敗する
+  for (const x of servers) assert.ok(!x.err.includes(given), 'stderr に出ていない');
+}
+
+// 端末ではない（--json と、パイプ先の text）。疑似端末が要らないので、すべての OS で動かす
+test('トークン（と URI）が、ps・セッションのファイル・ログ・bundle のどこにも出ていない（--json と、端末ではない text。全 OS）', async () => {
+  const given = 'Leak-Token_0123456789abcdef!';
+  const enc = encodeURIComponent(given);
+  const j = await serve({ args: ['--json'], env: { GODRA_TOKEN: given } });
+  const t = await serve({ args: ['--show-uri'], env: { GODRA_TOKEN: given } });
+  try {
+    assert.ok(j.out.includes(enc), '--json の 1 行には pairUri が出ている（確認）');
+    assert.ok(!t.out.includes(given) && !t.out.includes(enc) && !t.out.includes('godra-egg://'), '端末ではない text には、トークンも URI も出ない');
+    await assertNoLeak([j, t], given);
+  } finally { await j.stop(); await t.stop(); }
+});
+
+// 端末（TTY）。QR と URI を画面に出したあとも、残らない。疑似端末（script）が要る
+test('トークン（と URI）が、ps・セッションのファイル・ログ・bundle のどこにも出ていない（端末に QR・URI を出したあとも）', { skip: skipTty }, async () => {
   const given = 'Leak-Token_0123456789abcdef!';
   const enc = encodeURIComponent(given);
   const s = await serve({ tty: true, args: ['--show-uri'], env: { GODRA_TOKEN: given } });
-  const j = await serve({ args: ['--json'], env: { GODRA_TOKEN: given } });
   try {
     assert.ok(s.text().includes(enc), '端末には URI が出ている（確認）');
-    assert.ok(j.out.includes(enc), '--json の 1 行には pairUri が出ている（確認）');
-    const hits = [];
-    const walk = (d) => {
-      for (const f of fs.readdirSync(d, { withFileTypes: true })) {
-        const p = path.join(d, f.name);
-        if (f.isDirectory()) walk(p);
-        else if (f.isFile()) { const b = fs.readFileSync(p); if (b.includes(given) || b.includes(enc) || b.includes('godra-egg://')) hits.push(p); }
-      }
-    };
-    walk(state);
-    assert.deepEqual(hits, [], 'トークンか URI がファイルに残っている');
-    for (const x of [s, j]) assert.ok(!fs.readdirSync(path.join(state, 'sessions', x.id)).some((f) => /^start-/.test(f)), '起動のパラメータのファイルは消えている');
-    const ps = await godra(['ps', '--json']);
-    assert.ok(!ps.out.includes(given) && !ps.out.includes(enc) && !ps.out.includes('godra-egg://'));
-    const zipFile = path.join(root, 'bundle.zip');
-    const bundle = await godra(['bundle', '-o', zipFile, '-s', s.id, '--no-shot']);
-    assert.equal(bundle.code, 0, bundle.err);
-    const un = spawnSync('unzip', ['-p', zipFile], { encoding: 'buffer', maxBuffer: 64 * 1024 * 1024 });
-    if (un.status === 0) { assert.ok(!un.stdout.includes(given) && !un.stdout.includes(enc), 'bundle に入っている'); }
-    assert.ok(!j.err.includes(given) && !s.err.includes(given), 'stderr に出ていない');
-  } finally { await s.stop(); await j.stop(); }
+    await assertNoLeak([s], given);
+  } finally { await s.stop(); }
 });
 
 test('help に --no-qr / --show-uri と、pairUri がトークンを含むことが書かれている', async () => {

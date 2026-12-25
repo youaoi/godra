@@ -7,8 +7,9 @@ import fs from 'node:fs';
 import os from 'node:os';
 import net from 'node:net';
 import path from 'node:path';
-import { spawn, spawnSync } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import WebSocket from 'ws';
+import { assertBundleClean } from './helpers/unzip.mjs';
 import { findGodot, isolatedEnv } from '../src/core/godot.js';
 import { inject, retract } from '../src/core/inject.js';
 import {
@@ -25,10 +26,6 @@ const state = path.join(root, 'state');
 const baseEnv = { ...process.env, GODRA_HOME: state, NO_COLOR: '1' };
 for (const k of Object.keys(baseEnv)) if (k.startsWith('GODRA_') && !['GODRA_HOME', 'GODRA_GODOT'].includes(k)) delete baseEnv[k];
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-const freePort = () => new Promise((resolve) => {
-  const s = net.createServer();
-  s.listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => resolve(port)); });
-});
 async function until(fn, { ms = 20_000, step = 100, what = '条件' } = {}) {
   const end = Date.now() + ms;
   let last;
@@ -56,7 +53,7 @@ const errJson = (r) => JSON.parse(r.err).error;
 const running = new Set(); // 後片付け用
 // ios serve を前面で起動して、起動時の JSON（--json）を読む
 async function serve({ args = [], env = {}, cwd = root, host = '127.0.0.1', port } = {}) {
-  port ??= await freePort();
+  port ??= 0; // --port 0（OS に選ばせる）。実際の port は、起動時の JSON の url から読む（freePort の、取得→閉じる→再バインドの競合を避ける）
   fs.rmSync(path.join(state, 'ios-token'), { force: true }); // 保存済みのトークン（m36 が確かめる）を持ち越さない。この m34 は、起動ごとに生成される前提
   const child = spawn(process.execPath, [BIN, 'ios', 'serve', '--port', String(port), ...(host ? ['--host', host] : []), '--json', ...args], { cwd, env: { ...baseEnv, ...env } });
   const s = { child, port, out: '', err: '', exited: null };
@@ -69,7 +66,7 @@ async function serve({ args = [], env = {}, cwd = root, host = '127.0.0.1', port
     s.closed.then(() => null),
   ]);
   s.info = first ? JSON.parse(first).result : null;
-  if (s.info) { s.id = s.info.id; s.url = s.info.url; s.token = s.info.token; }
+  if (s.info) { s.id = s.info.id; s.url = s.info.url; s.token = s.info.token; s.port = Number(new URL(s.info.url).port); }
   s.session = () => { try { return JSON.parse(fs.readFileSync(path.join(state, 'sessions', s.id, 'session.json'), 'utf8')); } catch { return null; } };
   s.stop = async () => {
     if (s.exited === null) { await godra(['stop', '-s', s.id]); await Promise.race([s.closed, sleep(10_000)]); }
@@ -284,13 +281,12 @@ test('--host を省くと Tailscale か 127.0.0.1。0.0.0.0 は警告つき。�
   } finally { await flag.stop(); }
 
   // 前面では、トークンを人が読める形で出す（生成したとき）
-  const port = await freePort();
-  const text = spawn(process.execPath, [BIN, 'ios', 'serve', '--port', String(port), '--host', '127.0.0.1'], { env: baseEnv });
+  const text = spawn(process.execPath, [BIN, 'ios', 'serve', '--port', '0', '--host', '127.0.0.1'], { env: baseEnv });
   let out = '';
   text.stdout.on('data', (d) => { out += d; });
   try {
     await until(() => /停止: Ctrl-C/.test(out), { what: '起動の表示' });
-    assert.match(out, new RegExp(`接続先:\\s+ws://127\\.0\\.0\\.1:${port}`));
+    assert.match(out, /接続先:\s+ws:\/\/127\.0\.0\.1:[1-9]\d*/);
     assert.match(out, /トークン:\s+[0-9a-f]{64}/);
     assert.match(out, /GODRA_URL.*GODRA_TOKEN.*GODRA_KEEP_ALIVE=1/);
   } finally {
@@ -338,7 +334,7 @@ test('認証前の接続: 間違ったトークン・hello なし・壊れた入
 
     // ここまでで supervisor は生きていて、正しい接続を受けられる
     assert.equal((await godra(['ps', '--json'])).code, 0);
-    assert.notEqual(s.exited, undefined);
+    assert.equal(s.exited, null, 'supervisor は終了していない');
     const b = fakeBridge(s.url, s.token);
     await until(statusIs(s, 'ready'), { what: 'ready' });
     assert.equal(s.session().hello.godot, '4.7-fake');
@@ -400,7 +396,7 @@ test('古い接続が切れたことに気づく前に新しい接続が来て�
     await until(() => old.got.some((m) => m.cmd === 'exec'), { what: 'exec が old に届く' });
 
     const fresh = fakeBridge(s.url, s.token);
-    assert.notEqual(await old.closed, undefined, '古い接続は閉じられる');
+    assert.equal(await old.closed, 1006, '古い接続は、close フレームなしで切られる（terminate）');
     const r = await pendingExec;
     assert.equal(r.code, 6);
     assert.match(errJson(r).message, /切り替わりました/);
@@ -427,7 +423,7 @@ test('認証の失敗が続く相手は、一定時間、正しいトークン�
     }
     const good = fakeBridge(s.url, s.token);
     const code = await good.closed;
-    assert.notEqual(code, undefined);
+    assert.equal(code, 4429, '拒否中は 4429（失敗が続いている）で閉じる');
     assert.notEqual(s.session().status, 'ready', '拒否中は、正しいトークンでも受け付けない');
     assert.equal(s.exited, null);
   } finally { await s.stop(); }
@@ -682,8 +678,7 @@ test('Godot の実クライアント: 接続後に state / exec / freeze + step 
     const zipFile = path.join(root, 'bundle.zip');
     const bundle = await godra(['bundle', '-o', zipFile, '-s', s.id, '--no-shot']);
     assert.equal(bundle.code, 0, bundle.err);
-    const un = spawnSync('unzip', ['-p', zipFile], { encoding: 'buffer', maxBuffer: 64 * 1024 * 1024 });
-    if (un.status === 0) assert.ok(!un.stdout.includes(s.token), 'bundle にトークンが入っている');
+    assertBundleClean(zipFile, s.token, { label: 'bundle' }); // zip を読めない・空のときは、検査ごと失敗する
     assert.ok(!s.err.includes(s.token));
 
     // 止める

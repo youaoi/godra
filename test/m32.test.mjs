@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import zlib from 'node:zlib';
+import { unzip as unzipFile } from './helpers/unzip.mjs';
 import { spawn, spawnSync } from 'node:child_process';
 import { redactSteps } from '../src/core/ops2-bundle.js';
 import { redactEntries } from '../src/core/redact.js';
@@ -45,25 +45,7 @@ before(() => { fs.cpSync(FIXTURE, A, { recursive: true }); ok(['start']); ok(['s
 afterEach(() => { godra(['stop', '--all', '--force']); });
 after(() => { godra(['stop', '--all', '--force']); fs.rmSync(root, { recursive: true, force: true }); });
 
-// zip の中身を読む（中央ディレクトリから）。テスト用の最小の実装
-function unzip(file) {
-  const b = fs.readFileSync(file);
-  const end = b.lastIndexOf(Buffer.from([0x50, 0x4b, 0x05, 0x06]));
-  const out = {};
-  let p = b.readUInt32LE(end + 16);
-  for (let i = 0; i < b.readUInt16LE(end + 10); i++) {
-    const method = b.readUInt16LE(p + 10);
-    const size = b.readUInt32LE(p + 20);
-    const n = b.readUInt16LE(p + 28);
-    const local = b.readUInt32LE(p + 42);
-    const name = b.toString('utf8', p + 46, p + 46 + n);
-    const start = local + 30 + b.readUInt16LE(local + 26) + b.readUInt16LE(local + 28);
-    const body = b.subarray(start, start + size);
-    out[name] = (method === 8 ? zlib.inflateRawSync(body) : body).toString('utf8');
-    p += 46 + n + b.readUInt16LE(p + 30) + b.readUInt16LE(p + 32);
-  }
-  return out;
-}
+const unzip = (file) => unzipFile(file, { text: true });
 
 // ---------------------------------------------------------------- 伏せ字・集計（Godot なし）
 

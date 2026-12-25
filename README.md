@@ -34,7 +34,7 @@
 
 ## Status
 
-Status: 0.5.0. All milestones in [docs/design.md](docs/design.md) (M0–M4) and the features described in [docs/features/](docs/features/) are implemented, developed and tested on macOS with Godot 4.7; published to npm as `@youaoi/godra` (the command is still `godra`).
+Status: all milestones in [docs/design.md](docs/design.md) (M0–M4) and the features described in [docs/features/](docs/features/) are implemented, developed and tested on macOS with Godot 4.7 (CI also runs on Linux); published to npm as `@youaoi/godra` (the command is still `godra`). The current version and what changed are in [CHANGELOG.md](CHANGELOG.md) (`npm view @youaoi/godra version`).
 
 ## Quick start
 
@@ -167,15 +167,28 @@ godra marks --wait checkpoint
 
 `init`, `godra.toml`, profiles, shell completion, project plugins and the game-side SDK (`Godra.mark` / `Godra.hook`, read with `marks` / `hook`) — [dx.md](docs/features/dx.md). `godra.toml` cannot loosen safety settings unless you set `GODRA_TRUST_PROJECT=1`.
 
+### iPhone
+
+```sh
+godra ios serve                 # waits for a Godot on an iPhone to connect back; prints a QR code in a terminal
+godra ios serve --show-uri      # also print the pairing URI under the QR
+godra ios serve --rotate-token  # make a new token (the saved one is reused by default)
+godra ps                        # the connected iPhone is a normal session: state, exec, input, step, freeze …
+```
+
+`godra ios serve` starts no Godot; it only listens for the game on the iPhone. Scan the QR with the phone's camera to pair (the app fills in the address and token), or enter them by hand. The token is saved (`ios-token` under the state directory, `0600`) and reused on the next start, so you pair once; `--rotate-token` makes a new one. The token is shown only when it is newly generated, and it is never written to logs, `ps`, session files or `bundle`.
+
+When pairing is rejected, the server closes the connection with a code the game can act on: `4401` (wrong token or malformed `hello`; the bridge stops retrying and signals `pairing_rejected`, and `retry_pairing(url, token)` resumes), `4408` (no `hello` within 5 s) and `4429` (too many failures from one address; both are temporary and retried with a longer interval). On the Mac, a rejected connection is reported once per peer on the `ios serve` screen. Details, the `--host` / `--token` / `--no-exec` options and the bridge-side API — [ios.md](docs/features/ios.md).
+
 ## Safety
 
 `exec` runs arbitrary GDScript in your game. Sessions are reachable only through a `0600` UNIX socket and a one-time loopback token, and every `exec` is logged to `exec.log`. Use `--no-exec` to turn it off; `run` and `test` accept it too, and it then covers every `start` and step of the scenario. It does not make an untrusted scenario safe ([scenario.md](docs/features/scenario.md)).
 
-Defaults are on the safe side, and each inconvenience can be switched off explicitly. For example, `godra mcp` does not expose `exec` unless `GODRA_MCP_PERMISSION=exec` (or `GODRA_MCP_ALLOW_EXEC=1`), an existing `override.cfg` needs `--merge-override`, and `shot -o` will not create folders unless `--mkdir`. Run `godra config` to list every setting (flag > environment > `config.json` > default).
+Defaults are on the safe side, and each inconvenience can be switched off explicitly. For example, `godra mcp` does not expose `exec` unless `GODRA_MCP_PERMISSION=exec` (or `GODRA_MCP_ALLOW_EXEC=1`), an existing `override.cfg` needs `--merge-override`, and `shot -o` will not create folders unless `--mkdir`. Run `godra config` to list every setting and where each value comes from (flag > environment > profile > `godra.toml` > `config.json` > default; the profile and `godra.toml` layers apply only to project-level settings, and `godra.toml` cannot loosen safety settings unless `GODRA_TRUST_PROJECT=1`).
 
 ## Tests
 
-`npm test` (opens real Godot processes; GUI tests open a window — set `GODRA_SKIP_GUI=1` to skip them).
+`npm test` (opens real Godot processes; GUI tests open a window — set `GODRA_SKIP_GUI=1` to skip them; skipped tests are counted as skipped, not passed). CI always sets `GODRA_SKIP_GUI=1`, so the GUI tests run only on a developer's machine.
 
 ## License
 

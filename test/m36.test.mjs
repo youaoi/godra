@@ -8,9 +8,10 @@ import fs from 'node:fs';
 import os from 'node:os';
 import net from 'node:net';
 import path from 'node:path';
-import { spawn, spawnSync } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
 import WebSocket from 'ws';
+import { assertBundleClean } from './helpers/unzip.mjs';
 import { loadOrCreateToken, SAVED_FORMAT, TOKEN_FILE } from '../src/core/ios-token.js';
 import { resolveToken } from '../src/core/ios-serve.js';
 
@@ -523,10 +524,7 @@ test('トークンのファイルの中身が、ps・セッションのファイ
       const zipFile = path.join(root, `bundle-${extra.length}.zip`);
       const bundle = await godra(['bundle', '-o', zipFile, '-s', s.id, '--no-shot', ...extra], { cwd: proj });
       assert.equal(bundle.code, 0, bundle.err);
-      const un = spawnSync('unzip', ['-p', zipFile], { encoding: 'buffer', maxBuffer: 64 * 1024 * 1024 });
-      if (un.status === 0) assert.ok(!un.stdout.includes(token), `bundle ${extra.join(' ')} にトークンが入っている`);
-      const list = spawnSync('unzip', ['-Z1', zipFile], { encoding: 'utf8' });
-      if (list.status === 0) assert.ok(!list.stdout.split('\n').some((n) => n.includes(TOKEN_FILE)), 'bundle に ios-token のファイルが入っている');
+      assertBundleClean(zipFile, token, { forbiddenNames: [TOKEN_FILE], label: `bundle ${extra.join(' ')}` }); // zip を読めない・空のときは、検査ごと失敗する
     }
     // data export（ユーザーデータの HOME。state の直下とは別の場所）
     const home = (await godra(['data', 'path'], { cwd: proj })).out;
