@@ -2,8 +2,44 @@
 
 ## Unreleased
 
+### Added
+
+- `godra ios serve` (to be renamed `godra egg serve`): listen for an iPhone-side bridge (Egg) that connects back, without launching Godot. Binds to the Tailscale address by default (else 127.0.0.1), requires a token, and keeps the session alive across reconnects; state/exec/input/step etc. work as in a normal session.
+  - Token: `--token` > `GODRA_TOKEN` > the saved token > a newly generated one, saved to `<GODRA_HOME>/ios-token` (0600, atomic). Explicit tokens are never saved; `--rotate-token` discards the saved token. A saved token is never printed (it is still in the QR); `--json` reports `tokenSource`.
+  - Shows a QR code (`godra-egg://pair?host=…&token=…`) on a TTY; `--no-qr` hides it, `--show-uri` also prints the URI, `--json` returns `result.pairUri` (it contains the token — keep it out of logs). Self-contained QR encoder, no new dependency.
+  - Failed authentication is closed with WebSocket close codes (4401 unauthorized / 4408 hello timeout / 4429 too many failures) and a rate-limited one-line notice on the host terminal. The bridge stops auto-reconnecting on 4401, emits `pairing_rejected(code)`, sets `Engine` meta `godra_pair_state="rejected"`, and `retry_pairing(url, token)` resumes with new pairing info.
+  - Pre-auth connections are limited per IP (default 4, `GODRA_IOS_MAX_PRE_AUTH_PER_IP`); unauthenticated frames are capped at 4 KB and `hello` must arrive within 5 s.
 - The game-side bridge works in an exported game: it loads `bridge/ext/*.gd` even when only `.gd.remap` / `.gdc` files remain.
 - `GODRA_KEEP_ALIVE=1`: when the supervisor is absent or goes away, the bridge no longer quits the game; it retries the connection every 2 seconds. Unset, the bridge still quits as before.
+- MCP: `GODRA_MCP_ALLOW_PATHS` / `GODRA_MCP_UNRESTRICTED_PATHS=1` to widen where file-writing tools may write (see Security).
+
+### Security
+
+- The generated `godot-debug.sh` no longer evals the Godot path, so a `--godot` / `GODRA_GODOT` path containing `$(...)` or backticks can't run commands. Shell quoting now lives in one module.
+- `[profile.__proto__]` (and `constructor` / `prototype`) in `godra.toml` is rejected with exit 2 instead of polluting `Object.prototype`; settings and profiles use prototype-less objects.
+- Secret redaction no longer takes quadratic/cubic time on long alphanumeric input (1M chars now ~10 ms); redacted output is unchanged.
+- `userdir --snapshot/--diff` verifies that the data directory reported by the game lies inside the session's data location (`USERDIR_OUTSIDE` otherwise; `GODRA_USERDIR_ALLOW` adds places) and is refused for `ios serve` sessions. Screenshot capture reads the requested path, not the one the bridge returns.
+- MCP tools that write files (`out`, `wireframe`, `diffOut`, `artifacts`, …) now only write inside the project, the temp dir, or godra's artifact folders (symlink-resolved); the godra state dir (config, token, `exec.log`) is protected at every permission level.
+- Scenarios run via MCP (`godra_run`/`demo`/`store`/`determinism`) below `exec` permission are limited to an allowlist of step commands; `--no-exec` now rejects `call`/`emit`/`reload`/`hook`/`plugin call`/`expect <expr>`/`wait_for --expr` before Godot starts.
+- With `GODRA_MCP_SANDBOX=1`, every launching tool passes `--no-exec` (no plugin auto-load); `sandbox_eval` works in `--no-exec` sessions.
+- MCP permissions: `sessions`/`limits`/`crashes`/`crop`/`color`/`annotate` are usable at `read`; mutating `watch`/`signals`/`loads` actions and `userdir snapshot` now need `input`.
+- Supervisor commands and MCP resources no longer resolve inherited properties (`toString`, `__proto__`); they return `UNKNOWN_CMD` / `NOT_FOUND`. An oversized WebSocket frame, or a multi-byte token of the same length, could crash the supervisor (fixed).
+- `ios serve` stops the supervisor and removes the token parameter file when interrupted during startup.
+
+### Fixed
+
+- The npm package no longer ships `docs/dev/` (an internal working note containing local paths); `scripts/check-pack.mjs` fails CI if internal files leak into the tarball.
+- `socketPath` sizes the socket by its real file name, so `godra debug start` works with long `GODRA_HOME` paths (sockets fall back to `/tmp/godra-<uid>/`).
+- `session.json` updates are serialized with a lock file, so concurrent writers (supervisor and debug hub) can't lose updates.
+- `determinism` runs inherit the user's `config.json`; malformed ctl replies no longer crash the CLI (`DEAD`); `prune` no longer rescans the session directory per log file; the GUI slot check uses `>=`; `godra_bundle -o` with a leading `-`.
+- Bridge: `retry_pairing` no longer waits for a half-open connection to close; the bridge's `OS.add_logger` loggers are removed on exit.
+
+### CI / release / docs
+
+- Publishing now requires the full CI matrix (Ubuntu + macOS, Node 20/22) and a package-content check to pass first; npm is pinned (11.6.2); `vX.Y.Z-rc.N`-style tags publish to the `next` dist-tag and a prerelease GitHub Release instead of `latest`.
+- Action: every invocation writes JUnit/artifacts to its own temp directory, and `args` / `scenarios` accept quoted values with spaces (no `eval`).
+- Tests: GUI tests are reported as skipped (not passed) under `GODRA_SKIP_GUI=1`; weak assertions and silent `unzip` checks were replaced; PTY tests also run on Linux; fewer `freePort` races.
+- README (en/ja) documents `godra ios serve` and the correct config precedence (flag > env > profile > `godra.toml` > `config.json` > default).
 
 ## 0.5.1 — 2026-12-23
 
