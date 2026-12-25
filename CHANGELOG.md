@@ -4,14 +4,22 @@
 
 ### Added
 
-- `godra egg serve`: listen for an iPhone-side bridge (Egg) that connects back, without launching Godot. Binds to the Tailscale address by default (else 127.0.0.1), requires a token, and keeps the session alive across reconnects; state/exec/input/step etc. work as in a normal session.
-  - Token: `--token` > `GODRA_TOKEN` > the saved token > a newly generated one, saved to `<GODRA_HOME>/egg-token` (0600, atomic). Explicit tokens are never saved; `--rotate-token` discards the saved token. A saved token is never printed (it is still in the QR); `--json` reports `tokenSource`.
-  - Shows a QR code (`godra-egg://pair?host=…&token=…`) on a TTY; `--no-qr` hides it, `--show-uri` also prints the URI, `--json` returns `result.pairUri` (it contains the token — keep it out of logs). Self-contained QR encoder, no new dependency.
-  - Failed authentication is closed with WebSocket close codes (4401 unauthorized / 4408 hello timeout / 4429 too many failures) and a rate-limited one-line notice on the host terminal. The bridge stops auto-reconnecting on 4401, emits `pairing_rejected(code)`, sets `Engine` meta `godra_pair_state="rejected"`, and `retry_pairing(url, token)` resumes with new pairing info.
-  - Pre-auth connections are limited per IP (default 4, `GODRA_EGG_MAX_PRE_AUTH_PER_IP`); unauthenticated frames are capped at 4 KB and `hello` must arrive within 5 s.
+- **Behavior change**: the iPhone-app commands are now `godra egg …` (they were `godra ios …` while unreleased; `godra ios …` prints a rename notice). The saved token file is `<GODRA_HOME>/egg-token` (an old `ios-token` is migrated), the pre-auth env var is `GODRA_EGG_MAX_PRE_AUTH_PER_IP`, and the session mode is `egg`.
+- `godra egg serve`: listen for the Egg app (the iPhone-side bridge), which connects back, without launching Godot. Binds to the Tailscale address by default (else 127.0.0.1), requires a token, and keeps the session alive across reconnects; state/exec/input/step etc. work as in a normal session.
+  - Token: `--token` > `GODRA_TOKEN` > the saved token > a newly generated one, saved to `<GODRA_HOME>/egg-token` (0600, atomic). Explicit tokens must be at least 24 characters and are never saved; `--rotate-token` discards the saved token. A saved token is never printed (it is still in the QR); `--json` reports `tokenSource`.
+  - Shows a QR code (`godra-egg://pair?host=…&token=…[&name=…][&id=…]`) on a TTY; `--no-qr` hides it, `--show-uri` also prints the URI, `--json` returns `result.pairUri` (it contains the token — keep it out of logs). `name` (the Mac's name) and `id` (a stable 32-hex id kept in `<GODRA_HOME>/egg-id`, 0600) let the app tell hosts apart; `--no-pair-name` / `GODRA_EGG_PAIR_NAME=0` drops the name. Self-contained QR encoder, no new dependency.
+  - Challenge–response authentication (protocol 2): the token is never sent; both sides prove they know it with HMAC-SHA256 over fresh nonces, so a fake server can't collect it and replays fail. Protocol 1 (token in `hello`) is accepted only on loopback/Tailscale by default and refused on LAN unless `--legacy-auth`; `--no-legacy-auth` / `GODRA_EGG_PROTO2_ONLY=1` refuse it everywhere. The bridge reports `godra_pair_state` = `rejected` / `server_unverified` / `server_unsupported`.
+  - Failed authentication is closed with WebSocket close codes (4401 unauthorized / 4408 hello timeout / 4429 too many failures) and a rate-limited one-line notice on the host terminal. The bridge stops auto-reconnecting on 4401, emits `pairing_rejected(code)`, and `retry_pairing(url, token)` resumes with new pairing info.
+  - Pre-auth connections are limited per IP (default 4, `GODRA_EGG_MAX_PRE_AUTH_PER_IP`) and globally; unauthenticated frames are capped at 4 KB and `hello` must arrive within 5 s.
+  - Several listeners at once (Tailscale + loopback; `--lan` / `GODRA_EGG_LAN` / `egg.lan` adds the LAN address). Bonjour advertising (`_godra-egg._tcp`, via `dns-sd`) is on whenever a LAN listener exists (`--bonjour` / `--no-bonjour`); it advertises only the name and id, never the token. `--qr-host` picks the host in the QR.
+- `godra egg push <pck|dir>` / `play` / `stop` / `ls` / `scenario`: export a `.pck`, hand it to the Egg app over a one-time HTTP link (random path, bound to `serve`'s address only, sha256-checked, served once, expires), and run it; `egg scenario` runs a scenario file against the game on the device. Disabled for exec-style steps under `--no-exec`. `egg pair --file` / `egg serve --pair-file` write a `.godraegg` pairing file (0600, in a 0700 temp dir) that can be AirDropped to the device.
 - The game-side bridge works in an exported game: it loads `bridge/ext/*.gd` even when only `.gd.remap` / `.gdc` files remain.
 - `GODRA_KEEP_ALIVE=1`: when the supervisor is absent or goes away, the bridge no longer quits the game; it retries the connection every 2 seconds. Unset, the bridge still quits as before.
 - MCP: `GODRA_MCP_ALLOW_PATHS` / `GODRA_MCP_UNRESTRICTED_PATHS=1` to widen where file-writing tools may write (see Security).
+
+### Changed (internal)
+
+- The CLI, supervisor and bridge are split into smaller modules (`src/cli/*`, `src/supervisor/*`, `bridge/lib/*`) with shared primitives in `src/core/{fsutil,bytes,subproc,shellquote,time}.js`; command output is unchanged. `journal.json` and `hang-report.txt` are now written 0600.
 
 ### Security
 
@@ -41,7 +49,7 @@
 - Tests: GUI tests are reported as skipped (not passed) under `GODRA_SKIP_GUI=1`; weak assertions and silent `unzip` checks were replaced; PTY tests also run on Linux; fewer `freePort` races.
 - README (en/ja) documents `godra egg serve` and the correct config precedence (flag > env > profile > `godra.toml` > `config.json` > default).
 
-## 0.5.1 — 2026-12-23
+## 0.5.1 — 2026-12-24
 
 - New icon. The third-party attribution (CC BY 4.0) for the old icon was incorrect and has been removed from `README.md`, `README.ja.md` and `NOTICE`; `NOTICE` keeps the Godot trademark disclaimer.
 - `docs/tobe.md` (the roadmap) and `docs/iphone-app.md` are not published; they are git-ignored and excluded from the npm package.
