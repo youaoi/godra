@@ -162,7 +162,7 @@ test('--jobs のコピー: 除くもの（.git、.godra_bridge、godra の overr
   assert.equal(fs.readFileSync(path.join(src, 'a.gd'), 'utf8'), 'a.gd');
 });
 
-test('shot --node は、stretch で拡大された画面でも、ノードの場所と大きさで切り抜く', { skip: !!process.env.GODRA_SKIP_GUI }, async () => {
+test('shot --node は、stretch で拡大された画面でも、ノードの場所と大きさで切り抜く', { skip: process.env.GODRA_SKIP_GUI === '1' }, async () => {
   const { decodePng } = await import('../src/core/png.js');
   assert.equal(godra(['start', '--gui', '--resolution', '960x720', '--frozen']).code, 0);
   godra(['step', '3']);

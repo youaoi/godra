@@ -96,8 +96,7 @@ test('--gui で起動して shot を撮る。画面の色が合っていて、--
   assert.equal(godra(['stop']).code, 0);
 });
 
-test('正常に stop するとシナリオの実行時間が記録され、次回の想定になる', async () => {
-  if (skip) return;
+test('正常に stop するとシナリオの実行時間が記録され、次回の想定になる', { skip }, async () => {
   assert.equal(godra(['start', '--gui', '--scenario', 'rec-scn', '--expect', '1s']).code, 0);
   await sleep(2500);
   assert.equal(godra(['stop']).code, 0);
@@ -113,8 +112,7 @@ test('正常に stop するとシナリオの実行時間が記録され、次�
   godra(['stop']);
 });
 
-test('想定時間 × 倍率の前は奪えず（exit 7）、過ぎたあとは奪える。奪われた側は exit 6', async () => {
-  if (skip) return;
+test('想定時間 × 倍率の前は奪えず（exit 7）、過ぎたあとは奪える。奪われた側は exit 6', { skip }, async () => {
   assert.equal(godra(['start', '--gui', '--scenario', 'steal-scn', '--expect', '5s', '--grace', '1.0'], A).code, 0);
   const t0 = Date.now();
   const busy = godra(['start', '--gui', '--wait', '0s'], B);
@@ -134,8 +132,7 @@ test('想定時間 × 倍率の前は奪えず（exit 7）、過ぎたあとは�
   assert.equal(godra(['stop'], B).code, 0);
 });
 
-test('固まった／落ちた貸出は、想定時間の前でも次の人が借りられる。延長もできる', async () => {
-  if (skip) return;
+test('固まった／落ちた貸出は、想定時間の前でも次の人が借りられる。延長もできる', { skip }, async () => {
   assert.equal(godra(['start', '--gui', '--expect', '60s'], A).code, 0);
   const ext = godra(['gui', 'extend', '30s'], A);
   assert.equal(ext.code, 0, ext.err);
