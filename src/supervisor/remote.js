@@ -8,7 +8,7 @@ import { EXIT } from '../core/errors.js';
 import { writeSession } from '../core/session.js';
 import {
   AUTH_TIMEOUT_MS, MAX_PRE_AUTH, MAX_PRE_AUTH_PER_IP, PRE_AUTH_MAX_PAYLOAD,
-  addrOfSocket, createLimiter, createNotifier, createPreAuthTracker, peerLabel,
+  addrOfSocket, classifyHost, createLegacyWarner, createLimiter, createNotifier, createPreAuthTracker, peerLabel,
 } from '../core/egg-serve.js';
 import { appendSupervisorLog } from './log.js';
 
@@ -20,14 +20,20 @@ export function setupRemote(ctx) {
   // 認証前の接続（TCP の接続から hello が通るまで）は、全体と IP ごとに絞る。数えるのは TCP の接続の時点から（HTTP の upgrade が済まない接続も含む）
   ctx.preAuth = remote ? createPreAuthTracker({ total: MAX_PRE_AUTH, perIp: remote.maxPreAuthPerIp ?? MAX_PRE_AUTH_PER_IP }) : null;
   ctx.listenOn = remote ? (remote.listen ?? [{ host: remote.host }]) : []; // 待ち受けるアドレス（複数のとき、認証前の枠・失敗の回数・接続の置き換えは、すべて共有する）
+  // proto 1 を受けた警告は、起動中 1 回だけ（ログと、前面の `godra egg serve`）。出すのは固定の文だけ（トークンも相手の値も入れない）
+  ctx.legacyWarn = remote ? createLegacyWarner((text) => {
+    appendSupervisorLog(ctx, `${new Date().toISOString()} warning: ${text}\n`);
+    try { if (process.connected) process.send({ type: 'legacy-auth', text }); } catch { /* 前面が居ない */ }
+  }) : null;
 }
 
 // 認証に失敗した接続があったことを、前面の `godra egg serve`（IPC）とログに知らせる。同じ相手には 1 分に 1 回まで。
 // 知らせるのは相手のアドレスだけ（トークンも、相手が送った値も入れない）
-export function noteAuthFailure(ctx, addr, code) {
+// why: 'legacy' は、proto 1（トークンを平文で送る旧方式）を、このリスナーでは受けないために断ったとき（トークンの間違いではない）
+export function noteAuthFailure(ctx, addr, code, why) {
   if (!ctx.notifier.allow(addr)) return;
-  appendSupervisorLog(ctx, `${new Date().toISOString()} auth failed: peer=${peerLabel(addr)} code=${code}\n`);
-  try { if (process.connected) process.send({ type: 'auth-failed', peer: addr, code }); } catch { /* 前面が居ない */ }
+  appendSupervisorLog(ctx, `${new Date().toISOString()} auth failed: peer=${peerLabel(addr)} code=${code}${why ? ` why=${why}` : ''}\n`);
+  try { if (process.connected) process.send({ type: 'auth-failed', peer: addr, code, ...(why ? { why } : {}) }); } catch { /* 前面が居ない */ }
 }
 
 // この接続が、こちらのどのアドレスに来たか（egg push が、端末の使っている経路のアドレスで配るため）。IPv4 射影（::ffff:a.b.c.d）は戻す
@@ -38,7 +44,7 @@ export async function listenRemote(ctx) {
   const { remote, listenOn, httpServers, preAuth, limiter } = ctx;
   ctx.wss = new WebSocketServer({ noServer: true, maxPayload: PRE_AUTH_MAX_PAYLOAD });
   ctx.wss.on('error', () => { /* 待ち受けの失敗は、下の listen で受ける */ });
-  const listenOne = async (host, port) => {
+  const listenOne = async (host, port, kind = classifyHost(host)) => {
     const server = http.createServer((req, res) => { res.writeHead(426, { 'content-type': 'text/plain' }); res.end('WebSocket only\n'); });
     server.headersTimeout = AUTH_TIMEOUT_MS; // HTTP の upgrade が済まない接続も、数秒で切る
     server.requestTimeout = AUTH_TIMEOUT_MS;
@@ -51,7 +57,8 @@ export async function listenRemote(ctx) {
       sock.godraLeavePreAuth = entry;
       sock.once('close', entry);
     });
-    server.on('upgrade', (req, socket, head) => ctx.wss.handleUpgrade(req, socket, head, (ws) => ctx.wss.emit('connection', ws, req)));
+    // どのリスナー（アドレスの種類）に来た接続かを、req に付ける（proto 1 を受けるかを、リスナーごとに決める。bridge-link.js）
+    server.on('upgrade', (req, socket, head) => { req.godraListener = { host, kind }; ctx.wss.handleUpgrade(req, socket, head, (ws) => ctx.wss.emit('connection', ws, req)); });
     await new Promise((res, rej) => {
       server.once('error', rej);
       server.listen({ host, port }, () => { server.off('error', rej); res(); });
@@ -64,8 +71,8 @@ export async function listenRemote(ctx) {
     httpServers.push(server);
   };
   // 先頭で決まったポート（--port 0 なら空きの 1 つ）を、残りのアドレスでも使う
-  await listenOne(listenOn[0].host, remote.port);
-  for (const l of listenOn.slice(1)) await listenOne(l.host, httpServers[0].address().port);
+  await listenOne(listenOn[0].host, remote.port, listenOn[0].kind);
+  for (const l of listenOn.slice(1)) await listenOne(l.host, httpServers[0].address().port, l.kind);
 }
 
 // 切れたことに気づけない接続（携帯回線の切り替えなど）を、ping で見つけて閉じる。remote の認証済みの 1 本だけ

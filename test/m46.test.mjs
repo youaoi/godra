@@ -679,15 +679,15 @@ test('--lan: 既定の待ち受けに LAN を足す。警告を 1 行出す。Ta
     const r = await rawHold(plain.port, LAN);
     assert.equal(r.closed || r.sock.destroyed, true, 'LAN のアドレスには、つながらない');
     r.sock.destroy();
-    assert.ok(!plain.info.warnings.some((w) => /LAN の接続は暗号化されません/.test(w)));
+    assert.ok(!plain.info.warnings.some((w) => /LAN の接続では、トークンは送られませんが/.test(w)));
   } finally { await plain.stop(); }
 
-  const s = await serve({ host: null, args: ['--host', '127.0.0.1', '--lan', '--no-bonjour'] });
+  const s = await serve({ host: null, args: ['--host', '127.0.0.1', '--lan', '--no-bonjour', '--legacy-auth'] }); // proto 1 の偽の Egg を LAN で受けるために --legacy-auth
   try {
     assert.deepEqual(s.info.listen.map((l) => `${l.host}/${l.kind}`).sort(), [`${LAN}/lan`, '127.0.0.1/loopback'].sort());
     assert.equal(s.info.host, LAN, 'QR の host は、Tailscale が無ければ LAN（loopback より優先）');
     assert.equal(s.info.url, `ws://${LAN}:${s.port}`);
-    assert.ok(s.info.warnings.includes(`LAN の接続は暗号化されません。信頼できる Wi-Fi でだけ使ってください（${LAN}。ws:// は、同じ Wi-Fi の盗聴でトークンが見えうる）`), s.info.warnings.join('\n'));
+    assert.ok(s.info.warnings.includes(`LAN の接続では、トークンは送られませんが、通信の内容は暗号化されません。信頼できる Wi-Fi でだけ使ってください（${LAN}）`), s.info.warnings.join('\n'));
     assert.match(s.info.pairUri, new RegExp(`host=${LAN.replace(/\./g, '\\.')}%3A${s.port}&`));
     assert.equal(sessionJson(s.id).listen.host, LAN, '互換の listen は QR のアドレス');
     const c = await connectEgg(urlFor(LAN, s.port), s.token);

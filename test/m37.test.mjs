@@ -15,6 +15,7 @@ import WebSocket, { WebSocketServer } from 'ws';
 import { spawnInPty, shQuote, skipTty } from './helpers/pty.mjs';
 import { findGodot, isolatedEnv } from '../src/core/godot.js';
 import { inject, retract } from '../src/core/inject.js';
+import { challengeMessage, makeProofCheck, newNonce, welcomeMessage } from '../src/core/egg-serve.js';
 import {
   CLOSE_HELLO_TIMEOUT, CLOSE_REASONS, CLOSE_TOO_MANY, CLOSE_UNAUTHORIZED, authFailureLine, closeWith, createNotifier, peerLabel,
 } from '../src/core/egg-serve.js';
@@ -247,8 +248,10 @@ test('close フレームを送っても、相手が閉じ返さなければ 1 �
     const t0 = Date.now();
     sock.write(frame);
     // close フレーム（0x88、コード 4401）が届く
-    await until(() => { const b = Buffer.concat(chunks); const i = b.indexOf('\r\n\r\n') + 4; return b.length >= i + 4 && b[i] === 0x88; }, { what: 'close フレーム' });
-    const b = Buffer.concat(chunks); const i = b.indexOf('\r\n\r\n') + 4;
+    // 最初のフレームは challenge（テキスト 0x81。長さ 126 未満）。それを読み飛ばした先に close フレーム
+    const closeAt = () => { const b = Buffer.concat(chunks); const h = b.indexOf('\r\n\r\n') + 4; return b[h] === 0x81 ? h + 2 + b[h + 1] : h; };
+    await until(() => { const b = Buffer.concat(chunks); const i = closeAt(); return b.length >= i + 4 && b[i] === 0x88; }, { what: 'close フレーム' });
+    const b = Buffer.concat(chunks); const i = closeAt();
     assert.equal(b.readUInt16BE(i + 2), 4401);
     assert.equal(b.subarray(i + 4, i + 2 + b[i + 1]).toString(), 'unauthorized');
     // 返さずに、同じ接続に、もう 1 通 hello を送りつける（数え直されない）
@@ -391,18 +394,26 @@ async function startProxy(targetPort) {
 }
 
 // クライアントの挙動を確かめるための、制御できるサーバー。接続ごとに、onConn(n, ws, hello) で何をするかを決める
-async function fakeServer(onConn) {
+// proto 2（チャレンジ応答）を話す: 接続したらすぐ challenge を送る。token を渡すと、proof を確かめて（hello.proofOk）、合っていれば welcome を返す
+async function fakeServer(onConn, { token } = {}) {
   const wss = new WebSocketServer({ host: '127.0.0.1', port: 0, maxPayload: 1 << 20 });
   await new Promise((r) => wss.once('listening', r));
   const times = [];
   const hellos = [];
+  const check = token ? makeProofCheck(token) : null;
   wss.on('connection', (ws) => {
     const n = times.length;
     times.push(Date.now());
     ws.on('error', () => {});
+    const nonce = newNonce();
+    ws.send(challengeMessage(nonce));
     ws.once('message', (d) => {
       let hello = null;
       try { hello = JSON.parse(String(d)); } catch { /* 無視 */ }
+      if (check && hello?.proto === 2) {
+        hello.proofOk = check.verifyClient(nonce, hello.cnonce, hello.proof);
+        if (hello.proofOk) ws.send(welcomeMessage(check.welcomeProof(nonce, hello.cnonce)));
+      }
       hellos.push(hello);
       onConn(n, ws, hello);
     });
@@ -483,8 +494,8 @@ test('実クライアント + 実サーバー: 間違ったトークンは 4401 
 test('実クライアント: 4401 のあとの retry_pairing は、別のサーバー（URL）と別のトークンにも向けられる（hello に新しいトークンが入る）', { skip: skipGodot, timeout: 120_000 }, async () => {
   const goodToken = 'brand-new-token-9876543210fedcba';
   const second = await fakeServer((n, ws, hello) => {
-    if (hello?.token !== goodToken) closeWith(ws, 4401); // 合っていれば、何もしない（受け入れて、開いたまま）
-  });
+    if (!hello?.proofOk) closeWith(ws, 4401); // 合っていれば、何もしない（受け入れて、開いたまま）
+  }, { token: goodToken });
   const first = await fakeServer((n, ws) => closeWith(ws, 4401));
   const out = path.join(root, 'retry-out.jsonl');
   const cmd = path.join(root, 'retry-cmd.json');
@@ -496,7 +507,8 @@ test('実クライアント: 4401 のあとの retry_pairing は、別のサー�
     assert.equal(first.times.length, 1, '止まっている');
     fs.writeFileSync(cmd, JSON.stringify({ url: second.url, token: goodToken }));
     await until(() => second.hellos.length >= 1, { ms: 20_000, what: '新しい URL への接続' });
-    assert.equal(second.hellos[0].token, goodToken, 'hello は新しいトークン');
+    assert.equal(second.hellos[0].proofOk, true, 'hello の proof は新しいトークンで作られている');
+    assert.equal(second.hellos[0].token, undefined, 'proto 2 の hello に、トークンそのものは載らない');
     assert.equal(second.hellos[0].ev, 'hello');
     assert.equal(first.times.length, 1, '古い URL には、もう行かない');
     // もう一度、別の古いトークンで 4401 → また止まる（2 回目の拒否も、シグナルとメタが立つ）
@@ -518,7 +530,7 @@ test('実クライアント: 4408 / 4429 はつなぎ直す（2 秒 → 5 → 10
     else if (n === 3) setTimeout(() => ws.terminate(), 2600);
     else if (n === 4) ws.close(1001, 'going away');
     // 6 回目以降は開いたまま
-  });
+  }, { token: 'whatever-token-whatever-token' });
   const out = path.join(root, 'ladder-out.jsonl');
   let client;
   try {

@@ -613,6 +613,7 @@ function fakeEgg(url, token, { handler, autoPong = true, ready = true, hello = {
   });
   ws.on('message', (d) => {
     const m = JSON.parse(String(d));
+    if (m.id === undefined) return; // challenge など（id の無いもの）は、proto 1 のブリッジと同じく、無視する
     b.got.push(m);
     const r = handler ? handler(m) : (m.cmd === 'state' ? fakeStatus : {});
     if (r !== undefined) ws.send(JSON.stringify({ id: m.id, ok: true, result: r }));

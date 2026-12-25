@@ -24,7 +24,7 @@ import crypto from 'node:crypto';
 import { EXIT } from '../core/errors.js';
 import { socketPath } from '../core/paths.js';
 import { readSession } from '../core/session.js';
-import { makeTokenCheck } from '../core/egg-serve.js';
+import { makeProofCheck, makeTokenCheck } from '../core/egg-serve.js';
 import { createCtx } from './state.js';
 import { appendSupervisorLog, writeTombstone } from './log.js';
 import { acquireLock } from './lock.js';
@@ -67,7 +67,8 @@ export async function supervise(arg) {
     if (!remote) await prepareGodot(ctx);
 
     ctx.token = remote ? remote.token : crypto.randomBytes(32).toString('hex');
-    ctx.tokenOk = makeTokenCheck(ctx.token); // バイト長で比べてから timingSafeEqual（多バイト文字の token で例外にならない）
+    ctx.tokenOk = makeTokenCheck(ctx.token); // proto 1 の hello 用。バイト長で比べてから timingSafeEqual（多バイト文字の token で例外にならない）
+    ctx.proofCheck = makeProofCheck(ctx.token); // proto 2（チャレンジ応答）用
     if (!remote) await startHeartbeat(ctx); // 生存・フレーム数の知らせ（別スレッドから UDP で届く）
 
     // --- Godot（remote のときは iPhone）からの逆接続を受ける WebSocket

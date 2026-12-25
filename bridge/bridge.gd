@@ -7,7 +7,7 @@ extends Node
 #                              コマンドのディスパッチ（_handle）、拡張へ渡す共有の状態と窓口（下の「拡張の窓口」）。
 #   lib/serialize.gd   値 → JSON の形（static）          lib/query.gd       state / find（static）
 #   lib/evaluator.gd   式・コードの評価、exec            lib/stepper.gd     step の状態機械
-#   lib/pairing.gd     つなぎ直しとペアリング（4401 など）  lib/ext_loader.gd 拡張（ext/*.gd）の読み込みと自動登録（static）
+#   lib/pairing.gd     つなぎ直しとペアリング（4401 など）  lib/egg_auth.gd   認証（チャレンジ応答 proto 2・loopback の proto 1）  lib/ext_loader.gd 拡張（ext/*.gd）の読み込みと自動登録（static）
 #   lib/input_stage.gd 入力の組み立て（static）  lib/input_point.gd 座標の解決（static）  lib/input_events.gd イベントの部品（static）
 #   lib/input_inject.gd 待ち行列からゲームへの送り出し    lib/shot.gd        スクリーンショット（static）
 #   ext/*.gd           拡張（コマンドの自動登録。ext/ops.gd の部品は lib/ops/）
@@ -29,6 +29,7 @@ const Query := preload("lib/query.gd")
 const Evaluator := preload("lib/evaluator.gd")
 const Stepper := preload("lib/stepper.gd")
 const Pairing := preload("lib/pairing.gd")
+const EggAuth := preload("lib/egg_auth.gd")
 const ExtLoader := preload("lib/ext_loader.gd")
 const InputStage := preload("lib/input_stage.gd")
 const InputEvents := preload("lib/input_events.gd")
@@ -44,8 +45,13 @@ const ACCEPTED_AFTER_MS := Pairing.ACCEPTED_AFTER_MS
 
 # 4401 で閉じられたとき（GODRA_KEEP_ALIVE=1）。自動の再接続は止まる。retry_pairing(url, token) で、新しい接続情報で再開する
 signal pairing_rejected(code: int)
+# サーバーが、トークンを知っている証明（welcome の proof）を返さなかった・合わなかった（偽のサーバーかもしれない）。
+# 接続を閉じ、自動の再接続を止める。Engine のメタ godra_pair_state は "server_unverified"（4401 の "rejected" と区別する）。retry_pairing(url, token) で再開できる
+signal server_unverified
+# サーバーが proto 2（チャレンジ応答）に未対応のとき（loopback 以外では、トークンを送らずに閉じる。自動の再接続は続ける）。godra_pair_state は "server_unsupported"
+signal server_unsupported
 
-const PROTO := 1
+const PROTO := 2   # このブリッジが話せる最大の proto。2 = チャレンジ応答（トークンを送らない）。loopback だけ、proto 1 にフォールバックする（lib/egg_auth.gd）
 # 分割の前から、ブリッジのノードの定数として見えていたもの（定義は lib 側）
 const EXEC_HEADER_LINES := Evaluator.EXEC_HEADER_LINES
 const BUILTIN_PROPS := Query.BUILTIN_PROPS
@@ -80,6 +86,7 @@ var _rearm := false            # ステップ実行の続きを、このフレ�
 var _evaluator = Evaluator.new(self)
 var _stepper = Stepper.new(self)
 var _pairing = Pairing.new(self)
+var _auth = EggAuth.new(self)
 var _injector = InputInject.new(self)
 
 
@@ -171,13 +178,9 @@ func _send(msg: Dictionary) -> void:
 		push_error("godra: 応答を送れません（%d）" % err)
 
 
+# 認証を 1 歩進める（hello を送る時機も、lib/egg_auth.gd が決める。bridge/ext/debug.gd も、これを呼ぶ）
 func _say_hello() -> void:
-	if _said_hello:
-		return
-	_said_hello = true
-	_send({"ev": "hello", "token": OS.get_environment("GODRA_TOKEN"), "proto": PROTO,
-		"godot": Engine.get_version_info()["string"],
-		"headless": DisplayServer.get_name() == "headless"})
+	_auth.tick()
 
 
 # 4401 で止まったあと、新しいペアリング情報（QR の URL とトークン）で再開する。公開メソッド（Egg のアプリが呼ぶ）。中身は lib/pairing.gd
@@ -199,11 +202,14 @@ func _process(_delta: float) -> void:
 		WebSocketPeer.STATE_OPEN:
 			_pairing.on_open()
 			_say_hello()
-			if not _said_ready and Engine.get_process_frames() >= 1 and get_tree().current_scene != null:
+			if not _said_ready and _auth.established() and Engine.get_process_frames() >= 1 and get_tree().current_scene != null:
 				_said_ready = true
 				_send({"ev": "ready", "scene": get_tree().current_scene.scene_file_path})
 			while _ws.get_available_packet_count() > 0:
-				_handle(_ws.get_packet().get_string_from_utf8())
+				var text := _ws.get_packet().get_string_from_utf8()
+				if _auth.consume(text):
+					continue  # challenge / welcome。認証が済むまで、サーバーからのコマンドは、ゲームへ渡さない
+				_handle(text)
 		WebSocketPeer.STATE_CLOSED:
 			if OS.get_environment("GODRA_KEEP_ALIVE") == "1":
 				_pairing.on_closed_frame()

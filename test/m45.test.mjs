@@ -691,7 +691,7 @@ test('セッションの選び方: egg serve が無い → NO_SESSION（先に e
 });
 
 test('push: egg serve が全アドレス（0.0.0.0）で待ち受けているときは、--host なしでは配信先を決められない（USAGE）。--host で指定すると通る', { timeout: 90_000 }, async () => {
-  const { egg, done } = await connected({ host: '0.0.0.0' });
+  const { egg, done } = await connected({ host: '0.0.0.0', args: ['--legacy-auth'] }); // 全アドレスでは、proto 1 の偽の Egg を受けるために --legacy-auth
   try {
     const dir = newProject();
     const r = await godra(['egg', 'push', dir, '--json'], { env: pushEnv() });
