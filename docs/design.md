@@ -34,9 +34,9 @@ Godot（--headless / --gui）── autoload: bridge.gd
 
 | 部品 | 役割 |
 | :--- | :--- |
-| `bin/godra.js` | 引数の解釈、ソケット接続、結果の整形だけ。その都度終わる |
-| `godra __supervise <id>` | Godot の起動・監視、ログ保存、注入と引き上げ、2 つのサーバー、アイドル TTL |
-| `bridge/bridge.gd` | ゲームの中で命令を実行する autoload（1 ファイル、`class_name` なし） |
+| `bin/godra.js` | 入口だけ（`src/cli/main.js` の `main()` を呼ぶ）。引数の解釈、ソケット接続、結果の整形は `src/cli/` が持つ。その都度終わる |
+| `godra __supervise <id>` | Godot の起動・監視、ログ保存、注入と引き上げ、2 つのサーバー、アイドル TTL（`src/supervisor/`。起動の順序は `main.js`、役割ごとのファイルに分けてある） |
+| `bridge/bridge.gd` | ゲームの中で命令を実行する autoload（エントリは `bridge.gd`。部品は `bridge/lib/`、コマンドの拡張は `bridge/ext/`。どれも `class_name` なし） |
 
 ### 3.2 掃除
 
@@ -423,10 +423,11 @@ neon と Astra が使えなかったため、最終監査は Claude Fable 5.2 �
 
 ```text
 bin/godra.js
-src/cli/        commands, format
-src/core/       project, session, inject, godot
-src/supervisor/ main.js
-bridge/         bridge.gd
-test/fixtures/  counter/
+src/cli/        main.js（入口と再エクスポート）, args, session-target, help, registry, format, maint, builtin/（組み込みコマンド）, cmd/（拡張コマンド）
+src/core/       project, session, inject, godot, … と、共通のプリミティブ（fsutil, bytes, subproc, shellquote）、egg-*（godra egg）
+src/mcp/        server, tools/（MCP tool）
+src/supervisor/ main.js（起動の順序）, state（状態 ctx）, lifecycle, ctl-server, ctl-handlers, bridge-link, remote, hang, godot-proc, ext-meta, log, lock
+bridge/         bridge.gd, lib/（部品）, ext/（拡張）, sdk/godra.gd
+test/fixtures/  counter/ ほか（機能ごと）
 docs/design.md
 ```
