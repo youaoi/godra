@@ -3,6 +3,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { EXIT, GodraError } from './errors.js';
+import { sq } from './shellquote.js';
 import { packageRoot, sessionDir } from './paths.js';
 import { createCollector } from './testkit-debugger.js';
 
@@ -34,7 +35,6 @@ export function bridgeBreakpoints(source = fs.readFileSync(path.join(packageRoot
   ];
 }
 
-const sq = (s) => `'${String(s).replace(/'/g, `'\\''`)}'`;
 
 // 本物の Godot を呼ぶ代わりの実行ファイル。--version と --import は、そのまま通す
 export function writeWrapper(dir, { godot, port }) {

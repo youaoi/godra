@@ -19,9 +19,10 @@ export function dataHome(id) {
   return path.join(stateDir(), 'data', id, 'home');
 }
 
-// macOS の UNIX ソケットのパスは 104 バイトまで。超えるときは /tmp に逃がす。
-export function socketPath(id) {
-  const preferred = path.join(sessionDir(id), 'ctl.sock');
+// macOS の UNIX ソケットのパスは、終端の NUL を含めて 104 バイトまで。超えるときは /tmp に逃がす。
+// 判定は、実際に作るファイル名（既定は supervisor の ctl.sock。debug-hub は d<pid>.sock）の長さで行う
+export function socketPath(id, name = 'ctl.sock') {
+  const preferred = path.join(sessionDir(id), name);
   if (Buffer.byteLength(preferred) <= 100) return preferred;
   const uid = process.getuid?.();
   const dir = process.env.GODRA_SOCK_DIR || path.join('/tmp', `godra-${uid ?? 'u'}`);
@@ -31,7 +32,8 @@ export function socketPath(id) {
   if (!st.isDirectory() || (uid !== undefined && st.uid !== uid) || (st.mode & 0o077) !== 0) {
     throw new Error(`${dir} が安全ではありません（所有者・権限・種別を確認してください）`);
   }
-  return path.join(dir, `${id}.sock`);
+  // ctl.sock は従来どおり <id>.sock。ほかの名前は、ぶつからないよう <id>.<名前> にする
+  return path.join(dir, name === 'ctl.sock' ? `${id}.sock` : `${id}.${name}`);
 }
 
 export function projectId(projectDir) {

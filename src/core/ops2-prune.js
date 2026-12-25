@@ -87,7 +87,10 @@ export function prune({ dryRun = false, now = Date.now(), ...over } = {}) {
     const dir = sessionDir(e.name);
     const files = [];
     for (const x of entries(dir)) {
-      if (x.isFile() && LOG_FILES.test(x.name)) files.push(...filesUnder(dir).filter((f) => f.path === path.join(dir, x.name)));
+      if (x.isFile() && LOG_FILES.test(x.name)) {
+        const p = path.join(dir, x.name);
+        try { const st = fs.lstatSync(p); files.push({ path: p, size: st.size, mtime: st.mtimeMs }); } catch { /* 消えた */ }
+      }
       if (x.isDirectory() && OUTPUT_DIRS.includes(x.name)) files.push(...filesUnder(path.join(dir, x.name)));
     }
     const shots = files.filter((f) => path.dirname(f.path) === path.join(dir, 'shots')).sort((a, b) => b.mtime - a.mtime);
