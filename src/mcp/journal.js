@@ -9,6 +9,7 @@ import { NAME_RE, RECORDED } from '../core/record.js';
 import { SCENARIO_VERSION, loadScenario } from '../core/scenario.js';
 import { flatArgv } from './helpers.js';
 import { writeAtomic } from '../core/fsutil.js';
+import { inStateDir } from './pathguard.js';
 
 const MAX_STEPS = 2000;
 const bad = (message, hint) => new GodraError('USAGE', message, { exit: EXIT.USAGE, hint });
@@ -92,6 +93,9 @@ function insideProject(dir, file) {
   const real = path.join(fs.realpathSync(parent), path.relative(parent, file)); // 途中の symlink で、外に出ない
   const rel = path.relative(dir, real);
   if (rel.startsWith('..') || path.isAbsolute(rel)) throw bad(`out はプロジェクトの中のパスです（${dir}）: ${file}`, 'シナリオは、置いた場所からプロジェクトを探すので、中に置く必要があります');
+  // .git の中（フックなど）と、godra の状態フォルダ（プロジェクトの中に置いたとき。設定・トークン・exec.log がある）には置かない
+  if (rel.split(path.sep).includes('.git')) throw bad(`out は .git の中には置けません: ${file}`);
+  if (inStateDir(real)) throw bad(`out は godra の状態フォルダの中には置けません: ${file}`, '設定・トークン・exec.log を壊さないための制限です。プロジェクトの別のフォルダを指定してください');
   return real;
 }
 

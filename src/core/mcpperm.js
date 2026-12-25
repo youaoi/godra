@@ -18,8 +18,9 @@ const READ = new Set([
 // tool は使えても、もっと広い権限が要る引数・値
 const NARROW = {
   godra_shot: { props: { update: 'input', diffOut: 'input' } }, // 任意の場所のファイルを書き換える
-  godra_snapshot: { props: { force: 'input' }, values: { action: { rm: 'input' } } }, // 保存済みのものを消す・上書きする
+  godra_snapshot: { props: { force: 'input' }, values: { action: { save: 'input', rm: 'input' } } }, // 保存する（状態フォルダに書く）・保存済みのものを消す・上書きする
   godra_expect: { props: { timeout: 'input', frames: 'input' } }, // 凍結中のゲームを進める
+  godra_init: { props: { force: 'exec' } }, // godra.toml（exec.disable など）や .github/workflows を、.bak に退避して置き換える。input の権限では、無いファイルを作るだけ
   godra_annotate: { props: { wireframe: 'input' } }, // 任意の場所の SVG を書く
   // ゲームの中にフックを置く・外す、状態のファイルを書くもの。見る（list / log / diff）だけなら read
   godra_watch: { values: { action: { add: 'input', stop: 'input', clear: 'input' } } },

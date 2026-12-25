@@ -4,7 +4,8 @@ const list = (description) => ({ type: 'array', items: 'string', description });
 
 export const tools = {
   godra_unit: {
-    description: 'プロジェクトに入っている GUT / gdUnit4 のテストを headless で実行し、結果の JSON を返す（ok が false なら results[].error に失敗の内容）。アドオンは追加しない',
+    gated: true, // プロジェクトの GDScript（GUT / gdUnit4 のテスト）を、セッションを使わずに直接動かす。scenario.js の unit（--no-exec で拒否）と同じ扱い
+    description: 'プロジェクトに入っている GUT / gdUnit4 のテストを headless で実行し、結果の JSON を返す（ok が false なら results[].error に失敗の内容）。アドオンは追加しない（テストは任意コードを含みうるので、信頼できる環境のみ）',
     props: { framework: str('gut | gdunit4 | auto（既定）'), dir: str('テストのフォルダ（res://…。既定 res://test）'), timeout: str('上限（例 10m）') },
     argv: (a) => ['unit', '--exit-zero', ...(a.framework ? [f('framework', a.framework)] : []), ...(a.dir ? [f('dir', a.dir)] : []), ...(a.timeout ? [f('timeout', a.timeout)] : [])],
   },

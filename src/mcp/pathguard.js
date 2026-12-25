@@ -39,7 +39,7 @@ export const WRITE_PROPS = {
 export const NOT_WRITE_PROPS = {
   godra_start: { seed: '読むだけ（ひな形のフォルダを、セッションのデータにコピーする）', shareCache: '読むだけ（.godot/ の複製元）' },
   godra_ab: { seed: '読むだけ', path: 'ノードのパス（ファイルではない）' },
-  godra_save_scenario: { out: '書くが、journal.js の insideProject が、プロジェクトの中の *.scenario.json だけに限る（これより厳しい）' },
+  godra_save_scenario: { out: '書くが、journal.js の insideProject が、プロジェクトの中の *.scenario.json だけに限る（.git と状態フォルダも断る。これより厳しい）' },
   godra_each: { cwds: '各 tool の cwd。各 tool の検査で、それぞれのプロジェクトを基準にする' },
   godra_run: { file: '読むだけ（シナリオ）' },
   godra_demo: { file: '読むだけ（シナリオ）' },
@@ -85,7 +85,8 @@ export function resolveReal(file) {
     }
     if (st.isSymbolicLink()) {
       try { return path.join(fs.realpathSync(cur), ...tail); } catch { // 先が無い symlink: 先のパスを辿る（先に書くと、そこにできてしまう）
-        try { cur = path.resolve(path.dirname(cur), fs.readlinkSync(cur)); } catch { return null; }
+        // 相対のリンク先は、symlink がある場所の「実体」から数える（OS もそう解決する）。親が symlink のとき、字面の親から数えると、別の場所を指してしまう
+        try { cur = path.resolve(fs.realpathSync(path.dirname(cur)), fs.readlinkSync(cur)); } catch { return null; }
         continue;
       }
     }
@@ -154,8 +155,22 @@ function worktreeRoots(dir) {
   return roots;
 }
 
+// 出力先の引数を省いたときに、CLI が書く既定の場所（cwd からの相対）。tool → (args) => 相対パス | null。
+// 比べるのは、その場所の「フォルダ」が保護領域（.git・状態フォルダなど）に入っていないか。中のファイル名は、代わりの名前でよい
+export const DEFAULT_WRITES = {
+  godra_record: (a) => (a.action === 'stop' && !a.out ? '<名前>.scenario.json' : null), // ./<名前>.scenario.json
+  godra_test: (a) => (a.artifacts ? null : 'godra-artifacts/x'), // ./godra-artifacts
+  godra_flaky: () => 'godra-artifacts/x', // artifacts の引数が無く、いつも ./godra-artifacts
+  godra_minimize: (a) => (a.out || typeof a.path !== 'string' ? null : path.join(path.dirname(a.path), '<名前>.min.scenario.json')), // 入力と同じフォルダ
+};
+
 // tool の引数のうち、ファイルを書くものを検査する。問題があれば文、なければ null
 export function pathProblem(name, args, dir) {
+  const fallback = Object.hasOwn(DEFAULT_WRITES, name) ? DEFAULT_WRITES[name](args) : null;
+  if (fallback) {
+    const bad = writeProblem(fallback, { dir, label: `${name} の既定の出力先` });
+    if (bad) return bad;
+  }
   const spec = Object.hasOwn(WRITE_PROPS, name) ? WRITE_PROPS[name] : null;
   if (!spec) return null;
   for (const [k, rule] of Object.entries(spec)) {

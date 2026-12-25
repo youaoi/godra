@@ -6,12 +6,13 @@ import { EXIT, GodraError } from './errors.js';
 import { sq } from './shellquote.js';
 import { stateDir } from './paths.js';
 import { godraBin } from './subproc.js';
-import { configFile, debugDir, hubFile, readJson, writeJson, DEFAULT_CONFIG } from './debug-hub.js';
+import { checkSessionId, configFile, debugDir, hubFile, readJson, writeJson, DEFAULT_CONFIG } from './debug-hub.js';
 
 export const BIN = godraBin;
 
 // 設定をまっさらにして、代わりの実行ファイルを書く。--version と --import は、そのまま本物に通す
 export function prepareLaunch(id, godot, config) {
+  checkSessionId(id);
   if (process.platform === 'win32') throw new GodraError('DEBUG_UNSUPPORTED', 'デバッガつきの起動は、まだ Windows では動きません', { exit: EXIT.USAGE });
   const dir = debugDir(id);
   fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
@@ -38,6 +39,7 @@ export function prepareLaunch(id, godot, config) {
 // hub を起こして、Godot に足す引数（シェル用に引用したもの）を返す。最初の数フレームより前の行でも止まれるように、
 // ブレークポイントは引数でも渡す（書けない文字を含むものは、接続してから hub が送る）
 export async function launchHub(id) {
+  checkSessionId(id);
   const old = readJson(hubFile(id));
   if (old) {
     try { process.kill(old.pid, 'SIGTERM'); } catch { /* もういない */ }

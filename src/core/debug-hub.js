@@ -3,7 +3,7 @@
 import fs from 'node:fs';
 import net from 'node:net';
 import path from 'node:path';
-import { EXIT } from './errors.js';
+import { EXIT, GodraError } from './errors.js';
 import { sessionDir, socketPath } from './paths.js';
 import { isAlive, readSession, writeSession } from './session.js';
 import { encodeVariant } from './testkit-debugger.js';
@@ -12,7 +12,14 @@ import { lastInputs, logTail, saveDump } from './debug-dump.js';
 import { readJson, writeJsonAtomic as atomicJson } from './fsutil.js';
 
 export const PAUSED = 'paused-at-breakpoint';
-export const debugDir = (id) => path.join(sessionDir(id), 'debug');
+// セッションの id は、プロジェクトのフォルダの sha1 の先頭 8 桁（paths.js の projectId）。それ以外（.. や / を含むもの）は、
+// sessions/ の外にフォルダ・JSON を作れてしまうので、ここで断る（debug __serve / __launch は、内部用だが引数をそのまま受ける）
+export const SESSION_ID_RE = /^[0-9a-f]{8}$/;
+export function checkSessionId(id) {
+  if (typeof id !== 'string' || !SESSION_ID_RE.test(id)) throw new GodraError('USAGE', `セッションの id が不正です: ${JSON.stringify(id)}（英小文字の 16 進数 8 桁）`, { exit: EXIT.USAGE });
+  return id;
+}
+export const debugDir = (id) => path.join(sessionDir(checkSessionId(id)), 'debug');
 export const configFile = (id) => path.join(debugDir(id), 'config.json');
 export const hubFile = (id) => path.join(debugDir(id), 'hub.json');
 export const DEFAULT_CONFIG = { breakpoints: [], onError: false, maxPauseMs: 600_000 };
@@ -34,6 +41,7 @@ const unreadable = () => ({ name: '?', scope: 'unknown', type: 'unknown', value:
 const notPaused = () => fault('NOT_PAUSED', '止まっていません', EXIT.CONFLICT, 'godra break <res://x.gd:行> で止める場所を決めます（--wait で待てます）');
 
 export async function serveHub(id) {
+  checkSessionId(id);
   const dir = debugDir(id);
   const cfg = { ...DEFAULT_CONFIG, ...readJson(configFile(id)) };
   const saveConfig = () => { try { writeJson(configFile(id), cfg); } catch { /* フォルダが消された */ } };

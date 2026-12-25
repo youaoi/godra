@@ -29,8 +29,9 @@ CLI の動きは変わりません（exec のサンドボックスは、MCP か�
 | 上の 3 つ以外の値 | — | MCP サーバを起動しない（exit 2）。タイプミスで、思ったより広い権限にならないように |
 
 - ほかのドキュメントで「`GODRA_MCP_ALLOW_EXEC=1` のときだけ」と書いているものは、`exec` の権限（`GODRA_MCP_PERMISSION=exec` でも同じ）が要る、という意味です。
-- tool 単位だけでなく、**引数・値の単位**でも効きます。たとえば `read` では、`godra_shot` は使えますが `update`（基準画像の上書き）と `diffOut` は使えず、`godra_snapshot` は `save` `ls` `show` だけで `rm` と `force` は使えません。`godra_expect` の `timeout` / `frames` も、凍結中のゲームを進めるので `input` からです。
+- tool 単位だけでなく、**引数・値の単位**でも効きます。たとえば `read` では、`godra_shot` は使えますが `update`（基準画像の上書き）と `diffOut` は使えず、`godra_snapshot` は `ls` `show` だけで、`save`（状態フォルダに書く）・`rm`・`force` は使えません。`godra_expect` の `timeout` / `frames` も、凍結中のゲームを進めるので `input` からです。
 - **見るだけのアクションと、変えるアクションを分けています**（0.2.x の修正）。`godra_watch` は `list` / `log`、`godra_signals` は `list` / `log`、`godra_loads` は `log`、`godra_userdir` は `diff`、`godra_annotate` は `wireframe` なしだけが `read` で使えます。ゲームの中にフックを置く・外す・記録を消すもの（`watch` の `add` / `stop` / `clear`、`signals` の `on` / `stop` / `clear`、`loads` の `start` / `stop`）と、基準のファイルを書く `userdir` の `snapshot` は、`input` からです。**以前の `read` では使えていたので、`read` で運用している場合は、これらのアクションが「`input` の権限が必要です」になります**（`GODRA_MCP_PERMISSION=input` にすれば、これまでどおり）。反対に、`godra_sessions` `godra_limits` `godra_crashes` `godra_crop` `godra_color` `godra_annotate` は、純粋な読み取りなので、`read` で使えるようになりました。
+- **`godra_unit` と `godra_init` の `force`** は `exec` の権限です（0.2.x の修正）。`godra_unit` は、プロジェクトの GDScript（GUT / gdUnit4 のテスト）を、セッションを使わずに直接動かすので、シナリオの `unit`（`--no-exec` で拒否、§1.5 の許可リストにも無い）と同じ扱いです。`godra_init` の `force` は、`godra.toml`（`[exec] disable = true` など）や `.github/workflows` を、`.bak` に退避して置き換えられるので、`exec` からにしました（`force` なしの `godra_init` は、無いファイルを作るだけなので、`input` のままです）。どちらも `GODRA_MCP_PERMISSION=exec` で、これまでどおり使えます。
 - 使えない tool・引数・値は、`tools/list` に出しません。それでも呼ばれたら、必要な段階を書いたエラーを返します（一覧の非表示に頼りません）。
 - **分類していない tool は `input` 扱い**です。あとから足した tool が、`read` で黙って使えることはありません。`read` で使わせたい tool は、定義に `perm: 'read'` と書きます（`src/core/mcpperm.js` の表に足しても同じ）。`gated: true` は、これまでどおり `exec` です。
 - これは「MCP クライアントに何を見せるか」の制限です。同じ PC でシェルを使えるエージェントは、`godra exec` を直接呼べます。シェルも閉じて初めて意味を持ちます。
@@ -92,8 +93,10 @@ CLI の動きは変わりません（exec のサンドボックスは、MCP か�
 | godra の成果物のフォルダ | `<状態フォルダ>/sessions/<id>/shots/` |
 | `GODRA_MCP_ALLOW_PATHS` で足した場所 | `:` 区切りのフォルダ（`config.json` の `mcp.allowPaths`） |
 
-- 比べるのは、**symlink を解決した実体のパス**です（まだ無いファイルは、いちばん近い親を解決して、残りを足します。先の無い symlink は、先のパスを辿ります）。プロジェクトの中に置いた、外を指す symlink では抜けられません。
+- 比べるのは、**symlink を解決した実体のパス**です（まだ無いファイルは、いちばん近い親を解決して、残りを足します。先の無い symlink は、先のパスを辿ります。相対のリンク先は、symlink がある場所の**実体**から数えます。OS が書く先と同じにするためで、親が別の場所への symlink でも、字面の親から数えて抜けられることはありません）。プロジェクトの中に置いた、外を指す symlink では抜けられません。
 - **`GODRA_HOME`（状態フォルダ）の中は、成果物の `shots/` 以外、どの権限でも書けません**（設定・トークン・`exec.log`・スナップショット）。状態フォルダが一時フォルダの中にあっても同じです。
+- **出力先を省いたときの既定の場所**も、同じ検査です（`godra_record` の `stop` の `./<名前>.scenario.json`、`godra_test` / `godra_flaky` の `./godra-artifacts`、`godra_minimize` の入力と同じフォルダ）。`cwd` が `.git/` や状態フォルダのときに、省いて書かせることはできません。普通のプロジェクトの `cwd` では、何も変わりません。
+- `godra_save_scenario` の保存先は、プロジェクトの中の `*.scenario.json` だけという制限に加えて、`.git/` の中と、プロジェクトの中に置いた状態フォルダも断ります（`src/mcp/journal.js`）。
 - 範囲外は、理由と緩め方を書いた `USAGE` のエラー（exit 2）になります。**プロジェクトの中・一時フォルダへの書き出しは、これまでどおり**です（既存のファイルの上書きも。同じ `out` で撮り直すのは普通の使い方です）。
 - **`exec` の権限（サンドボックスなし）では、場所の検査をしません**。`exec` は、任意の GDScript を動かせて、`FileAccess` でどこにでも書けるので、ここで場所を絞っても境界にならず、不便なだけです。状態フォルダの保護だけは、どの権限でも効きます。サンドボックス（`GODRA_MCP_SANDBOX=1`）の `exec` は、任意の GDScript が無いので、`input` と同じ検査です。
 - **全面的に外す**には `GODRA_MCP_UNRESTRICTED_PATHS=1`（`mcp.unrestrictedPaths`）。状態フォルダの保護も外れます。どちらも、環境変数か `config.json` だけで、**リポジトリの `godra.toml` からは変えられません**。
@@ -106,12 +109,13 @@ CLI の動きは変わりません（exec のサンドボックスは、MCP か�
 
 そこで、`exec` の権限が**無い**ときだけ、シナリオを読む `loadScenario` が、step のコマンドを許可リスト（`src/mcp/scenario-guard.js`）に照らします（MCP のサーバが、CLI を呼ぶときに `GODRA_SCENARIO_RESTRICT=1` を渡します。読むのは 1 回なので、検査したあとに、ファイルを差し替えることはできません）。
 
-- **使えるコマンド**: `start` `stop` `state` `find` `logs` `freeze` `thaw` `step` `input` `shot` `crop` `annotate` `color` `press` `type_into` `wait_for` `expect node` `marks` `ps` `ui` `why` `focus` `scenes` `timers` `perf` `physics` `audio` `watch` `signals` `loads` `userdir` `snapshot` `diff` `rng` `clock` `speed` `net` `leaks` `hang-check` `log-query` `textcheck` `label` `save` `restore` `rewind` `film` `matrix` `monkey` `bundle` `crashes` `gui` `doctor` `limits` `config` `debug` `break` `continue` `stepover` `stepin` `stepout` `locals` `profile` `coverage`（`start` / `report` / `stop`）。つまり、**MCP の `input` 以下で、同じ名前の tool として使えるコマンド**です。
-- **使えない引数**: `stop --all`、`step --until` / `--report`、`wait_for --expr`、`userdir --show-secrets`、`bundle --show-secrets` / `--include-userdata`、`crashes --show-secrets`、`start --data`（`isolated` 以外）。`expect` は `expect node` だけです。
+- **使えるコマンド**: `start` `stop` `state` `find` `logs` `freeze` `thaw` `step` `input` `shot` `crop` `annotate` `color` `press` `type_into` `wait_for` `expect node` `marks` `ps` `ui` `why` `focus` `scenes` `timers` `perf` `physics` `audio` `watch` `signals` `loads` `userdir` `snapshot` `diff` `rng` `clock` `speed` `net` `leaks` `hang-check` `log-query` `textcheck` `label` `save` `restore` `rewind` `film` `matrix` `monkey` `bundle` `crashes` `gui` `doctor` `limits` `config` `debug` `break` `continue` `stepover` `stepin` `stepout` `locals` `profile` `coverage`（`start` / `report` / `stop`）。`debug` は `start` だけ、`profile` は `launch` / `start` / `stop` / `run` / `report` だけです。つまり、**MCP の `input` 以下で、同じ名前の tool として使えるコマンド**です。
+- **使えない引数**: `stop --all`、`step --until` / `--report`、`wait_for --expr`、`userdir --show-secrets`、`bundle --show-secrets` / `--include-userdata`、`crashes --show-secrets`、`start --data`（`isolated` 以外）、`--godot`（`start` と、`start` に引数を渡す `debug start` / `profile launch` / `coverage start`）。`expect` は `expect node` だけです。
+- **サブコマンドは許可リスト**です（0.2.x の修正）。`debug` / `profile` / `coverage` は、上に書いたサブコマンドだけ通します。`__` で始まる内部用のサブコマンド（`coverage __collect <フォルダ>` / `profile __collect <フォルダ>` / `debug __serve <id>` / `debug __launch <id>`）は、渡されたフォルダ・id に、そのままフォルダと JSON を作るので、どこにあっても断ります（以前は、これで場所の検査を通らずに、任意のフォルダへ書けました）。`debug start` / `profile launch` / `coverage start` は、残りの引数を `start` に渡すので、`start` と同じく `--data` は `isolated` だけです。`debug` の hub（`src/core/debug-hub.js`）は、念のため、セッションの id が 16 進 8 桁でなければ（`..` など）、何も書かずに断ります。
 - **使えないコマンド**: 上にないもの全部（`exec` `call` `emit` `reload` `hook` `plugin` `unit` `test` `flaky` `minimize` `determinism` `node` `worktree` `data` `egg` `clean` `prune` `init` `mcp` `completion`）。
 - 出力先（`shot -o` / `--diff-out`、`shot --compare … --update` の基準画像、`crop` `annotate` `film` `matrix` `bundle` の `-o`、`monkey --out`）は、§1.4 と同じ検査を通ります（相対パスは、シナリオのあるフォルダが基準）。
 - 許可外は、`loadScenario` の `USAGE`（exit 2）で、**Godot を起動する前に**断ります。理由には、「`exec` の権限なら通る」と書きます。**CLI から直接 `godra run` するときは、これまでどおり制限しません**（利用者が自分で動かすので）。`GODRA_MCP_PERMISSION=exec`（サンドボックスなし）の MCP も、制限しません。
-- `--no-exec` の事前拒否（`godra run --no-exec` など）は、`exec` / `unit` / `--until` / `--report` に加えて、`call` / `emit` / `reload` / `hook <名前>` / `plugin call` / `expect <式>` / `wait_for --expr` も、始める前に断ります（以前は、Godot を起動して途中まで進めてから、supervisor に断られていました）。
+- `--no-exec` の事前拒否（`godra run --no-exec` など）は、`exec` / `unit` / `--until` / `--report` に加えて、`call` / `emit` / `reload` / `hook <名前>` / `plugin call` / `expect <式>` / `wait_for --expr` も、始める前に断ります（以前は、Godot を起動して途中まで進めてから、supervisor に断られていました）。`hook` / `plugin` の `--timeout <時間>` は、値を取るフラグとして数えます（以前は、`plugin --timeout 10s call …` の `call` を見落として、事前検査を通っていました。実行時の第 3 層は断っていました）。
 - `node add` / `rm` / `set` は、**CLI の `--no-exec` では通したまま**です（`bridge/ext/nodeedit.json` は `exec: false`）。ゲームの状態は変えますが、任意のコードではありません（ブリッジが、`script` の差し替え・`Object` / `Resource` / `Callable` の値・シーンの読み込みを断ります）。事実関係は監査の指摘のとおり（`--no-exec` の第 3 層は通る）ですが、仕様どおりなので、変えていません。**一方、MCP では `godra_node` が `exec` 限定（`gated`）なので、MCP から走らせるシナリオでは、`node` の step は使えません**。
 
 ## 2. 使い方の例

@@ -20,6 +20,12 @@ const SAFE = {
   profile: NONE, coverage: NONE, expect: NONE,
 };
 
+// サブコマンドを持つコマンドは、使ってよいサブコマンドを明示する（許可リスト）。__ で始まる内部用のサブコマンド
+// （coverage __collect / profile __collect / debug __serve / debug __launch）は、任意のフォルダ・id を受け取って書くので、常に断る
+const SUBS = { debug: ['start'], profile: ['launch', 'start', 'stop', 'run', 'report'], coverage: ['start', 'report', 'stop'] };
+// 残りの引数を godra start に転送するもの（start と同じ --data / --godot の制限をかける）
+const FORWARDS_START = new Set(['start', 'debug', 'profile', 'coverage']);
+
 // ファイルを書くフラグ（長い名前と、1 文字の名前）。値のパスは、MCP の tool と同じ検査（pathguard）を通す
 const OUT_FLAGS = {
   shot: { long: ['o', 'out', 'diff-out'], short: 'o' }, crop: { long: ['o', 'out'], short: 'o' }, annotate: { long: ['o', 'out', 'wireframe'], short: 'o' },
@@ -44,7 +50,7 @@ function valuesOf(argv, { long = [], short } = {}) {
 // コマンドの位置引数（フラグと、その値を除く。'--' の後ろは、すべて位置引数）。MCP が記録したシナリオは、フラグを先に、位置引数を '--' の後ろに置く
 const VALUE_FLAGS = {
   expect: ['timeout', 'frames', 'message', 'prop', 'eq', 'approx', 'text', 'count', 'group'],
-  hook: ['arg'], plugin: ['arg'],
+  hook: ['arg', 'timeout'], plugin: ['arg', 'timeout'], profile: ['top', 'sort'],
 };
 export function positionalsOf(argv) {
   const values = new Set([...(VALUE_FLAGS[argv[0]] ?? []), 'session', 's', 'profile']);
@@ -76,13 +82,22 @@ export function restrictedStepProblem(argv, { dir } = {}) {
   }
   if (cmd === 'expect' && !isExpectNode(argv)) return `expect <式> は GDScript の式を評価するので、MCP の input 以下の権限で走らせるシナリオの中では使えません（expect node は使えます）。${HINT}`;
   if (cmd === 'coverage' && positionalsOf(argv)[0] === 'run') return `coverage run は、MCP の input 以下の権限で走らせるシナリオの中では使えません。${HINT}`;
+  if (Object.hasOwn(SUBS, cmd)) {
+    const internal = ownArgs(argv).slice(1).find((a) => a.startsWith('__'));
+    if (internal) return `${cmd} ${internal} は内部用のサブコマンドなので、MCP の input 以下の権限で走らせるシナリオの中では使えません。${HINT}`;
+    const [sub] = positionalsOf(argv);
+    if (!SUBS[cmd].includes(sub)) return `${cmd}${sub === undefined ? '' : ` ${sub}`} は、MCP の input 以下の権限で走らせるシナリオの中では使えません（使えるのは ${SUBS[cmd].map((s) => `${cmd} ${s}`).join(' / ')} だけです）。${HINT}`;
+  }
   for (const flag of SAFE[cmd]) {
     if (hasFlag(argv, flag)) return `${cmd} --${flag} は、MCP の input 以下の権限で走らせるシナリオの中では使えません。${HINT}`;
   }
-  if (cmd === 'start') {
-    // --data <dir> は、ゲームのユーザーデータの置き場所を、任意のフォルダにする。MCP の godra_start には無い指定
+  if (FORWARDS_START.has(cmd)) {
+    // --data <dir> は、ゲームのユーザーデータの置き場所を、任意のフォルダにする。MCP の godra_start には無い指定。
+    // debug start / profile launch / coverage start も、残りの引数を start にそのまま渡すので、同じ制限をかける
     const data = valuesOf(argv, { long: ['data'] });
-    if (data.some((v) => v !== 'isolated')) return `start --data は isolated のときだけ使えます（MCP の input 以下の権限で走らせるシナリオの中）。${HINT}`;
+    if (data.some((v) => v !== 'isolated')) return `${cmd} --data は isolated のときだけ使えます（MCP の input 以下の権限で走らせるシナリオの中）。${HINT}`;
+    // --godot は、Godot の代わりに動かす実行ファイル。MCP の godra_start には無い指定で、任意のコードの実行にあたる
+    if (hasFlag(argv, 'godot')) return `${cmd} --godot は、MCP の input 以下の権限で走らせるシナリオの中では使えません（任意の実行ファイルを動かせるため）。${HINT}`;
   }
   const spec = Object.hasOwn(OUT_FLAGS, cmd) ? OUT_FLAGS[cmd] : null;
   if (spec) {
