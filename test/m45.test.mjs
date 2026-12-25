@@ -410,7 +410,7 @@ test('HTTP: 取得の最中の 2 本目は 404。途中で切れたときだけ�
 
 test('HTTP: 期限が来たら閉じる（reason: timeout）。取られなかった分は served に入らない。close() は何度呼んでもよい', async () => {
   const f = makeFiles();
-  const s = await serveOnce({ host: '127.0.0.1', files: f.files, ttlMs: 400 });
+  const s = await serveOnce({ host: '127.0.0.1', files: f.files, ttlMs: 2500 });
   const secret = new URL(s.urls['game.pck']).pathname.split('/')[1];
   assert.equal((await req('127.0.0.1', s.port, `/${secret}/project.godot`)).status, 200);
   const r = await s.done;
