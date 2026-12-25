@@ -17,9 +17,10 @@ import { markReady, release } from '../core/gui.js';
 import { autoPrune, rotateLog } from '../core/ops2-prune.js';
 import { nativeStack, procStat, stallSampler } from '../core/ops2-hang.js';
 import {
-  AUTH_MAX_PAYLOAD, AUTH_TIMEOUT_MS, CLOSE_HELLO_TIMEOUT, CLOSE_TOO_MANY, CLOSE_UNAUTHORIZED, MAX_PRE_AUTH, PRE_AUTH_MAX_PAYLOAD,
-  closeWith, createLimiter, createNotifier, makeTokenCheck, parseHello, peerLabel, peerOf, raisePayloadLimit,
+  AUTH_MAX_PAYLOAD, AUTH_TIMEOUT_MS, CLOSE_HELLO_TIMEOUT, CLOSE_TOO_MANY, CLOSE_UNAUTHORIZED, MAX_PRE_AUTH, MAX_PRE_AUTH_PER_IP, PRE_AUTH_MAX_PAYLOAD,
+  addrOfSocket, closeWith, createLimiter, createNotifier, createPreAuthTracker, makeTokenCheck, parseHello, peerLabel, peerOf, raisePayloadLimit,
 } from '../core/ios-serve.js';
+import { checkUserDir } from '../core/userdir-guard.js';
 
 // p.remote があれば iPhone 待ち受け（godra ios serve）: Godot は起動せず、{ host, port, token } で待ち受けて、
 // 後から（何度でも）逆接続してくるブリッジをつなぎ直す。それ以外は、Godot を子プロセスとして起動する
@@ -169,12 +170,21 @@ export async function supervise(arg) {
       try { fs.appendFileSync(path.join(sdir, 'supervisor.log'), `${new Date().toISOString()} auth failed: peer=${peerLabel(addr)} code=${code}\n`); } catch { /* 無視 */ }
       try { if (process.connected) process.send({ type: 'auth-failed', peer: addr, code }); } catch { /* 前面が居ない */ }
     };
-    let preAuth = 0; // 認証前の接続の数
+    // 認証前の接続（TCP の接続から hello が通るまで）は、全体と IP ごとに絞る。数えるのは TCP の接続の時点から（HTTP の upgrade が済まない接続も含む）
+    const preAuth = remote ? createPreAuthTracker({ total: MAX_PRE_AUTH, perIp: remote.maxPreAuthPerIp ?? MAX_PRE_AUTH_PER_IP }) : null;
     if (remote) {
       httpServer = http.createServer((req, res) => { res.writeHead(426, { 'content-type': 'text/plain' }); res.end('WebSocket only\n'); });
       httpServer.headersTimeout = AUTH_TIMEOUT_MS; // HTTP の upgrade が済まない接続も、数秒で切る
       httpServer.requestTimeout = AUTH_TIMEOUT_MS;
       httpServer.maxConnections = 64;
+      httpServer.on('connection', (sock) => {
+        sock.on('error', () => {});
+        // 拒否中の相手は、理由（4429）を返す分だけ許す。数が多ければ、upgrade を待たずに、すぐ切る
+        const entry = preAuth.enter(addrOfSocket(sock), { blocked: limiter.blocked(addrOfSocket(sock)) });
+        if (typeof entry !== 'function') { sock.destroy(); return; }
+        sock.godraLeavePreAuth = entry;
+        sock.once('close', entry);
+      });
       wss = new WebSocketServer({ server: httpServer, maxPayload: PRE_AUTH_MAX_PAYLOAD });
       wss.on('error', () => { /* ws は http サーバのエラーを転送する。待ち受けの失敗は、下の listen で受ける */ });
       await new Promise((res, rej) => {
@@ -201,14 +211,10 @@ export async function supervise(arg) {
     wss.on('connection', (ws, req) => {
       let authed = false;
       const addr = remote ? peerOf(req) : '';
-      let counted = false;
-      const leavePreAuth = () => { if (counted) { counted = false; preAuth--; } };
+      const leavePreAuth = () => { req.socket?.godraLeavePreAuth?.(); }; // 認証が通ったら、枠を返す（何度呼んでもよい）
       if (remote) {
-        // 逆接続は、つなぎ直しで何度も来る。拒否中の相手と、認証前の接続が多すぎるときだけ断る
+        // 逆接続は、つなぎ直しで何度も来る。拒否中の相手だけ断る（認証前の接続の数は、TCP の接続のときに絞ってある）
         if (limiter.blocked(addr)) { ws.on('error', () => {}); ws.on('message', () => {}); closeWith(ws, CLOSE_TOO_MANY); return; } // 拒否中の相手には、理由（コード）だけ返す
-        if (preAuth >= MAX_PRE_AUTH) { ws.terminate(); return; }
-        preAuth++;
-        counted = true;
       } else if (bridge || wss.clients.size > 8) {
         // 逆接続は 1 本だけ。認証済みのあとに来たものは閉じる
         ws.terminate();
@@ -510,6 +516,19 @@ export async function supervise(arg) {
         if (!p.gui) throw Object.assign(new Error('headless のセッションではスクリーンショットを撮れません'), { code: 'WRONG_MODE', exit: EXIT.WRONG_MODE, hint: 'godra start --gui --restart' });
         return forward('shot', a);
       },
+      // user:// の場所。ブリッジの応答（dir）は信頼しない: CLI がその場所を走査して baseline.json に書くので、期待する場所の外は断る
+      userdir_info: async (a) => {
+        if (remote) throw Object.assign(new Error('iPhone への接続では、userdir は使えません（user:// は iPhone の側にあり、Mac からは読めません）'), { code: 'WRONG_MODE', exit: EXIT.WRONG_MODE });
+        const r = await forward('userdir_info', a);
+        const dir = checkUserDir(r?.dir, { data: p.data, id: p.id });
+        if (!dir) {
+          throw Object.assign(new Error(`ゲームが返した user:// の場所が、このセッションのデータの場所の外です。走査しません（返された場所: ${peerLabel(typeof r?.dir === 'string' ? r.dir : typeof r?.dir)}）`), {
+            code: 'USERDIR_OUTSIDE', exit: EXIT.GAME,
+            hint: `期待する場所: ${p.data === 'shared' ? 'Godot のユーザーデータの置き場（~/Library/Application Support、~/.local/share、$XDG_DATA_HOME）' : p.data && p.data !== 'isolated' ? '--data で指定したフォルダ' : 'このセッションの隔離データ'}の中。置き場を変えているときは、環境変数 GODRA_USERDIR_ALLOW に、許す場所の絶対パスを指定してください（: 区切り）`,
+          });
+        }
+        return { ...r, dir };
+      },
       stop: async () => {
         recordOnExit = true;
         draining = true; // これ以降の新しいコマンドは受けない
@@ -544,7 +563,9 @@ export async function supervise(arg) {
           }
           if (req.cmd !== 'ping') lastActivity = Date.now();
           try {
-            const h = handlers[req.cmd] ?? (typeof req.cmd === 'string' && Object.hasOwn(extMeta, req.cmd) ? extHandler(req.cmd) : undefined);
+            // 自分のプロパティだけ（'toString' や '__proto__' のような継承されたものを、コマンドとして実行しない）
+            const own = typeof req.cmd === 'string';
+            const h = (own && Object.hasOwn(handlers, req.cmd) ? handlers[req.cmd] : undefined) ?? (own && Object.hasOwn(extMeta, req.cmd) ? extHandler(req.cmd) : undefined);
             if (!h) throw Object.assign(new Error(`未対応のコマンド: ${req.cmd}`), { code: 'UNKNOWN_CMD', exit: EXIT.USAGE });
             conn.write(`${JSON.stringify({ id: req.id, ok: true, result: await h(req.args ?? {}, { noExec: p.noExec || !!req.noExec }) })}\n`);
           } catch (e) {

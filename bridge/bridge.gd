@@ -28,6 +28,7 @@ var _opened_at := -1           # 今の接続が開いた時刻（ms）。-1 は
 var _hb_thread: Thread
 var _hb_stop := false
 var _cap := _Cap.new()
+var _cap_added := false  # add_logger した（終了時に外す）
 var _fps := 60                 # --fixed-fps の値。0 のときは実時間（ms 指定は使えない）
 var _clock := 0                # 凍結していない状態で回ったイテレーションの数
 var _queue: Array = []         # {at: int, ev: InputEvent}
@@ -84,6 +85,7 @@ func _enter_tree() -> void:
 		get_tree().paused = true
 	_pace()
 	OS.add_logger(_cap)
+	_cap_added = true
 	# 既定の 64 KiB を超える応答（大きな state など）が黙って落ちないように
 	_ws.outbound_buffer_size = 16 * 1024 * 1024
 	_ws.inbound_buffer_size = 16 * 1024 * 1024
@@ -146,6 +148,10 @@ func _load_ext() -> void:
 
 
 func _exit_tree() -> void:
+	# 外さないと、終了時のリーク検出（「残り」の数え上げ）に godra 自身のロガーが混ざる
+	if _cap_added:
+		_cap_added = false
+		OS.remove_logger(_cap)
 	_hb_stop = true
 	_release_pending_input()
 	if _hb_thread != null and _hb_thread.is_started():
@@ -235,12 +241,16 @@ func retry_pairing(url: String, token: String) -> void:
 	_rejected = false
 	_wait_step = 0
 	_first_try = false
-	_schedule_reconnect(0.0)
 	if Engine.has_meta("godra_pair_state"):
 		Engine.remove_meta("godra_pair_state")
 	if _ws.get_ready_state() != WebSocketPeer.STATE_CLOSED:
+		# 閉じ終わるのを待たない。回線の切り替え直後などの「半開」の TCP は、close フレームの返事が来ず、
+		# STATE_CLOSED になるまで数十秒かかる。古い接続は閉じる合図だけ送って手放し、新しい接続を、すぐ作る
 		_ws.close()
-		_close_seen = true  # 自分で閉じたものは、コードを見ない（閉じ終わったら、すぐつなぎ直す）
+		_reconnect()
+	else:
+		_close_seen = true  # 古い接続の閉じた結果は見ない（4401 を、また拾わない）
+		_schedule_reconnect(0.0)
 
 
 func _process(_delta: float) -> void:
