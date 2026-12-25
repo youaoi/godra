@@ -359,7 +359,7 @@ test('egg serve --bonjour: 偽の dns-sd に正しい引数が渡り、TXT は v
   } finally { await s.stop(); }
 });
 
-test('egg serve の画面: 広告中の行、広告しない理由の行（127.0.0.1 の既定・--no-bonjour）。広告しないときは dns-sd を起動せず、ID も作らない', { timeout: 90_000 }, async () => {
+test('egg serve の画面: 広告中の行、広告しない理由の行（127.0.0.1 の既定・--no-bonjour）。広告しないときは dns-sd を起動しない', { timeout: 90_000 }, async () => {
   reset();
   const a = await serve({ json: false });
   try {
@@ -373,7 +373,7 @@ test('egg serve の画面: 広告中の行、広告しない理由の行（127.0
   try {
     assert.match(b.out, /Bonjour: ループバック（127\.0\.0\.1）では Bonjour は届きません。同じ Wi-Fi でつなぐなら --lan（または --host <LAN のアドレス>）/);
     assert.equal(records().length, 0);
-    assert.equal(fs.existsSync(path.join(state, 'egg-id')), false);
+    assert.match(fs.readFileSync(path.join(state, 'egg-id'), 'utf8').trim(), ID_FORMAT, 'ID は、広告しなくても、ペアリング URI の id=（M50）のために作る');
   } finally { await b.stop(); }
 
   const c = await serve({ args: ['--no-bonjour'] });

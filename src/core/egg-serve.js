@@ -7,6 +7,7 @@ import crypto from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { EXIT, GodraError } from './errors.js';
 import { encode, renderTerminal } from './qr.js';
+import { ID_FORMAT } from './egg-id.js';
 
 export const DEFAULT_PORT = 47600;
 export const PRE_AUTH_MAX_PAYLOAD = 4 * 1024; // hello は小さい。認証前の接続には、これ以上を読ませない
@@ -505,11 +506,48 @@ export function bannerLines({ url, kind, extraUrls = [], token, tokenSource, tok
 
 // ---- ペアリング（QR コード） ----
 
-// Egg が開くペアリング URI。host は `<アドレス>:<ポート>` 全体（IPv6 は [...] で囲む）。host と token は URL エンコードする。
-// トークンが入るので、端末への表示と --json の 1 行の出力だけに使う（ファイル・ログ・セッションには書かない）
-export function pairUri({ host, port, token }) {
+// URI に載せる Mac の名前（表示用。認証には使わない。トークンと違い秘密ではない）。制御文字（と、対にならないサロゲート）を除き、
+// 60 文字（コードポイント。サロゲートペアや日本語を途中で切らない）までにして、前後の空白を除く。空になったら undefined（name を付けない）
+export const PAIR_NAME_MAX = 60;
+export function pairName(raw) {
+  const s = String(raw ?? '')
+    .replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g, '')
+    .replace(/[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/g, '');
+  const cut = Array.from(s).slice(0, PAIR_NAME_MAX).join('').trim();
+  return cut === '' ? undefined : cut;
+}
+
+// URI に名前を載せるか。フラグ（--no-pair-name）> 環境変数 GODRA_EGG_PAIR_NAME（0 / 1）> 既定（載せる）。読めない環境変数は USAGE
+// （Bonjour とは独立: URI を作るのは、利用者が QR / AirDrop / --json を使うときだけ。godra.toml からは変えられません）
+export function pairNameWanted({ flagOff = false, env = process.env } = {}) {
+  if (flagOff) return false;
+  const v = env.GODRA_EGG_PAIR_NAME;
+  if (v === undefined || v === '') return true;
+  if (/^(1|true|yes|on)$/i.test(v)) return true;
+  if (/^(0|false|no|off)$/i.test(v)) return false;
+  throw new GodraError('USAGE', `環境変数 GODRA_EGG_PAIR_NAME が読めません: ${JSON.stringify(v)}`, { exit: EXIT.USAGE, hint: '0（名前を載せない）か 1（載せる）で指定してください' });
+}
+
+// Egg が開くペアリング URI。host は `<アドレス>:<ポート>` 全体（IPv6 は [...] で囲む）。host・token・name は URL エンコードする。
+// name と id は省略可（古い Egg は無視する）。どちらも秘密ではなく、認証には使わない（Egg が同じ Mac を見分けて、表示するだけ）。
+//  ・name: Mac の名前（表示用。pairName の規則で整える。空なら付けない）
+//  ・id: Bonjour の TXT の id と同じ値（egg-id.js の、Mac ごとの固定 ID。32 文字の hex）。形が違うものは付けない
+// トークンが入るので、端末への表示と --json の 1 行の出力だけに使う（ファイル・ログ・セッションには書かない。.godraegg は別）
+export function pairUri({ host, port, token, name, id }) {
   const addr = net.isIPv6(host) ? `[${host}]` : host;
-  return `godra-egg://pair?host=${encodeURIComponent(`${addr}:${port}`)}&token=${encodeURIComponent(token)}`;
+  const shown = pairName(name);
+  return `godra-egg://pair?host=${encodeURIComponent(`${addr}:${port}`)}&token=${encodeURIComponent(token)}${shown === undefined ? '' : `&name=${encodeURIComponent(shown)}`}${typeof id === 'string' && ID_FORMAT.test(id) ? `&id=${id}` : ''}`;
+}
+
+// QR に入りきらないときの、段階的な URI（name を外す → id も外す。同じなら省く）。pairingLines の qrFallbacks に渡す
+export function pairQrFallbacks({ host, port, token, name, id }) {
+  const full = pairUri({ host, port, token, name, id });
+  const steps = [];
+  const noName = pairUri({ host, port, token, id });
+  if (noName !== full) steps.push({ uri: noName, note: 'QR に入りきらないので、Mac の名前（name）を QR に載せませんでした（--show-uri の URI と .godraegg には載ります）' });
+  const bare = pairUri({ host, port, token });
+  if (bare !== noName) steps.push({ uri: bare, note: 'QR に入りきらないので、Mac の名前（name）と ID（id）を QR に載せませんでした（--show-uri の URI と .godraegg には載ります）' });
+  return steps;
 }
 
 export const DEFAULT_COLUMNS = 80; // 端末の幅が分からないとき
@@ -517,21 +555,29 @@ export const DEFAULT_COLUMNS = 80; // 端末の幅が分からないとき
 // 端末（人が見る画面）に出すペアリングの表示。QR（既定）、--no-qr、--show-uri、幅が足りないとき、長すぎるときの扱いを、ここで一箇所に決める。
 // TTY でなければ（パイプ・CI）、QR も URI も出さない（トークンがログに残るため）。--show-uri が明示されていたときだけ、省いたことを 1 行知らせる。
 // 戻り値は、出す行の配列（出さないときは空）
-export function pairingLines({ uri, isTTY, columns, noQr = false, showUri = false, color = true, wildcard = false }) {
+export function pairingLines({ uri, qrFallbacks = [], isTTY, columns, noQr = false, showUri = false, color = true, wildcard = false }) {
   if (!isTTY) return showUri ? ['  注意: 標準出力が端末ではないので、QR と接続用の URI は出しません（--json なら result.pairUri に入ります）'] : [];
   const lines = [];
   let drawn = false;
   if (!noQr) {
+    // QR には容量がある（約 210 バイト）。name / id を足した URI が入りきらないときは、qrFallbacks（name を外したもの、id も外したもの。{ uri, note }）を、順に試す。
+    // --show-uri と .godraegg は、完全な URI のまま（容量の上限がない）
     let qr = null;
-    try { qr = renderTerminal(encode(uri), { color }); } catch (e) {
-      if (e?.code !== 'QR_TOO_LONG') throw e;
-      lines.push(`  注意: 接続情報が長すぎて QR にできませんでした（${e.message}）。トークンを短くするか、--show-uri で URI を出してください`);
+    let tooLong = null;
+    let note = null;
+    for (const c of [{ uri }, ...qrFallbacks]) {
+      try { qr = renderTerminal(encode(c.uri), { color }); note = c.note ?? null; break; } catch (e) {
+        if (e?.code !== 'QR_TOO_LONG') throw e;
+        tooLong ??= e;
+      }
     }
+    if (!qr) lines.push(`  注意: 接続情報が長すぎて QR にできませんでした（${tooLong.message}）。トークンを短くするか、--show-uri で URI を出してください`);
     if (qr) {
       const cols = Number(columns) > 0 ? Number(columns) : DEFAULT_COLUMNS;
       if (qr.width > cols) {
         lines.push(`  端末の幅が足りないので QR を省きました（必要: ${qr.width} 桁、現在: ${cols} 桁）。--no-qr で止められます。端末を広げるか、--show-uri で URI を出してください`);
       } else {
+        if (note) lines.push(`  注意: ${note}`);
         lines.push('  iPhone のカメラで読み取ると、Egg に接続先とトークンが入ります（QR にはトークンが入っています。画面を人に見せたり、録画したりしないでください）:', ...qr.lines);
         drawn = true;
       }
