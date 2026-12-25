@@ -1,4 +1,4 @@
-// godra egg serve の Bonjour（mDNS）広告。同じ LAN の iPhone（Egg）が、Mac を見つけられるようにする。説明は docs/features/egg.md。
+// godra egg serve の Bonjour（mDNS）広告。同じ LAN の Egg が、Mac を見つけられるようにする。説明は docs/features/egg.md。
 // ・広告するのは `godra egg serve` が動いている間だけ。サービスは `_godra-egg._tcp`（ローカルドメイン、ポートは待ち受けのポート）
 // ・TXT は `v=1` / `id=<Mac ごとの固定 ID>` / `name=<表示用の名前>` の 3 つだけ。トークンは入れない（LAN の誰にでも読める）
 // ・新しい依存は足さない。macOS 標準の `dns-sd -R` を子プロセスとして動かす（Linux は `avahi-publish-service`、Windows は広告しない）。
@@ -163,7 +163,7 @@ export async function startAdvertise({
       setTimeout(() => {
         if (stopping || c !== child) return;
         const why = sig ? `シグナル ${sig}` : `コード ${code}`;
-        if (restarted) { onNotice(`Bonjour: 広告が止まりました（${cmd} が終了しました: ${why}）。iPhone からは、手入力か QR でつないでください`); return; }
+        if (restarted) { onNotice(`Bonjour: 広告が止まりました（${cmd} が終了しました: ${why}）。Egg からは、手入力か QR でつないでください`); return; }
         restarted = true;
         onNotice(`Bonjour: ${cmd} が終了しました（${why}）。1 回だけ、やり直します`);
         sleep(restartDelayMs).then(() => {
@@ -171,7 +171,7 @@ export async function startAdvertise({
           return launch().then((x) => {
             if (stopping) return;
             if (x.ok) watch(child);
-            else onNotice(`Bonjour: 広告を再開できませんでした（${x.reason}）。iPhone からは、手入力か QR でつないでください`);
+            else onNotice(`Bonjour: 広告を再開できませんでした（${x.reason}）。Egg からは、手入力か QR でつないでください`);
           });
         });
       }, 100);

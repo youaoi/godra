@@ -668,7 +668,7 @@ test('egg serve: 待ち受けの session.json、NOT_CONNECTED、認証（4401 / 
 
   // つながっていない
   const nc = failure(await s.ctl('state'), 'NOT_CONNECTED', EXIT.DEAD);
-  assert.equal(nc.message, 'iPhone が接続していません（待ち受け中）');
+  assert.equal(nc.message, 'Egg が接続していません（待ち受け中）');
   assert.equal(nc.hint, `Egg を開いて、接続先 ws://127.0.0.1:${s.port} とトークンを設定してください。GODRA_KEEP_ALIVE=1 なら、つなぎ直します`);
   note('egg NOT_CONNECTED', nc, s.ctx);
   const h0 = (await s.ctl('health')).result;
@@ -752,7 +752,7 @@ test('egg serve: 待ち受けの session.json、NOT_CONNECTED、認証（4401 / 
   await sleep(300);
   const b = fakeEgg(s.url, s.token);
   const sw = failure(await waiting, 'DEAD', EXIT.DEAD);
-  assert.equal(sw.message, 'iPhone の接続が新しい接続に切り替わりました。もう一度実行してください');
+  assert.equal(sw.message, 'Egg の接続が新しい接続に切り替わりました。もう一度実行してください');
   assert.notEqual(await closedWith(a), 'timeout'); // 古い接続は閉じられる
   await until(status(s, 'ready'), { what: '新しい接続の ready' });
   assert.deepEqual((await s.ctl('state')).result, fakeStatus);
@@ -761,7 +761,7 @@ test('egg serve: 待ち受けの session.json、NOT_CONNECTED、認証（4401 / 
   b.close();
   await until(status(s, 'waiting'), { what: 'status: waiting' });
   assert.equal(s.session().via, null);
-  assert.equal(failure(await s.ctl('state'), 'NOT_CONNECTED', EXIT.DEAD).message, 'iPhone が接続していません（待ち受け中）');
+  assert.equal(failure(await s.ctl('state'), 'NOT_CONNECTED', EXIT.DEAD).message, 'Egg が接続していません（待ち受け中）');
   note('session.json(egg waiting again)', s.session(), s.ctx);
 
   // hello は通ったが ready が来ない間: 「準備中」
@@ -769,7 +769,7 @@ test('egg serve: 待ち受けの session.json、NOT_CONNECTED、認証（4401 / 
   await until(status(s, 'connecting'), { what: 'status: connecting' });
   assert.equal(s.session().via, '127.0.0.1');
   const prep = failure(await s.ctl('state'), 'NOT_CONNECTED', EXIT.DEAD);
-  assert.equal(prep.message, 'iPhone は接続しましたが、まだ準備中です（ready を待っています）');
+  assert.equal(prep.message, 'Egg は接続しましたが、まだ準備中です（ready を待っています）');
   assert.equal(prep.hint, 'しばらく待ってからやり直してください');
   c.close();
   await until(status(s, 'waiting'), { what: 'status: waiting' });

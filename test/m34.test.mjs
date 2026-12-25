@@ -1,5 +1,5 @@
-// M34: godra egg serve — iPhone（Egg）の待ち受け。Godot は起動せず、後から逆接続してくるブリッジを受ける。
-// 実際の Godot（Mac の headless）を iPhone の代わりのクライアントにする（override.cfg でブリッジを差し込み、GODRA_URL / GODRA_TOKEN / GODRA_KEEP_ALIVE=1 で逆接続させる）。
+// M34: godra egg serve — Egg の待ち受け。Godot は起動せず、後から逆接続してくるブリッジを受ける。
+// 実際の Godot（Mac の headless）を端末の代わりのクライアントにする（override.cfg でブリッジを差し込み、GODRA_URL / GODRA_TOKEN / GODRA_KEEP_ALIVE=1 で逆接続させる）。
 // 認証・上限・つなぎ直しのように、Godot が要らないものは、ws の偽ブリッジで確かめる。
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
@@ -306,10 +306,10 @@ test('認証前の接続: 間違ったトークン・hello なし・壊れた入
     assert.equal(r.code, 6);
     assert.ok(Date.now() - t0 < 5000, '待たされない');
     assert.equal(errJson(r).code, 'NOT_CONNECTED');
-    assert.match(errJson(r).message, /iPhone が接続していません（待ち受け中）/);
+    assert.match(errJson(r).message, /Egg が接続していません（待ち受け中）/);
     const text = await godra(['exec', '1', '-s', s.id]);
     assert.equal(text.code, 6);
-    assert.match(text.err, /iPhone が接続していません（待ち受け中）/);
+    assert.match(text.err, /Egg が接続していません（待ち受け中）/);
 
     const rawClosed = (open) => new Promise((resolve) => {
       const ws = new WebSocket(s.url);
@@ -364,7 +364,7 @@ test('接続後は普通のセッション: ps に出て、-s で指定でき、
     const big = await godra(['exec', '1', '-s', s.id, '--json']);
     assert.equal(big.code, 0, big.err);
     assert.equal(json(big).value.length, 300_000);
-    // shot は、画像が iPhone の側に保存されてしまうので、まだ使えない（分かりやすく断る）
+    // shot は、画像が端末の側に保存されてしまうので、まだ使えない（分かりやすく断る）
     const shot = await godra(['shot', '-s', s.id, '--json']);
     assert.equal(shot.code, 4);
     assert.equal(errJson(shot).code, 'WRONG_MODE');
@@ -553,7 +553,7 @@ test('終了: godra stop、前面への SIGINT、supervisor への SIGTERM の�
   await again.stop();
 });
 
-// ------------------------------------------------------------ 実際の Godot（Mac の headless）を iPhone の代わりにする
+// ------------------------------------------------------------ 実際の Godot（Mac の headless）を Egg の代わりにする
 
 let clientN = 0;
 async function startClient({ url, token, dir, fresh = false }) {

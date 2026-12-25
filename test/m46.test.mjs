@@ -505,7 +505,18 @@ async function rawHold(port, host, { localAddress } = {}) {
   await Promise.race([new Promise((res) => sock.once('connect', res)), new Promise((res) => sock.once('close', res))]);
   return r;
 }
-const refusedWithin = async (r, ms = 800) => { await until(() => r.closed, { ms, step: 20, what: '切断' }).catch(() => {}); return r.closed; };
+// 同時に開いた接続のうち、サーバーに断られた（閉じられた）数。
+// 2 つのリスナー（別のアドレス）にまたがる接続は、サーバーが処理する順序が決まっていない（クライアントの connect の完了は、サーバーの枠の計上より先に終わる）。
+// 負荷が高いと、あとから張った接続が先に数えられて、先に張った接続のほうが断られることがある。なので「どれが断られるか」ではなく「いくつ断られるか」を見る。
+// 断られた数が expected に達するまで待ち（条件を待つ形。上限 5 秒より前に戻る）、そのあと少し待って、それ以上は断られないことも確かめる（認証前の 5 秒の期限より短い）
+async function closedCount(conns, expected) {
+  await until(() => conns.filter((c) => c.closed).length >= expected, { ms: 4000, step: 20, what: `${expected} 本が断られること` }).catch(() => {});
+  await sleep(300);
+  return conns.filter((c) => c.closed).length;
+}
+// 枠が戻るのを待つ: 持っていた接続を destroy しても、サーバーが close を処理して枠を戻すまでは、新しい接続は断られる（hello の前に閉じられる）。
+// 認証に進めた（4401 が返った）ら、枠は戻っている。断られた分は、認証の失敗に数えない（枠の拒否は limiter.fail を呼ばない）ので、数は変わらない
+const waitSlotBack = (url, opts) => until(async () => (await wrongOnce(url, opts)) === 4401, { ms: 15_000, step: 50, what: '枠が戻ること' });
 
 test('parseHostList / classifyHost / lanFromInterfaces: カンマ区切りの --host、アドレスの種類、LAN の選び方', () => {
   assert.deepEqual(parseHostList('127.0.0.1'), ['127.0.0.1']);
@@ -629,13 +640,14 @@ test('認証前の接続の枠（全体 16）は、アドレスをまたいで�
     for (let i = 0; i < 8; i++) held.push(await rawHold(s.port, '127.0.0.1'));
     for (let i = 0; i < 8; i++) held.push(await rawHold(s.port, '::1'));
     assert.equal(held.filter((h) => h.closed).length, 0, '16 本までは通る');
-    const x = await rawHold(s.port, '::1');
-    const y = await rawHold(s.port, '127.0.0.1');
-    assert.equal(await refusedWithin(x), true, '17 本目（IPv6 側）は断られる');
-    assert.equal(await refusedWithin(y), true, '17 本目（IPv4 側）も断られる');
+    // 17 本目と 18 本目（IPv6 側と IPv4 側）。サーバーが数える順序は決まっていないので、どれが断られるかは見ない
+    held.push(await rawHold(s.port, '::1'));
+    held.push(await rawHold(s.port, '127.0.0.1'));
+    assert.equal(await closedCount(held, 2), 2, '全体で 16 本まで: 18 本のうち、ちょうど 2 本が（アドレスをまたいで）断られる');
     for (const h of held) h.sock.destroy();
-    await sleep(300);
-    const z = await rawHold(s.port, '::1'); // 枠が戻れば、また通る
+    // 枠が戻れば、また通る（認証に進める。固定の sleep ではなく、戻るまで待つ）
+    await waitSlotBack(urlFor('::1', s.port));
+    const z = await rawHold(s.port, '::1');
     await sleep(300);
     assert.equal(z.closed, false);
     z.sock.destroy();
@@ -653,16 +665,17 @@ test('LAN のアドレスと 127.0.0.1 の両方: 同じ相手（IP）の枠と�
     for (let i = 0; i < 3; i++) held.push(await rawHold(A[1], A[0], from));
     held.push(await rawHold(B[1], B[0], from));
     assert.equal(held.filter((h) => h.closed).length, 0, '4 本までは通る');
-    const fifthB = await rawHold(B[1], B[0], from);
-    const fifthA = await rawHold(A[1], A[0], from);
-    assert.equal(await refusedWithin(fifthB), true, '他方（LAN 側）の 5 本目は断られる');
-    assert.equal(await refusedWithin(fifthA), true, '一方（127.0.0.1 側）の 5 本目も断られる');
+    // 5 本目と 6 本目（LAN 側と 127.0.0.1 側）。サーバーが数える順序は、リスナーをまたぐと決まっていない（負荷が高いと、先に張った LAN 側の 4 本目が断られることがある）ので、どれが断られるかは見ない。
+    // リスナーごとに数えていれば、どちらも通って 6 本が残る。共有なら、ちょうど 2 本が断られる
+    held.push(await rawHold(B[1], B[0], from));
+    held.push(await rawHold(A[1], A[0], from));
+    assert.equal(await closedCount(held, 2), 2, '同じ相手（IP）の枠は 4 本まで: 6 本のうち、ちょうど 2 本が（リスナーをまたいで）断られる');
     for (const h of held) h.sock.destroy();
     held.length = 0;
-    await sleep(300);
     // 2) 認証の失敗: 10 回（一方で 5、他方で 5）で、その相手は両方のリスナーで 4429（拒否中）になる
     const urlA = urlFor(...A); const urlB = urlFor(...B);
-    for (let i = 0; i < 5; i++) assert.equal(await wrongOnce(urlA, from), 4401);
+    await waitSlotBack(urlA, from); // 枠が戻るまで待つ（これが 1 回目の失敗。断られた分は数えない）。固定の sleep だと、負荷で枠が戻る前に始まって、1006 で落ちた
+    for (let i = 0; i < 4; i++) assert.equal(await wrongOnce(urlA, from), 4401);
     for (let i = 0; i < 5; i++) assert.equal(await wrongOnce(urlB, from), 4401);
     assert.equal(await wrongOnce(urlA, from), 4429, '一方（127.0.0.1 側）でも拒否中');
     assert.equal(await wrongOnce(urlB, from), 4429, '他方（LAN 側）でも拒否中');

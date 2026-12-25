@@ -47,7 +47,7 @@ func on_open() -> void:
 
 # 接続が閉じている間、毎フレーム呼ばれる（GODRA_KEEP_ALIVE=1 のときだけ）
 func on_closed_frame() -> void:
-	# Egg（iPhone アプリ）: 終わるとアプリごと落ちる。終わらずに、待ってつなぎ直す
+	# Egg（端末のアプリ）: 終わるとアプリごと落ちる。終わらずに、待ってつなぎ直す
 	if not close_seen:
 		close_seen = true
 		_on_closed()

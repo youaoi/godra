@@ -98,7 +98,7 @@ test('認証前の枠: 1 つの IP は perIp 本まで。ほかの IP は、そ�
   const mine = [];
   for (let i = 0; i < MAX_PRE_AUTH_PER_IP; i++) { const r = t.enter('100.64.0.1'); assert.equal(typeof r, 'function'); mine.push(r); }
   assert.deepEqual(t.enter('100.64.0.1'), { refused: 'ip' }, '5 本目は断る');
-  assert.equal(typeof t.enter('100.64.0.2'), 'function', '別の IP は通る（正規の iPhone）');
+  assert.equal(typeof t.enter('100.64.0.2'), 'function', '別の IP は通る（正規の Egg）');
   mine[0](); mine[0](); mine[0]();
   assert.equal(t.countOf('100.64.0.1'), MAX_PRE_AUTH_PER_IP - 1, '二重に release しても、1 回分だけ戻る');
   assert.equal(typeof t.enter('100.64.0.1'), 'function', '空いた分は、また使える');
@@ -175,7 +175,7 @@ test('userdir の検証: 隔離データ・--data のパス・shared それぞ�
   assert.equal(allowedRoots({ ...opt, env: { [USERDIR_ALLOW_ENV]: 'relative' } }).length, 1, '相対パスは無視する');
 });
 
-// ------------------------------------------------------------ 偽のクライアント（iPhone）と、偽の Godot
+// ------------------------------------------------------------ 偽のクライアント（Egg）と、偽の Godot
 
 // 認証して ready まで送り、来たコマンドに応答する偽のブリッジ
 function fakeBridge(url, token, { onCmd } = {}) {
@@ -411,8 +411,8 @@ function idleWs(url) {
   return c;
 }
 
-test('S6: 1 つの IP が hello を送らずに 16 本つないでも、持てるのは 4 本まで。ほかの IP（正規の iPhone）は、つながって ready になる', async () => {
-  // '::' で待ち受けると、::1（攻撃側）と 127.0.0.1（iPhone 側）が、別の IP として見える
+test('S6: 1 つの IP が hello を送らずに 16 本つないでも、持てるのは 4 本まで。ほかの IP（正規の Egg）は、つながって ready になる', async () => {
+  // '::' で待ち受けると、::1（攻撃側）と 127.0.0.1（Egg 側）が、別の IP として見える
   const s = await serve({ host: '::', args: ['--legacy-auth'] }); // 全アドレスでは、proto 1 の偽ブリッジを受けるために --legacy-auth（ここは認証前の制限を確かめる）
   const attackers = [];
   let legit;
@@ -425,7 +425,7 @@ test('S6: 1 つの IP が hello を送らずに 16 本つないでも、持て�
     assert.ok(held >= 1);
     assert.ok(attackers.filter((a) => !a.opened).length >= 16 - MAX_PRE_AUTH_PER_IP, '残りは、upgrade の前に切られる');
 
-    // 攻撃が続いている間に、別の IP の iPhone がつながる
+    // 攻撃が続いている間に、別の IP の Egg がつながる
     legit = fakeBridge(`ws://127.0.0.1:${s.port}`, s.token);
     await until(() => s.session()?.status === 'ready', { ms: 5000, what: '正規の接続（ready）' });
     assert.equal(legit.closed, null);
@@ -478,7 +478,7 @@ test('S6: GODRA_EGG_MAX_PRE_AUTH_PER_IP で上限を変えられる（2 にす�
   } finally { socks.forEach((r) => r.k.destroy()); await s.stop(); }
 });
 
-test('S6: 正規の iPhone の再接続（0.2 秒ごと・古い接続は開いたまま）は、通常の利用で断られない。認証が通れば枠は戻る', async () => {
+test('S6: 正規の Egg の再接続（0.2 秒ごと・古い接続は開いたまま）は、通常の利用で断られない。認証が通れば枠は戻る', async () => {
   const s = await serve();
   const conns = [];
   try {

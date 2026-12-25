@@ -1,7 +1,7 @@
-// M37: ペアリングが無効になったことを、iPhone（Egg）に伝える仕組み（godra egg serve）。
+// M37: ペアリングが無効になったことを、Egg に伝える仕組み（godra egg serve）。
 // サーバー側: 認証に失敗した接続を、close フレームのコード（4401 / 4408 / 4429）付きで閉じる。Mac の画面に、失敗があったことを 1 行出す。
 // クライアント側（bridge/bridge.gd）: 4401 で自動の再接続を止め、シグナル pairing_rejected とメタ godra_pair_state を立てる。4408 / 4429 は間隔を伸ばす。
-// 実際の Godot（Mac の headless）を iPhone の代わりのクライアントにする（m34 と同じ。override.cfg でブリッジを差し込み、GODRA_URL / GODRA_TOKEN / GODRA_KEEP_ALIVE=1 で逆接続させる）。
+// 実際の Godot（Mac の headless）を端末の代わりのクライアントにする（m34 と同じ。override.cfg でブリッジを差し込み、GODRA_URL / GODRA_TOKEN / GODRA_KEEP_ALIVE=1 で逆接続させる）。
 // Godot の要らないもの（close コード・理由の文字列・知らせの間引き）は、ws の偽クライアントと単体で確かめる。
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';

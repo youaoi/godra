@@ -10,7 +10,7 @@ import { writeAtomic } from '../core/fsutil.js';
 import { godotExited } from './godot-proc.js';
 import { tail, writeTombstone } from './log.js';
 
-// --- 生存・フレーム数の知らせ（別スレッドから UDP で届く）。iPhone には、別スレッドの心拍（UDP）は無い。固まりの判定もしない
+// --- 生存・フレーム数の知らせ（別スレッドから UDP で届く）。Egg には、別スレッドの心拍（UDP）は無い。固まりの判定もしない
 export async function startHeartbeat(ctx) {
   const { token } = ctx;
   ctx.hbPort = null;
