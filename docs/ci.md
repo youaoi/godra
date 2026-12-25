@@ -26,18 +26,39 @@ jobs:
 
 | 入力 | 既定 | 説明 |
 |---|---|---|
-| `scenarios` | `.` | シナリオのパス・フォルダ・グロブ（空白区切り）。`project-path` からの相対 |
+| `scenarios` | `.` | シナリオのパス・フォルダ・グロブ（空白区切り。空白を含むパスは引用符で囲む）。`project-path` からの相対 |
 | `godot-version` | `4.5.1` | `chickensoft-games/setup-godot@v2` に渡す Godot の版 |
 | `jobs` | `1` | 並列数（`godra test --jobs`） |
 | `junit` | `true` | JUnit XML を書いて、成果物としてアップロードする |
 | `artifacts` | `true` | 失敗したシナリオの成果物（ログ・`ps`・画面）をアップロードする |
 | `godra-version` | `latest` | `npm i -g @youaoi/godra@<版>` の版 |
 | `project-path` | `.` | `project.godot` があるフォルダ |
-| `args` | （空） | `godra test` に足す引数。例: `--retries 2 --bail` |
+| `args` | （空） | `godra test` に足す引数（空白区切り。空白を含む値は引用符で囲む）。例: `--retries 2 --bail` |
 | `artifact-name` | （空） | アップロード名の元。空なら job・OS・Godot の版から作る |
 
 出力: `junit-path`（JUnit XML のパス）、`artifacts-path`（失敗の成果物のフォルダ）。
 入力の値は、シェルに直接埋めず、環境変数で渡しています。
+
+### 空白を含む値（引用符）
+
+`scenarios` と `args` は、空白で区切ります。空白を含む 1 つの値にしたいときは、`'…'` か `"…"` で囲みます（シェルとしては評価せず、`eval` も使いません）。
+
+```yaml
+        with:
+          scenarios: '"my tests/a.scenario.json" tests/b.scenario.json'
+          args: --retries 2 --filter "slow tests"
+```
+
+- `\` は、空白・引用符・`\` の直前でだけ、次の 1 文字をそのまま使う印になります（`a\ b` は 1 つの値 `a b`）。それ以外の `\` は、そのままです。
+- `"…"` の中では、`\"` と `\\` だけが効きます。`'…'` の中は、すべてそのままです。
+- グロブ（`*` や `**`）は、引用符の中でも外でも、シェルでは展開せず、godra が展開します。
+- 引用符が閉じていないと、godra を動かさず exit 2 で止まります。
+- 引用符を使わない従来の書き方（`--retries 2 --bail`、改行区切りのシナリオ）は、そのまま使えます。
+
+### 同じジョブで 2 回呼ぶとき
+
+JUnit と成果物は、呼び出しごとに新しい一時フォルダ（`runner.temp` の下の `godra.XXXXXX`）に書くので、1 回目の結果が 2 回目に混ざりません。出力の `junit-path` / `artifacts-path` も、呼び出しごとに別のパスです。
+ただし、アップロードの名前は `artifact-name`（空なら job・OS・Godot の版）から作るので、同じジョブで 2 回呼ぶときは、**呼び出しごとに別の `artifact-name`** を指定してください（`upload-artifact@v4` は、同じ名前を 2 回アップロードすると失敗します）。
 
 ## PR のチェックに結果を出す
 
