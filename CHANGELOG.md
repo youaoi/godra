@@ -6,12 +6,17 @@
 
 - `godra egg serve --viewer` / `--viewer-control`: lets the Egg app's "Remote" tab list, view (still screenshots) and, with `--viewer-control`, drive other godra sessions on the Mac. A viewer connects with `role:"viewer"` (its own proof labels, advertised through `caps:["viewer"]` in the challenge) and is handled separately from the game's bridge connection: it never replaces the bridge or touches `session.json`. Only `sessions`, `shot` and `input` are answered; `exec`, `stop` and extension commands are refused. Disabled by default, cannot be enabled from `godra.toml`; the number of viewers is capped (`GODRA_EGG_MAX_VIEWERS`, default 2). Viewer traffic is not encrypted (use Tailscale or a trusted network).
 - Bridge `shot` accepts `inline` (return the image as base64 instead of saving a file), `format` (`png`/`jpeg`) and `quality`; inline results also carry `view` (the covered rect in input coordinates), `drawn` and `frozen`. `godra shot` and MCP `godra_shot` are unchanged.
-
 - `egg serve` pairing URIs (QR / `--show-uri` / `.godraegg`) now carry every listening Tailscale/LAN address as repeated `host=` params (up to 4, loopback excluded; the first is the default). `--qr-host <addr|kind>` keeps a single host, `--qr-host all` lists them all (the default when several listeners are active); old Eggs read only the first host. When the QR is too large, parts are dropped in this order: `name`, `id`, then extra hosts from the back (the first host and token are never dropped); `--show-uri` and `.godraegg` always keep the full URI. `egg serve --json` gains `pairHosts`.
 
 ### Changed
 
 - ctl requests with `passive:true` (viewer browsing) no longer count as activity for `--ttl` auto-stop; viewer `input` still does.
+
+### Fixed
+
+- Viewer hardening: caps on `drag` steps / press length / expanded events per `input`, fixed warning texts, a single deadline covering ctl connect + reply, idle ctl links are evicted when the 16-link pool is full, async branch lookup (no event-loop stalls), and send-buffer limits (`BUSY` at 16 MiB, disconnect at 32 MiB, one `shot` per viewer).
+- Bridge `shot`: `ENCODE_FAILED` when the viewport image is null/empty, `null` `node`/`path` handled, and oversized replies (>16 MiB) now return a small `TOO_LARGE` error instead of timing out.
+- Pairing: the QR fallback notice follows `--no-pair-name`, host dedupe is case-insensitive, and `parsePairUri` rejects URIs over 4096 bytes or with user/port/path/fragment.
 
 ## 0.6.0 — 2026-12-25
 
