@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- `godra egg serve --viewer` / `--viewer-control`: lets the Egg app's "Remote" tab list, view (still screenshots) and, with `--viewer-control`, drive other godra sessions on the Mac. A viewer connects with `role:"viewer"` (its own proof labels, advertised through `caps:["viewer"]` in the challenge) and is handled separately from the game's bridge connection: it never replaces the bridge or touches `session.json`. Only `sessions`, `shot` and `input` are answered; `exec`, `stop` and extension commands are refused. Disabled by default, cannot be enabled from `godra.toml`; the number of viewers is capped (`GODRA_EGG_MAX_VIEWERS`, default 2). Viewer traffic is not encrypted (use Tailscale or a trusted network).
+- Bridge `shot` accepts `inline` (return the image as base64 instead of saving a file), `format` (`png`/`jpeg`) and `quality`; inline results also carry `view` (the covered rect in input coordinates), `drawn` and `frozen`. `godra shot` and MCP `godra_shot` are unchanged.
+
+### Changed
+
+- ctl requests with `passive:true` (viewer browsing) no longer count as activity for `--ttl` auto-stop; viewer `input` still does.
+
 ## 0.6.0 — 2026-12-25
 
 ### Added

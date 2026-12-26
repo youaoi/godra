@@ -513,7 +513,7 @@ Mac で動いている**ほかの godra セッション**（`godra start` のゲ
 | cmd | args | result |
 |---|---|---|
 | `sessions` | なし | `{ sessions: [{ id, name, mode, status, startedAt, branch, shot, input }] }` |
-| `shot` | `session`、`maxWidth`（既定 640。64〜1920）、`format`（`"png"` 既定 / `"jpeg"`）、`quality`（既定 0.7。0.3〜0.95） | `{ format, data, width, height, view, drawn, frozen }`（`data` は base64。`view` は画像が写している範囲 `{ x, y, width, height }`） |
+| `shot` | `session`、`maxWidth`（既定 640。64〜1920）、`format`（`"png"` 既定 / `"jpeg"`）、`quality`（既定 0.7。0.3〜0.95） | `{ format, data, width, height, view, drawn, frozen }`（`data` は base64。`view` は画像が写している範囲 `{ x, y, width, height }`（入力の座標）。`drawn` は描画の通し番号で、増えていれば画面が新しくなっている。`frozen` は凍結中か） |
 | `input` | `session`、`events`（1〜32 件） | `{ queued, frozen, warnings }`（`godra input seq` と同じ） |
 
 - `sessions`: 動いている `gui` / `headless` のセッションの一覧です。**egg serve 自身（と、ほかの egg serve）は含めません**。`shot` は「画面を撮れるか（gui）」、`input` は「入力を受けられるか（`--viewer-control` が有効で、そのセッションが `ready`）」です。`branch` は、いまの git のブランチ名（git の外は `null`）。**プロジェクトの絶対パスは返しません**（ユーザー名が入るため）。読むだけで、セッションの掃除（古いものの回収）はしません。

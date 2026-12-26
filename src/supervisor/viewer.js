@@ -180,7 +180,7 @@ function shotResult(r) {
   if (num(r.width) !== undefined) out.width = r.width;
   if (num(r.height) !== undefined) out.height = r.height;
   if (view && Object.values(view).every((x) => x !== undefined)) out.view = view;
-  if (typeof r.drawn === 'boolean') out.drawn = r.drawn;
+  if (Number.isSafeInteger(r.drawn) && r.drawn >= 0) out.drawn = r.drawn; // 描画の通し番号（Engine.get_frames_drawn()）
   if (typeof r.frozen === 'boolean') out.frozen = r.frozen;
   return out;
 }

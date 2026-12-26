@@ -48,7 +48,7 @@ async function viewer(kind) {
 }
 const rows = (r) => Object.fromEntries(r.result.sessions.map((x) => [x.id, x]));
 const code = (r) => (r.ok ? 'ok' : r.error.code);
-const SHOT = { format: 'jpeg', data: Buffer.from('fake-jpeg-bytes').toString('base64'), width: 320, height: 180, view: { x: 0, y: 0, width: 1280, height: 720 }, drawn: true, frozen: false };
+const SHOT = { format: 'jpeg', data: Buffer.from('fake-jpeg-bytes').toString('base64'), width: 320, height: 180, view: { x: 0, y: 0, width: 1280, height: 720 }, drawn: 4242, frozen: false };
 const gui = (extra = {}) => startFakeSession({ mode: 'gui', respond: (r) => (r.cmd === 'shot' ? { ...SHOT, ...extra } : r.cmd === 'input' ? { queued: r.args.events.length, frozen: false, warnings: [] } : {}) });
 const click = (x = 10, y = 20, extra = {}) => ({ kind: 'click', x, y, ...extra });
 
@@ -118,7 +118,7 @@ test('shot: inline の引数・passive で、対象の ctl に 1 件送る。結
   const { v } = await viewer('ro');
   const r = await v.request('shot', { session: f.id });
   assert.equal(r.ok, true, JSON.stringify(r));
-  assert.deepEqual(r.result, { format: 'jpeg', data: SHOT.data, width: 320, height: 180, view: SHOT.view, drawn: true, frozen: false }, 'data・format・view・drawn・frozen・width・height だけ');
+  assert.deepEqual(r.result, { format: 'jpeg', data: SHOT.data, width: 320, height: 180, view: SHOT.view, drawn: 4242, frozen: false }, 'data・format・view・drawn・frozen・width・height だけ');
   const sent = f.cmds('shot');
   assert.equal(sent.length, 1);
   const { timeoutMs, ...args } = sent[0].args;
