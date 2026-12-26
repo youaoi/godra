@@ -3,7 +3,7 @@
 端末（Egg）の Godot が **Mac へ逆接続してくる**のを待ち受けるモードです。Godot は起動せず、WebSocket のサーバーだけを立てます。つながったあとは、ふつうのセッション（`godra ps` に出る、`-s` で指定できる、ctl ソケットがある）として、`state` / `exec` / `input` / `step` / `freeze` などが使えます。
 
 ```
-godra egg serve [--port 47600] [--host <addr>] [--token <T>] [--rotate-token] [--no-exec | --allow-exec] [--no-qr] [--show-uri] [--pair-file] [--no-pair-name] [--bonjour | --no-bonjour] [--lan] [--qr-host tailscale|lan|<addr>|all] [--viewer | --viewer-control] [--json]
+godra egg serve [--port 47600] [--host <addr>] [--token <T>] [--rotate-token] [--no-exec | --allow-exec] [--no-qr] [--show-uri] [--pair-file] [--no-pair-name] [--bonjour | --no-bonjour] [--lan] [--qr-host tailscale|lan|<addr>|all] [--viewer | --viewer-control [--viewer-run <名前>=<パス>]…] [--json]
 ```
 
 前面で動きます。**Ctrl-C**、または別の端末から **`godra stop`**（プロジェクトの外で起動したときは `-s <id|名前>`）で止まります。
@@ -493,10 +493,11 @@ Mac で動いている**ほかの godra セッション**（`godra start` のゲ
 |---|---|
 | `--viewer`（`GODRA_EGG_VIEWER=1`、`config.json` の `egg.viewer`） | 一覧（`sessions`）と画面（`shot`）。入力は受けません（`READ_ONLY`） |
 | `--viewer-control`（`GODRA_EGG_VIEWER_CONTROL=1`、`egg.viewerControl`。`--viewer` を含む） | 上に加えて、入力（`input`） |
+| `--viewer-control --viewer-run <名前>=<パス>`（繰り返せる） | 上に加えて、登録したプロジェクトの一覧（`projects`）と起動（`run`）。下の「登録したプロジェクトの起動」 |
 
 `godra.toml` からは、どちらも有効にできません（`egg.lan` と同じ、このマシン全体の設定です。書くと、設定の読み込みで断ります）。閲覧者の同時数は、環境変数 **`GODRA_EGG_MAX_VIEWERS`**（1〜8。既定 2。不正な値は、起動前に `USAGE`）で変えられます。
 
-起動したときに「**閲覧者の通信は暗号化されません。画面と入力が同じネットワークの人に見えうる。Tailscale 経由なら Tailscale が暗号化します**」と表示します。`--json` の結果には `viewer: { enabled, control, max }`（無効なら `{ enabled: false, control: false }`）が入ります。session.json には、有効なときだけ同じ `viewer` が入ります（無効のときは、今までと同じキーのまま）。
+起動したときに「**閲覧者の通信は暗号化されません。画面と入力が同じネットワークの人に見えうる。Tailscale 経由なら Tailscale が暗号化します**」と表示します。`--json` の結果には `viewer: { enabled, control, max }`（無効なら `{ enabled: false, control: false }`）が入ります。`--viewer-run` を付けたときだけ、`run: { count, names }`（登録した数と名前。**パスは入りません**）が足されます。session.json には、有効なときだけ `viewer: { enabled, control, max }` が入ります（無効のときは、今までと同じキーのまま。登録したプロジェクトの名前もパスも入れません）。
 
 ### 接続の流れ（ブリッジとは別の接続）
 
@@ -514,7 +515,7 @@ Mac で動いている**ほかの godra セッション**（`godra start` のゲ
    ```json
    { "ev": "hello", "proto": 2, "role": "viewer", "cnonce": "<32 文字の hex>", "proof": "<64 文字の hex>" }
    ```
-3. 通れば `welcome` を返します。ラベルは `godra-egg/v2 viewer-server|`。`features` は、閲覧者の側で使える機能で、`"jpeg"` は常に入ります。
+3. 通れば `welcome` を返します。ラベルは `godra-egg/v2 viewer-server|`。`features` は、閲覧者の側で使える機能で、`"jpeg"` は常に入ります。登録したプロジェクトが 1 件以上あれば `"projects"` が、さらに `--viewer-control` もあれば `"run"` が足されます（`["jpeg","projects","run"]`。`--viewer-run` が無ければ、今までと同じ `["jpeg"]`）。ブリッジ宛ての welcome は変わりません。
 
    ```json
    { "ev": "welcome", "proof": "<64 文字の hex>", "features": ["jpeg"] }
@@ -532,18 +533,61 @@ Mac で動いている**ほかの godra セッション**（`godra start` のゲ
 
 ### 要求と応答
 
-認証後は、`{"id":1,"cmd":"…","args":{…}}` に、`{"id":1,"ok":true,"result":{…}}` か `{"id":1,"ok":false,"error":{"code":"…","message":"…"}}` で答えます。受けるのは **`sessions` / `shot` / `input` の 3 つだけ**です（`exec`・`stop`・`state` や、拡張のコマンドは `UNKNOWN_CMD`）。認証後の 1 メッセージは 64KB まで（認証前の 4KB から、閲覧者の接続だけ引き上げます）。
+認証後は、`{"id":1,"cmd":"…","args":{…}}` に、`{"id":1,"ok":true,"result":{…}}` か `{"id":1,"ok":false,"error":{"code":"…","message":"…"}}` で答えます。受けるのは **`sessions` / `shot` / `input` / `projects` / `run` の 5 つだけ**です（`exec`・`stop`・`state` や、拡張のコマンドは `UNKNOWN_CMD`）。認証後の 1 メッセージは 64KB まで（認証前の 4KB から、閲覧者の接続だけ引き上げます）。
 
 | cmd | args | result |
 |---|---|---|
 | `sessions` | なし | `{ sessions: [{ id, name, mode, status, startedAt, branch, shot, input }] }` |
 | `shot` | `session`、`maxWidth`（既定 640。64〜1920）、`format`（`"png"` 既定 / `"jpeg"`）、`quality`（既定 0.7。0.3〜0.95） | `{ format, data, width, height, view, drawn, frozen }`（`data` は base64。`view` は画像が写している範囲 `{ x, y, width, height }`（入力の座標）。`drawn` は描画の通し番号で、増えていれば画面が新しくなっている。`frozen` は凍結中か） |
 | `input` | `session`、`events`（1〜32 件） | `{ queued, frozen, span?, warnings }`（`queued` は積んだイベントの数、`span` は最後のイベントまでのフレーム数（あれば）。`godra input seq` と同じ。`warnings` は下記の固定の文） |
+| `projects` | なし | `{ projects: [{ name, running, session }], run }`（下の「登録したプロジェクトの起動」） |
+| `run` | `project`（登録した名前）だけ | `{ session, name }`（下の「登録したプロジェクトの起動」） |
 
 - `sessions`: 動いている `gui` / `headless` のセッションの一覧です。**egg serve 自身（と、ほかの egg serve）は含めません**。`shot` は「画面を撮れるか（gui）」、`input` は「入力を受けられるか（`--viewer-control` が有効で、そのセッションが `ready`）」です。`branch` は、いまの git のブランチ名（git の外・detached HEAD・取れていないときは `null`）。ブランチは `git symbolic-ref` を**非同期**で呼んで取り（2 秒でタイムアウト、同じプロジェクトの呼び出しは重ねず、結果は 10 秒キャッシュ）、イベントループを止めません。初めて取るものは最大 500ms だけ待ち、間に合わなかった分は `null` で返して、次の要求で入ります。**プロジェクトの絶対パスは返しません**（ユーザー名が入るため）。読むだけで、セッションの掃除（古いものの回収）はしません。
 - `shot`: 対象セッションの `ctl.sock` に、ctl の `shot` を `{ inline: true, format, quality, maxWidth }` で送ります。`inline: true` のときは、ブリッジが画像をファイルに保存せず、応答に載せて返します。返すのは上の 7 項目だけです。同じセッションへの `shot` は **1 件ずつ**で、実行中に来たものは積まずに `BUSY` で断ります。1 人の閲覧者が同時に待たせられる `shot` も **1 件**です（送信バッファに画像を積み上げないため）。クライアントは、直前の画像を出したまま、次の周期でやり直してください。headless のセッションは `WRONG_MODE`。
 - `input`: `--viewer-control` が無ければ、検証より先に `READ_ONLY` で断ります。`events` は、1 つずつ `normalizeEvent`（`godra input seq` と同じ検証）を通します。許すのは **`click`・`drag`・`key` だけ**です（ほかの種類は `USAGE`）。`at` / `hold` は 600 フレーム（10 秒）まで、`drag` の `steps` は **60** まで、**`at` + `steps` + `hold` の合計も 600 フレームまで**（押しっぱなしにさせません。時間は 60fps のフレームに直します）。1 回の `input` が展開されたあとのイベントの数（`click` / `key` は 4 個、`drag` は `steps + 3` 個と数えます）は、合計 **256 個まで**です（超えたら `USAGE`）。対象の ctl には `input` をそのまま送ります。`warnings` は、対象のブリッジが返した文字列をそのまま返さず、既知の型（座標がウィンドウの外にある）だけ固定の文（「座標がウィンドウの外です」）に、それ以外は固定の 1 文（「入力に注意があります…」）にして、重複を 1 つにまとめます（最大 8 つ）。ノードのパス・座標・ウィンドウの大きさは返しません。
-- 失敗の `message` は、コードごとの**決まった文**です。対象のセッションやゲームが返した文字列（パスを含みうる）は、そのまま返しません。コードは `USAGE` / `UNKNOWN_CMD` / `READ_ONLY` / `NO_SESSION`（セッションが無い・終わった）/ `BUSY` / `TIMEOUT` / `WRONG_MODE` / `SHOT_FAILED`（画像を作れなかった）/ `TOO_LARGE`（画像が大きすぎる。`maxWidth` を下げるか `format` を `jpeg` に）/ `ERROR` などです。
+- 失敗の `message` は、コードごとの**決まった文**です。対象のセッションやゲームが返した文字列（パスを含みうる）は、そのまま返しません。コードは `USAGE` / `UNKNOWN_CMD` / `READ_ONLY` / `NO_SESSION`（セッションが無い・終わった）/ `BUSY` / `TIMEOUT` / `WRONG_MODE` / `SHOT_FAILED`（画像を作れなかった）/ `TOO_LARGE`（画像が大きすぎる。`maxWidth` を下げるか `format` を `jpeg` に）/ `ERROR` などです。`run` と `projects` のコードは、次の節にあります。
+
+### 登録したプロジェクトの起動（`--viewer-run`）
+
+閲覧者（iPhone の「リモート」タブ）に、**Mac で事前に登録したプロジェクトだけ**を、godra で起動させられます。選べるのは**登録した名前だけ**で、パス・引数・シーン・フラグは、閲覧者から一切渡せません。
+
+```
+godra egg serve --viewer-control --viewer-run mygame=/Users/me/games/mygame --viewer-run puzzle=/Users/me/games/puzzle
+```
+
+- **`--viewer-run <名前>=<パス>`**（繰り返せる。**16 件まで**）。**`--viewer-control` が無いと `USAGE`** で起動を断ります（`--viewer` だけでも断ります）。**フラグだけ**で、`godra.toml`・`config.json`・環境変数からは登録できません（`egg.viewer` が `godra.toml` に書けないのと同じ考えです）。
+- 名前は `^[a-z0-9][a-z0-9._-]{0,31}$`（重複は `USAGE`）。パスは、**存在するフォルダで、直下に `project.godot` があること**（無ければ `USAGE`）。`realpath` に直して覚えます。`egg serve` を動かしているプロジェクト自身は登録できません（セッションの id が `godra start` と同じになるため）。エラーの文にも、パスは出しません（名前と理由だけ）。
+- **パスは、閲覧者にも、ログ（`supervisor.log` は名前だけ）にも、`--json`・session.json にも出しません**。名前 → パスの対応表は、supervisor の中（`ctx.viewers`）にだけあり、`Map` で引きます（`__proto__` や `constructor` を名前に渡しても、プロトタイプには届きません）。
+- 起動時に「登録したプロジェクトは、iPhone から起動できます（プロジェクトのコードが、この Mac で動きます）。登録した名前だけを表示します」と、登録した名前を表示します。
+
+| cmd | args | result |
+|---|---|---|
+| `projects` | なし（閲覧専用の `--viewer` でも答える） | `{ projects: [{ name, running, session }], run }`。`running` は、そのプロジェクトのセッションが動いているか。動いていれば `session` にそのセッションの id、無ければ `null`。`run` は、このサーバーで起動できるか（`--viewer-control` かつ登録が 1 件以上）。登録が無ければ `projects: []`、`run: false` |
+| `run` | `{ "project": "<登録した名前>" }` だけ | `{ session, name }`。`godra start` が**準備完了になってから**返します（時間がかかるので、要求の期限は **60 秒**。超えたら `START_FAILED`） |
+
+```json
+{ "id": 7, "cmd": "run", "args": { "project": "mygame" } }
+{ "id": 7, "ok": true, "result": { "session": "3f9a1c2e", "name": "mygame" } }
+{ "id": 8, "ok": false, "error": { "code": "ALREADY_RUNNING", "message": "このプロジェクトは、すでに動いています", "session": "3f9a1c2e" } }
+```
+
+エラーコード（`message` は、コードごとの固定の文。パス・内部のエラー文字列・Godot の出力は返しません）:
+
+| code | 意味 |
+|---|---|
+| `USAGE` | 引数が `project`（文字列。1〜64 文字）だけではない（配列・オブジェクト・長すぎる文字列・ほかのキー） |
+| `READ_ONLY` | `--viewer-control` が無い（引数の検証より先に断ります） |
+| `NO_PROJECT` | 登録に無い名前（`__proto__`・`constructor`・パスを渡したときも、これ） |
+| `ALREADY_RUNNING` | 同じプロジェクトのセッションが動いている。error に `session`（その id）が付く |
+| `START_FAILED` | `godra start` が失敗した・期限（60 秒）を過ぎた・フォルダが消えた |
+| `BUSY` | 起動の実行中・同じ閲覧者の直前の `run` から 2 秒以内・viewer 経由で起動したセッションが上限 |
+
+- **起動の仕方**: 子プロセスで、`process.execPath`（いまの node）と、いまの godra の `bin/godra.js`（PATH 上の `godra` は探しません）を、`execFile`（シェルなし）で呼びます。引数は固定で `start --gui --realtime --no-exec --json --timeout 45s`、`cwd` は登録したパスです。**閲覧者の値は 1 つも入りません**。`--gui` は Egg の画面（`shot`）と入力のため、`--realtime` は止まった時間のまま起動しないため、`--no-exec` はこのセッションから任意のコードを実行できないようにする安全側の既定です（`exec` や `step --until` は、このセッションでは使えません）。環境は継承します（`GODRA_HOME` を含む）。ただし、`GODRA_TOKEN`（egg の秘密）と、cwd 以外のプロジェクトを選ばせうる `GODRA_SCENARIO_PROJECT`・`GODRA_BOOT_JOB` は渡しません。`--timeout 45s` は、`godra start` 自身が、要求の期限（60 秒）より先に失敗を返すためです。
+- **上限**: 同時に走る起動は **1 件**（実行中の `run` は `BUSY`）。閲覧者ごとに、直前の `run` から **2 秒**は `BUSY`（検証で断ったもの（`USAGE`・`NO_PROJECT`）は数えません）。viewer 経由で起動したセッションの同時数は、環境変数 **`GODRA_EGG_VIEWER_MAX_RUN`**（1〜8、既定 **2**。不正な値は、起動前に `USAGE`）まで。超えたら `BUSY`。GUI の同時数（`GODRA_MAX_GUI`。既定 1）も、通常の `godra start --gui` と同じに効きます（足りないと `START_FAILED`。2 つ以上を viewer から起動するなら、`GODRA_MAX_GUI` も上げてください）。
+- 「同じプロジェクトが動いている」は、セッション（`session.json`）のプロジェクトのパスが、登録したパス（realpath）と一致するか（`godra start` の重複判定と同じ id の一致も見ます）で決めます。`egg serve` 自身は除きます。`sessions` と同じ読み方で、読むだけです（古いセッションの掃除はしません）。
+- **後始末**: `godra start` が途中のまま supervisor が終わるとき（`egg serve` の停止）は、その子（`godra start`）を回収します。**起動済みのセッション（ゲーム）は、独立したセッションなので、`egg serve` が終わっても残ります**（`godra ps` で見える・`godra stop` で止める）。要求の期限で `godra start` を打ち切ったときも、子は SIGKILL で回収します（このとき、起動の途中の supervisor は、`--timeout` で自分で終わります）。
+- 起動と失敗は、`supervisor.log` に、名前とセッションの id だけを残します（`viewer: run <名前> を起動しました（<id>）` / `の起動に失敗しました`）。
 
 ### 他のセッションへの呼び出しと上限
 
@@ -557,6 +601,7 @@ Mac で動いている**ほかの godra セッション**（`godra start` のゲ
 - 閲覧者は、`--no-exec` のセッションにも `shot` / `input` できます（どちらも GDScript を実行しません）。
 - **閲覧者の通信は、認証後も `ws://` のままで、暗号化も改ざんの検出もしません**。画面と入力が、同じネットワークの人に見えうるので、Tailscale 経由（既定）か、信頼できるネットワークでだけ使ってください。
 - 閲覧者を許すと、そのトークンを知っている端末が、Mac の gui のセッションの画面を見られます（`--viewer-control` なら、操作もできます）。使わないときは付けないでください。
+- **`--viewer-run` は、プロジェクトのコード（GDScript・プラグイン）を、この Mac で動かします**。トークンを知っている端末は、登録した名前のプロジェクトを、何度でも起動できます（上限と間隔はあります）。登録するのは、自分が信頼してよいプロジェクトだけにしてください。閲覧者が選べるのは名前だけで、パス・引数・シーン・フラグは渡せません。起動したセッションは `--no-exec` なので、閲覧者や godra の CLI から、そのセッションで任意の式は実行できません（プロジェクト自身のコードは動きます）。
 
 ## 安全
 

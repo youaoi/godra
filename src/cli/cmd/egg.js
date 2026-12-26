@@ -14,7 +14,7 @@ import { isAlive, readSession, reapStale } from '../../core/session.js';
 import { gitInfo } from '../../core/fleet.js';
 import { intOf, setting } from '../../core/config.js';
 import { loadOrCreateToken } from '../../core/egg-token.js';
-import { DEFAULT_PORT, VIEWER_ENCRYPTION_NOTICE, authFailureLine, bannerLines, checkHost, classifyHost, isAnyAddress, hostWarnings, legacyAuthFailureLine, legacyModeFrom, maxViewersFrom, pairName, pairNameWanted, pairQrFallbacks, pairUri, pairingLines, pickHosts, pickPairHost, pickPairHosts, preAuthPerIpFrom, resolveToken } from '../../core/egg-serve.js';
+import { DEFAULT_PORT, VIEWER_ENCRYPTION_NOTICE, VIEWER_RUN_NOTICE, authFailureLine, bannerLines, checkHost, classifyHost, isAnyAddress, hostWarnings, legacyAuthFailureLine, legacyModeFrom, maxRunFrom, maxViewersFrom, pairName, pairNameWanted, pairQrFallbacks, pairUri, pairingLines, pickHosts, pickPairHost, parseViewerRuns, pickPairHosts, preAuthPerIpFrom, resolveToken } from '../../core/egg-serve.js';
 import { CALL_TIMEOUT_MS, pickEggSession } from '../../core/egg-call.js';
 import { DEFAULT_TIMEOUT_MS, eggPush } from '../../core/egg-push.js';
 import { eggLs, eggPlay, eggStop, recordStart, recordStop, scenarioLs, scenarioPlay, scenarioPull, scenarioPush, scenarioRm } from '../../core/egg-ops.js';
@@ -25,7 +25,7 @@ import { decide as decideBonjour, displayName, startAdvertise } from '../../core
 import { loadOrCreateId } from '../../core/egg-id.js';
 
 export const help = [
-  '  egg serve [--port 47600] [--host <addr>] [--token <T>] [--rotate-token] [--no-exec | --allow-exec] [--no-qr] [--show-uri] [--pair-file] [--no-pair-name] [--bonjour | --no-bonjour] [--lan] [--legacy-auth | --no-legacy-auth] [--qr-host tailscale|lan|<addr>|all] [--viewer | --viewer-control]   端末の Godot（Egg）の接続を待ち受ける（Godot は起動しない。接続後は state / exec / input / step などが、普通のセッションとして使える）',
+  '  egg serve [--port 47600] [--host <addr>] [--token <T>] [--rotate-token] [--no-exec | --allow-exec] [--no-qr] [--show-uri] [--pair-file] [--no-pair-name] [--bonjour | --no-bonjour] [--lan] [--legacy-auth | --no-legacy-auth] [--qr-host tailscale|lan|<addr>|all] [--viewer | --viewer-control [--viewer-run <名前>=<パス>]…]   端末の Godot（Egg）の接続を待ち受ける（Godot は起動しない。接続後は state / exec / input / step などが、普通のセッションとして使える）',
   '        --host の既定は Tailscale のアドレス（100.64.0.0/10。無ければ 127.0.0.1）。トークンはどの host でも必須。--host a,b（カンマ区切り）で、複数のアドレスを同時に待ち受けられます（4 つまで）。認証前の接続の枠・失敗の回数・接続の置き換えは、すべてのアドレスで共有します',
   '        --lan（または GODRA_EGG_LAN=1）: 既定の待ち受けに、LAN のアドレス（プライベート IPv4。複数あれば既定の経路のもの 1 つ）を足す。既定は足さない（LAN の接続では、トークンは送られませんが、通信の内容は暗号化されません。Tailscale は暗号化される）。godra.toml からは変えられません。QR / .godraegg の host は、待ち受けている Tailscale / LAN のアドレスを全部（最大 4。loopback は入れません。先頭が既定の接続先: Tailscale、無ければ LAN）。--qr-host <待ち受けているアドレス> | tailscale | lan | loopback で 1 つに絞れます。--qr-host all で全経路を明示します。QR に入りきらないときは、name → id → 追加の host（後ろから）の順に QR から外します（--show-uri と .godraegg は、いつも全部）。古い Egg は、先頭の host だけを読みます',
   '        認証: チャレンジ応答（proto 2）。トークンは ws:// に流れません（サーバーとブリッジが、お互いにトークンを知っていることを HMAC で証明し合います。偽の Mac にトークンは渡りません）。認証後の通信は ws:// のままで、暗号化も改ざんの検出もしません（能動的な中間者による認証後の乗っ取り・盗聴は防げません）',
@@ -34,6 +34,7 @@ export const help = [
   '        --rotate-token: 保存済みのトークンを捨てて、新しく生成して保存します（ペアリングが無効になります。端末をなくしたときなどに。--token / GODRA_TOKEN とは併用できません）',
   '        端末（TTY）には、接続先とトークンの QR コードを出します（端末のカメラで読むと Egg が開く）。--no-qr で止める。--show-uri で、QR の下に URI（トークンを含む）も出す。--json では、QR の代わりに result.pairUri（トークンを含む。ログに残さないこと）',
   '        --viewer（または GODRA_EGG_VIEWER=1）: 閲覧者（Egg の「リモート」タブ）を受けて、Mac で動いているほかのセッション（godra start）の一覧と画面（静止画）を見せる。--viewer-control（または GODRA_EGG_VIEWER_CONTROL=1。--viewer を含む）は、入力（クリック・ドラッグ・キー）も受ける。既定は無効で、godra.toml からは有効にできません。閲覧者の通信は暗号化されません（画面と入力が同じネットワークの人に見えうる。Tailscale 経由なら Tailscale が暗号化します）。受けるのは sessions / shot / input だけ（exec や stop は通しません）。同時に受ける数は GODRA_EGG_MAX_VIEWERS（1〜8、既定 2）。ブリッジ（ゲームの接続）には影響しません',
+  '        --viewer-run <名前>=<パス>（--viewer-control が要ります。繰り返せる。16 件まで。godra.toml・config.json からは登録できません）: 閲覧者（iPhone の「リモート」タブ）が、Mac で事前に登録したプロジェクトだけを、godra で起動できるようにします。パスの直下に project.godot が要ります。名前は英小文字・数字・. _ - の 1〜32 文字。iPhone から渡せるのは登録名だけで、パス・引数・シーン・フラグは渡せません。起動は godra start --gui --realtime --no-exec 固定で、プロジェクトのコードが、この Mac で動きます。パスは iPhone に返しません。同時に走る起動は 1 件、閲覧者ごとに 2 秒の間隔、viewer から起動したセッションの同時数は GODRA_EGG_VIEWER_MAX_RUN（1〜8、既定 2）まで。要求は projects / run です',
   '        認証前の接続（hello を送る前）は、1 つの相手（IP）につき同時 4 本まで（全体で 16 本）。環境変数 GODRA_EGG_MAX_PRE_AUTH_PER_IP（1〜64）で変えられます',
   '        --token はプロセス一覧（ps）に見えるので、環境変数 GODRA_TOKEN で渡すことを勧めます。Ctrl-C か godra stop で止まる。詳しくは docs/features/egg.md',
   '        Bonjour: 同じ LAN の Egg が Mac を見つけられるよう、待ち受けの間だけ `_godra-egg._tcp` を広告します（TXT は v=1 / id=<Mac ごとの固定 ID> / name=<Mac の名前> だけ。トークンは入れません。macOS は dns-sd、Linux は avahi-publish-service を使う。Windows は広告しません）。既定は、--host が LAN のアドレス（10.x / 172.16〜31.x / 192.168.x / リンクローカル）か 0.0.0.0 のときだけ。127.x と Tailscale では広告しません（mDNS が届かないため）。--no-bonjour で常に止める、--bonjour でアドレスに関係なく出す（検証用）。環境変数 GODRA_EGG_BONJOUR=0/1 でも指定できます（フラグが優先。godra.toml では変えられません）。広告に失敗しても待ち受けは続けます。ホスト名が同じ LAN の全員に見えます',
@@ -56,7 +57,7 @@ const usage = (message, hint) => new GodraError('USAGE', message, { exit: EXIT.U
 
 // サブコマンドごとの、使えるオプション（--json / --session はどれでも受ける）
 const OPTIONS = {
-  serve: ['port', 'host', 'token', 'rotate-token', 'no-exec', 'allow-exec', 'no-qr', 'show-uri', 'pair-file', 'no-pair-name', 'bonjour', 'no-bonjour', 'lan', 'legacy-auth', 'no-legacy-auth', 'qr-host', 'viewer', 'viewer-control'],
+  serve: ['port', 'host', 'token', 'rotate-token', 'no-exec', 'allow-exec', 'no-qr', 'show-uri', 'pair-file', 'no-pair-name', 'bonjour', 'no-bonjour', 'lan', 'legacy-auth', 'no-legacy-auth', 'qr-host', 'viewer', 'viewer-control', 'viewer-run'],
   push: ['name', 'play', 'scene', 'timeout', 'godot', 'preset', 'include', 'host', 'show-url'],
   play: ['scene', 'timeout'],
   stop: ['timeout'],
@@ -76,7 +77,7 @@ export const commands = {
     const { values, positionals } = parse(args, {
       port: { type: 'string' }, host: { type: 'string' }, token: { type: 'string' },
       'rotate-token': { type: 'boolean' }, 'no-exec': { type: 'boolean' }, 'allow-exec': { type: 'boolean' }, 'no-qr': { type: 'boolean' }, 'show-uri': { type: 'boolean' },
-      'pair-file': { type: 'boolean' }, 'no-pair-name': { type: 'boolean' }, bonjour: { type: 'boolean' }, 'no-bonjour': { type: 'boolean' }, lan: { type: 'boolean' }, 'legacy-auth': { type: 'boolean' }, 'no-legacy-auth': { type: 'boolean' }, 'qr-host': { type: 'string' }, viewer: { type: 'boolean' }, 'viewer-control': { type: 'boolean' }, name: { type: 'string' }, play: { type: 'boolean' }, scene: { type: 'string' }, timeout: { type: 'string' }, godot: { type: 'string' },
+      'pair-file': { type: 'boolean' }, 'no-pair-name': { type: 'boolean' }, bonjour: { type: 'boolean' }, 'no-bonjour': { type: 'boolean' }, lan: { type: 'boolean' }, 'legacy-auth': { type: 'boolean' }, 'no-legacy-auth': { type: 'boolean' }, 'qr-host': { type: 'string' }, viewer: { type: 'boolean' }, 'viewer-control': { type: 'boolean' }, 'viewer-run': { type: 'string', multiple: true }, name: { type: 'string' }, play: { type: 'boolean' }, scene: { type: 'string' }, timeout: { type: 'string' }, godot: { type: 'string' },
       preset: { type: 'string' }, include: { type: 'string' }, 'show-url': { type: 'boolean' }, file: { type: 'boolean' }, out: { type: 'string' }, force: { type: 'boolean' },
       speed: { type: 'string' }, project: { type: 'string' },
     }, true);
@@ -86,7 +87,7 @@ export const commands = {
       if (!COMMON.has(k) && !OPTIONS[sub].includes(k)) throw usage(`--${k} は egg ${sub} では使えません`, 'godra egg --help');
     }
     if (sub === 'serve') {
-      if (rest.length) throw usage('egg serve に位置引数はありません（godra egg serve [--port N] [--host H] [--token T] [--rotate-token] [--no-qr] [--show-uri] [--pair-file] [--no-pair-name] [--bonjour | --no-bonjour] [--lan] [--legacy-auth | --no-legacy-auth] [--qr-host tailscale|lan|<addr>|all] [--viewer | --viewer-control]）', 'godra egg --help');
+      if (rest.length) throw usage('egg serve に位置引数はありません（godra egg serve [--port N] [--host H] [--token T] [--rotate-token] [--no-qr] [--show-uri] [--pair-file] [--no-pair-name] [--bonjour | --no-bonjour] [--lan] [--legacy-auth | --no-legacy-auth] [--qr-host tailscale|lan|<addr>|all] [--viewer | --viewer-control [--viewer-run <名前>=<パス>]…]）', 'godra egg --help');
       return serve(values);
     }
     return control(sub, rest, values);
@@ -237,6 +238,11 @@ async function serve(values) {
   const viewerControl = !!values['viewer-control'] || !!setting('egg.viewerControl');
   const viewerOn = viewerControl || !!values.viewer || !!setting('egg.viewer');
   const maxViewers = viewerOn ? maxViewersFrom(process.env) : undefined; // 不正な値は、起動する前に USAGE で断る
+  // 閲覧者から起動できるプロジェクト（--viewer-run <名前>=<パス>）。フラグだけ（設定ファイルからは登録できない）。--viewer-control が無ければ、起動する前に USAGE
+  const runList = values['viewer-run'] ?? [];
+  if (runList.length && !viewerControl) throw usage('--viewer-run には --viewer-control が要ります', '閲覧者に起動を許すには、godra egg serve --viewer-control --viewer-run <名前>=<パス>');
+  const viewerRun = parseViewerRuns(runList); // 名前・パス・project.godot の確認と realpath 化。不正なら USAGE
+  const maxRun = viewerRun.length ? maxRunFrom(process.env) : undefined;
   // Bonjour を広告するか（フラグ > 環境変数 GODRA_EGG_BONJOUR > アドレスで決める）。読めない指定は、起動する前に USAGE で断る
   const bonjourPlan = decideBonjour({ hosts: listeners.map((l) => l.host), flagOn: !!values.bonjour, flagOff: !!values['no-bonjour'] });
   pairNameWanted({ flagOff: !!values['no-pair-name'] }); // URI に名前を載せる指定（GODRA_EGG_PAIR_NAME）も、読めなければ、起動する前に USAGE で断る
@@ -247,6 +253,8 @@ async function serve(values) {
   const nonce = crypto.randomBytes(6).toString('hex');
   const id = proj?.id ?? crypto.createHash('sha1').update(`egg:${port || nonce}`).digest('hex').slice(0, 8);
   const name = proj?.name ?? `egg-${port || id}`;
+  // このプロジェクトの中で egg serve を動かすと、セッションの id が godra start と同じになるので、同じプロジェクトは起動できない
+  if (proj && viewerRun.some((r) => r.dir === proj.dir)) throw usage(`--viewer-run ${viewerRun.find((r) => r.dir === proj.dir).name} は、egg serve を動かしているプロジェクトです。登録できません`, '別のフォルダから egg serve を起動してください');
   reapStale(id);
   const existing = readSession(id);
   if (existing && isAlive(existing.pid)) {
@@ -265,7 +273,7 @@ async function serve(values) {
   const params = {
     id, name, projectDir, nonce, git: gitInfo(projectDir), noExec,
     timeoutMs: 15_000, hangAfterMs: 0, ttlMs: 0, // 待ち受けは、操作が無くても止めない。固まりの判定もしない（心拍が無い）
-    remote: { host: host.host, listen: listeners.map((l) => ({ host: l.host, kind: l.kind })), port, token: tok.token, pingMs, maxPreAuthPerIp, ...(legacyAuth === undefined ? {} : { legacyAuth }), ...(viewerOn ? { viewer: { control: viewerControl, max: maxViewers } } : {}) },
+    remote: { host: host.host, listen: listeners.map((l) => ({ host: l.host, kind: l.kind })), port, token: tok.token, pingMs, maxPreAuthPerIp, ...(legacyAuth === undefined ? {} : { legacyAuth }), ...(viewerOn ? { viewer: { control: viewerControl, max: maxViewers, ...(viewerRun.length ? { run: viewerRun, maxRun } : {}) } } : {}) },
   };
   // トークンは ps に見えない 0600 のファイルで渡す（supervisor が読んですぐ消す）
   const paramFile = path.join(sdir, `start-${nonce}.json`);
@@ -345,6 +353,7 @@ async function serve(values) {
   const notices = [...(host.notice ? [host.notice] : []), ...hostNotices, ...(tok.warnings ?? [])];
   if (viewerOn) {
     notices.push(`閲覧者を受け付けます（${viewerControl ? '一覧・画面・入力' : '一覧と画面だけ。入力は受けません'}。同時に ${maxViewers} 人まで）`, VIEWER_ENCRYPTION_NOTICE);
+    if (viewerRun.length) notices.push(`${VIEWER_RUN_NOTICE}（${viewerRun.map((r) => r.name).join(' / ')}。起動したセッションの同時数は ${maxRun} まで）`);
   }
   const shown = tok.source === 'generated' ? tok.token : undefined; // 指定されたトークンは、もう知っているので、また出さない
   // ペアリング URI（QR の中身）はトークンを含む。端末への表示と、--json の stdout の 1 行だけに使い、どこにも書かない。
@@ -381,7 +390,7 @@ async function serve(values) {
   if (values.json || process.env.GODRA_FORMAT === 'json') {
     process.stdout.write(`${JSON.stringify({ ok: true, result: {
       id, name, mode: 'egg', url, host: host.host, port: listenPort, listen, pairHosts: uriParts.hosts.map((h) => `${net.isIPv6(h) ? `[${h}]` : h}:${listenPort}`), hostSource: host.source, tokenSource: tok.source, ...(shown ? { token: shown } : {}), noExec, warnings: notices, pid: child.pid, bonjour: bonjourInfo,
-      viewer: viewerOn ? { enabled: true, control: viewerControl, max: maxViewers } : { enabled: false, control: false },
+      viewer: viewerOn ? { enabled: true, control: viewerControl, max: maxViewers, ...(viewerRun.length ? { run: { count: viewerRun.length, names: viewerRun.map((r) => r.name) } } : {}) } : { enabled: false, control: false }, // 登録したパスは入れない（名前だけ）
       ...(values['no-qr'] ? {} : { pairUri: uri }), // トークンを含む。ログに残さないこと
       ...(pairFile ? { pairFile: pairFile.file } : {}), // パスだけ（中身はトークンを含む）
     } })}\n`);
