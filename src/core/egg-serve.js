@@ -1,6 +1,8 @@
 // godra egg serve の部品。Godot を起動せず、Egg 側のブリッジが逆接続してくるのを待つ。
 // ネットワークに公開するので、待ち受けアドレス・トークン・認証前の接続の扱いは、ここで一箇所にまとめて確かめられるようにする。
+import fs from 'node:fs';
 import os from 'node:os';
+import path from 'node:path';
 import net from 'node:net';
 import dgram from 'node:dgram';
 import crypto from 'node:crypto';
@@ -402,6 +404,49 @@ export function maxViewersFrom(env = process.env) {
   }
   return n;
 }
+// ---- 閲覧者から起動できるプロジェクト（--viewer-run <名前>=<パス>）----
+export const MAX_VIEWER_RUN = 16; // 登録できる数
+export const VIEWER_RUN_NAME_RE = /^[a-z0-9][a-z0-9._-]{0,31}$/;
+export const DEFAULT_VIEWER_MAX_RUN = 2;
+export const VIEWER_MAX_RUN_LIMIT = 8;
+// --viewer-run の値（<名前>=<パス>。繰り返せる）を、[{ name, dir }] にする。dir は realpath。問題があれば起動する前に USAGE。
+// パスは、Mac の端末にも出さない（名前と理由だけ）。iPhone にも、どの経路でも返さない（返すのは名前だけ）
+export function parseViewerRuns(list) {
+  const out = [];
+  const usage = (message, hint) => new GodraError('USAGE', message, { exit: EXIT.USAGE, hint: hint ?? '例: --viewer-run mygame=/path/to/project（パスの直下に project.godot が要ります）' });
+  if (list.length > MAX_VIEWER_RUN) throw usage(`--viewer-run は ${MAX_VIEWER_RUN} 件までです（指定: ${list.length} 件）`);
+  for (const raw of list) {
+    const i = String(raw).indexOf('=');
+    const name = i < 0 ? '' : raw.slice(0, i);
+    const given = i < 0 ? '' : raw.slice(i + 1);
+    if (!VIEWER_RUN_NAME_RE.test(name)) throw usage(`--viewer-run の名前が正しくありません（<名前>=<パス> で、名前は英小文字・数字・. _ - の 1〜32 文字。英小文字か数字で始めます）`);
+    if (out.some((r) => r.name === name)) throw usage(`--viewer-run の名前が重複しています: ${name}`);
+    if (given === '' || given.includes('\0')) throw usage(`--viewer-run ${name} のパスが空です`);
+    let dir;
+    try {
+      dir = fs.realpathSync(path.resolve(given));
+      if (!fs.statSync(dir).isDirectory()) throw new Error('not a directory');
+    } catch { throw usage(`--viewer-run ${name} のパスが、存在するフォルダではありません`); }
+    let isProject = false;
+    try { isProject = fs.statSync(path.join(dir, 'project.godot')).isFile(); } catch { /* 無い */ }
+    if (!isProject) throw usage(`--viewer-run ${name} のフォルダの直下に project.godot がありません`);
+    out.push({ name, dir });
+  }
+  return out;
+}
+// viewer 経由で起動したセッションの同時数の上限。環境変数 GODRA_EGG_VIEWER_MAX_RUN（1〜8、既定 2）。不正な値は USAGE
+export function maxRunFrom(env = process.env) {
+  const raw = env.GODRA_EGG_VIEWER_MAX_RUN;
+  if (raw === undefined || raw === '') return DEFAULT_VIEWER_MAX_RUN;
+  const n = /^\d+$/.test(String(raw)) ? Number(raw) : NaN;
+  if (!Number.isSafeInteger(n) || n < 1 || n > VIEWER_MAX_RUN_LIMIT) {
+    throw new GodraError('USAGE', `GODRA_EGG_VIEWER_MAX_RUN は 1〜${VIEWER_MAX_RUN_LIMIT} の整数で指定してください（今: ${JSON.stringify(raw)}）`, {
+      exit: EXIT.USAGE, hint: `閲覧者から起動したセッションの同時数の上限です。既定は ${DEFAULT_VIEWER_MAX_RUN}`,
+    });
+  }
+  return n;
+}
+export const VIEWER_RUN_NOTICE = '登録したプロジェクトは、iPhone から起動できます（プロジェクトのコードが、この Mac で動きます）。登録した名前だけを表示します';
 export const VIEWER_ENCRYPTION_NOTICE = '閲覧者の通信は暗号化されません。画面と入力が同じネットワークの人に見えうる。Tailscale 経由なら Tailscale が暗号化します';
 
 // ---- proto 1（トークンを平文で送る旧方式）を受けるか ----
