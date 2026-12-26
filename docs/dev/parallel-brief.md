@@ -30,7 +30,7 @@ godra のリポジトリ（git worktree）で、複数の機能を、別々の�
   - `GODRA_TEST_GATE=0` で、枠・負荷待ち・`scaled()` をすべて無効にする。枠は、プロセスの終了・SIGINT/SIGTERM・例外で必ず放される。
   - **`scaled(ms)`**: 待ちの固定の ms に、負荷係数 `max(1, 1 分の負荷平均 / CPU 数)`（上限 4）を掛ける。平常時は 1 倍。`until` の期限、`sleep` で「そろそろ…」と待つ長さ、`--timeout` や `ttlMs` のような秒・ミリ秒の引数に使う（`import { acquireGate, scaled } from './helpers/gate.mjs'`）。**しきい値を単に緩めるだけにしない**: 条件を待てるものは `until` で条件を待ち（`m22` の ENet は、つながるまで step を足す）、時間が要るものだけ `scaled()` を使う。
   - 実行: `npm test` / `npm run test:fast` は `scripts/test.mjs` を通る（`node --test` と同じ引数）。全ファイルを流し、**落ちたファイルだけ**を、ほかが終わってから単独で 1 回だけ再実行する。再実行で通ったものは「不安定（flaky）」として一覧に出し、**終了コードは 0 にしない**（`GODRA_TEST_RETRY_OK=1` のときだけ 0）。再実行でも落ちたものは、そのまま失敗。`GODRA_TEST_RETRY=0` で再実行を止める。最後に、枠で待った回数と合計時間・負荷待ちの回数を 1 行で出す。不安定なファイルが出たら、`scaled()` や `until` で直す（隠さない）。
-- テスト番号: `test/m0〜m57` が使用済み（m38〜m56 は、監査・分割・`egg` まわり、m57 はテストの安全弁。下の「テスト番号」を参照）。**次は `m65` から**（m58〜m64 は、viewer と映像の担当に予約済み。下の「テスト番号」）。並列で足すときは、指揮役が番号の範囲を先に割り当てる（同じ番号を 2 人が取らない）。
+- テスト番号: `test/m0〜m69` が使用済み（m38〜m56 は、監査・分割・`egg` まわり、m57 はテストの安全弁、m58〜m60・m65〜m69 は viewer・shot・QR・3D・viewer の起動。下の「テスト番号」を参照）。**次は `m70` から**（m61〜m64 は、映像の担当に予約済み）。並列で足すときは、指揮役が番号の範囲を先に割り当てる（同じ番号を 2 人が取らない）。
 - フィクスチャは、自分専用のフォルダ（`test/fixtures/<機能>/`）に作る。`counter` と `scaled` は、読み取りだけ（既存のものは、すべて「読み取りだけ」として扱う）。
 - 完了の条件: 実際に Godot（/Applications/Godot.app、4.7）で動かして確かめたテストが通ること。通っていないものを「できた」と報告しない。
 - 最終報告（日本語、結論ファースト）: ①できたこと ②コマンドの使い方の例 ③テスト（ファイルと件数、結果）④設計の判断と、契約からの逸脱 ⑤CHANGELOG 用の英語 ⑥未対応・懸念。
@@ -233,10 +233,15 @@ export function loadScenario(file) // 検証つきで読む。不正なら Godra
 | m55 | 再監査（core）: userdir の許可範囲、状態フォルダの除外、check-pack、lock、権限 |
 | m56 | 再監査（core・実 Godot）: userdir（隔離・`--data`・shared・custom）、sandbox の実行時エラー |
 | m57 | テストの安全弁（`test/helpers/gate.mjs`: 機械全体の枠・死んだ持ち主の回収・期限・負荷待ち・`scaled`・無効化、2 プロセスで直列・SIGKILL の回収）と、再実行つきのランナー（`scripts/test.mjs`） |
-| m58 | viewer の認証と別扱い（`caps`・`role:"viewer"`・ブリッジを置き換えない・上限）（予約: V1） |
-| m59 | viewer の要求と安全（`sessions` / `shot` / `input`・許可外コマンド・passive）（予約: V1） |
-| m60 | ブリッジ `shot` の inline・JPEG・view・drawn・frozen（予約: V2） |
+| m58 | viewer の認証と別扱い（`caps`・`role:"viewer"`・ブリッジを置き換えない・上限） |
+| m59 | viewer の要求と安全（`sessions` / `shot` / `input`・許可外コマンド・passive）|
+| m60 | ブリッジ `shot` の inline・JPEG・view・drawn・frozen |
 | m61〜m64 | 映像（段階 2。映像係・ブリッジ `video.*`・supervisor の映像制御）の予約 |
-| **m65〜** | **未使用（次の番号）** |
+| m65 | QR / `.godraegg` の複数ホスト（`host=` の繰り返し・`--qr-host`・`parsePairUri`） |
+| m66 | 監査 3 の修正（viewer の上限・shot・ペアリングの細部） |
+| m67 | 3D 対応（`input look`・`godra space`・Node3D の `*_node`） |
+| m68 | 3D 監査 4 の修正（space の上限・NaN・スケール・input の上限・シナリオの許可） |
+| m69 | viewer からのゲーム起動（`--viewer-run`・`projects` / `run`・上限・パスを漏らさない） |
+| **m70〜** | **未使用（次の番号）** |
 
 `test/helpers/` は共有の部品（`pty.mjs`（疑似端末）・`unzip.mjs`・`scenario-stub.mjs`・`gate.mjs`（テストの安全弁））。`test/manual/` は、`node --test` の対象外（手で動かす確認）。
