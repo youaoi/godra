@@ -1,0 +1,39 @@
+[gd_scene format=3]
+
+[node name="Main" type="Control"]
+layout_mode = 3
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+
+[node name="Bg" type="ColorRect" parent="."]
+layout_mode = 0
+offset_right = 640.0
+offset_bottom = 480.0
+color = Color(0.1, 0.2, 0.35, 1)
+
+[node name="Box" type="ColorRect" parent="."]
+layout_mode = 0
+offset_left = 20.0
+offset_top = 30.0
+offset_right = 120.0
+offset_bottom = 80.0
+color = Color(1, 0, 0, 1)
+
+[node name="Green" type="ColorRect" parent="."]
+layout_mode = 0
+offset_left = 300.0
+offset_top = 200.0
+offset_right = 600.0
+offset_bottom = 440.0
+color = Color(0, 0.8, 0.2, 1)
+
+[node name="Label" type="Label" parent="."]
+layout_mode = 0
+offset_left = 140.0
+offset_top = 40.0
+offset_right = 400.0
+offset_bottom = 70.0
+text = "godra shot inline"
+
+[node name="Plain" type="Node" parent="."]

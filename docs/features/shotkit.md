@@ -38,6 +38,31 @@ godra store store.scenario.json --locales ja,en --sizes 1290x2796 -o store/
 - `matrix` と `store` の画像は、ウィンドウの大きさそのもの（黒帯は黒で塗ったもの）です。ストアが求める大きさに、そのまま合わせられます。
 - `crop` の対象は、Control か、`get_rect()` を持つ Node2D（Sprite2D など）です。SubViewport / Window の中のノードには対応していません。
 
+## shot の inline（画像をファイルに保存せず、そのまま返す）
+
+別のプログラムが、ctl ソケットの `shot` を直接呼んで、画面を静止画で取るための引数です。`godra shot`（CLI）と MCP の `godra_shot` は、今までどおり PNG をファイルに保存します（inline は出しません）。
+
+| 引数 | 内容 |
+|---|---|
+| `inline` | `true` のときだけ、ファイルに保存せず、画像を base64 で返します（`path` は要らず、あっても保存しません）。既定は `false` |
+| `format` | `"png"`（既定）か `"jpeg"`（`"jpg"` も可）。それ以外は `BAD_ARGS`。`inline` でなくても `"jpeg"` なら、JPEG で `path` に保存します（応答は今までと同じ `{path, width, height}`） |
+| `quality` | JPEG の品質。0.3〜0.95 に丸めます（既定 0.7。数でないときも既定）。PNG では使いません |
+| `maxWidth` | 画面が大きければ、この幅に縮めます（縦横比は保ちます。拡大はしません）。inline では bilinear で縮め、上限は 1920（指定なしも 1920）。保存する形（inline でない）は、今までどおり Lanczos |
+| `node` | 指定した Control の範囲だけを撮ります（`godra shot --node` と同じ） |
+
+結果（inline）:
+
+```json
+{"format":"jpeg","data":"/9j/4AAQ…","width":320,"height":240,
+ "view":{"x":0,"y":0,"width":640,"height":480},"drawn":1234,"frozen":false}
+```
+
+- `view`: 画像が写している範囲を、**入力と同じ座標系**（`godra input` の既定の画面（ビューポート）座標。`godra state` の座標と同じ）で表した矩形です。全画面なら画面全体（`0,0` から画面の大きさ）、`node` を指定したときはその Control の矩形です。stretch で窓の大きさが基準の大きさと違うときも、縮小したときも、`view` は縮小前の画面座標のままです。画像上の位置を入力の座標にするには、`view.x + 画像の x / width * view.width` のように、`view` と画像の大きさの比で直します。
+- `drawn`: 撮った時点の `Engine.get_frames_drawn()`。撮るたびに増えるので、画面が新しくなったか、同じ画面を撮り直していないかの目安になります。
+- `frozen`: ゲームの時間が止まっているか（`godra freeze` 中は `true`）。凍結中も描画は続くので、`drawn` は増えます。
+- 大きさの上限: 画像のバイト数が 9 MiB を超えるとき（大きい縦長の窓の PNG など）は、`TOO_LARGE` で断ります（`maxWidth` を小さくするか、`format: "jpeg"` にします）。ブリッジ⇔supervisor の ws は 1 通 16 MiB までです。1920×1080 のノイズ（圧縮されにくい最悪の画面）でも、PNG が約 6 MB（base64 で約 8 MB）で収まります。
+- 失敗の応答（`NODE_NOT_FOUND` など）に、プロジェクトや状態フォルダの絶対パスは入れません。headless のセッションは、今までと同じ `WRONG_MODE`（exit 4）です。Egg への接続（`egg serve` 自身）の `shot` は、まだ使えません。
+
 ## film / demo
 
 - 凍結中の `film` は `step` で進めるので、同じ結果になります。表示時間は 60fps 換算です。実行中は実時間で待ち、実際の間隔を表示時間にします。
