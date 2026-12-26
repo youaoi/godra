@@ -10,6 +10,12 @@ const Point := preload("input_point.gd")
 const POINT_KINDS := ["click", "double_click", "long_press", "mouse_move", "scroll", "drag"]  # 末尾に _node を付けると、ノードのパスで指す
 const PLAIN_KINDS := ["key", "action", "text", "touch", "touch_down", "touch_move", "touch_up", "swipe", "pinch", "joy_button", "joy_axis", "look"]
 const LONG_PRESS_FRAMES := 30   # long_press の既定の長さ（60fps で 0.5 秒）
+# 上限（CLI の src/core/input-kinds.js と同じ値。ブリッジへ直接送られても、固まらず・メモリを使い切らないように）
+const MAX_STEPS := 1000          # drag / swipe / pinch / look の steps
+const COORD_MAX := 1000000.0     # look の dx,dy の絶対値
+const MAX_TEXT := 10000          # text の文字数
+const MAX_STAGED := 50000        # 1 回の要求が積むイベントの数（text の 10,000 文字は 20,000 個になるので、それより大きい）
+const MAX_QUEUE := 100000        # 待ち行列（b._queue）に溜めておけるイベントの総数。凍結中に step せず積み続けても、ここで止まる
 const WHEEL_BUTTONS := {"up": MOUSE_BUTTON_WHEEL_UP, "down": MOUSE_BUTTON_WHEEL_DOWN, "left": MOUSE_BUTTON_WHEEL_LEFT, "right": MOUSE_BUTTON_WHEEL_RIGHT}
 
 
@@ -26,7 +32,12 @@ static func stage(b, spec: Dictionary, staged: Array, warnings: Array) -> Dictio
 		return Ev.in_err("NO_FIXED_FPS", "ms 指定には --fixed-fps が必要です", "--realtime を付けずに start してください")
 	var base: int = b._clock + at
 	var btn := int(spec.get("button", 1))
-	var steps := maxi(1, int(spec.get("steps", 8 if bk == "pinch" else (1 if bk == "look" else 5))))
+	var steps_raw = spec.get("steps", 8 if bk == "pinch" else (1 if bk == "look" else 5))
+	if not Ev.is_num(steps_raw):
+		return Ev.in_err("BAD_ARGS", "steps は数値で指定してください（指定: %s）" % str(steps_raw), "1〜%d（範囲外は、その範囲に丸めます）" % MAX_STEPS)
+	var steps := clampi(int(clampf(float(steps_raw), 1.0, float(MAX_STEPS))), 1, MAX_STEPS)
+	if float(steps_raw) > MAX_STEPS:
+		warnings.append("steps が %d を超えているので、%d に丸めました" % [MAX_STEPS, MAX_STEPS])
 	var index := int(spec.get("index", 0))
 	var device := int(spec.get("device", 0))
 	var pt := {}
@@ -64,6 +75,8 @@ static func stage(b, spec: Dictionary, staged: Array, warnings: Array) -> Dictio
 			staged.append(Ev.ent(base + hold, a2))
 		"text":
 			var s := str(spec.get("text", ""))
+			if s.length() > MAX_TEXT:
+				return Ev.in_err("BAD_ARGS", "text は %d 文字までです（指定: %d 文字）" % [MAX_TEXT, s.length()])
 			for i in s.length():
 				var ch := s.substr(i, 1)
 				var k := InputEventKey.new()
@@ -95,6 +108,8 @@ static func stage(b, spec: Dictionary, staged: Array, warnings: Array) -> Dictio
 		"look":
 			if not Ev.is_num(spec.get("dx")) or not Ev.is_num(spec.get("dy")):
 				return Ev.in_err("BAD_ARGS", "look には dx,dy の数値が必要です")
+			if absf(float(spec["dx"])) > COORD_MAX or absf(float(spec["dy"])) > COORD_MAX:
+				return Ev.in_err("BAD_ARGS", "look の dx,dy は絶対値 %d 以下です（指定: %s,%s）" % [int(COORD_MAX), str(spec["dx"]), str(spec["dy"])])
 			var rel: Vector2 = Point.xf_vec(b, Vector2(float(spec["dx"]), float(spec["dy"])), str(spec.get("space", "viewport"))) / steps
 			for i in steps:
 				var le := Ev.ent(base + i, Ev.look(rel))
@@ -216,6 +231,10 @@ static func queue_input(b, id, args: Dictionary) -> void:
 		var e := stage(b, spec, staged, warnings)
 		if e.has("err"):
 			return b._err(id, e["err"][0], e["err"][1], e["err"][2])
+		if staged.size() > MAX_STAGED:
+			return b._err(id, "TOO_MANY_EVENTS", "1 回の input が積むイベントが多すぎます（%d 個を超えました。上限 %d）" % [staged.size(), MAX_STAGED], "steps を減らすか、input を分けて送ってください")
+	if b._queue.size() + staged.size() > MAX_QUEUE:
+		return b._err(id, "TOO_MANY_EVENTS", "待ち行列のイベントが多すぎます（いま %d 個。今回の %d 個を足すと上限 %d を超えます）" % [b._queue.size(), staged.size(), MAX_QUEUE], "godra step で進めて、待ち行列を空けてから送ってください")
 	var last: int = b._clock
 	for q in staged:
 		last = maxi(last, int(q["at"]))

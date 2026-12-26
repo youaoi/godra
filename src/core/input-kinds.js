@@ -5,7 +5,8 @@ import { EXIT, GodraError } from './errors.js';
 const usage = (message, hint) => new GodraError('USAGE', message, { exit: EXIT.USAGE, ...(hint ? { hint } : {}) });
 
 const DECIMAL = /^[+-]?(\d+\.?\d*|\.\d+)$/;
-const COORD_MAX = 1_000_000;
+export const COORD_MAX = 1_000_000;
+export const MAX_STAGED = 50_000; // 1 回の input がブリッジで展開されたあとのイベントの数の上限（bridge/lib/input_stage.gd の MAX_STAGED と同じ。text の 10,000 文字は 20,000 個）
 
 // ---- 値の検証。どれも「正規化した値」を返し、不正なら USAGE を投げる
 function toNumber(v, label) {
@@ -94,6 +95,29 @@ export const SCHEMA = {
 export const KINDS = Object.keys(SCHEMA);
 const COMMON = ['at', 'hold'];
 const ANNOTATIONS = ['note']; // monkey が付ける注釈。検証は通すが、送らない
+
+// 正規化した 1 つの入力が、ブリッジで展開されるイベントの数（bridge/lib/input_stage.gd と同じ数え方。上限の判定に使うので、多めに）
+export function expandedCount(e) {
+  const kind = e.kind.replace(/_node$/, '');
+  switch (kind) {
+    case 'text': return 2 * e.text.length;
+    case 'look': return e.steps ?? 1;
+    case 'drag': return (e.steps ?? 5) + 3;
+    case 'swipe': return (e.steps ?? 5) + 3;
+    case 'pinch': return 4 + 3 * (e.steps ?? 8);
+    case 'mouse_move': case 'touch_down': case 'touch_move': case 'touch_up': return 1;
+    case 'key': case 'action': case 'touch': case 'joy_button': case 'joy_axis': return 2;
+    case 'double_click': return 5;
+    default: return 3; // click / long_press / scroll
+  }
+}
+
+// 展開後の総数が MAX_STAGED を超えるなら USAGE。seq に、steps の大きい look を何千件も並べて、1 回で数百万のイベントを積ませない
+export function checkTotalEvents(events) {
+  const total = events.reduce((n, e) => n + expandedCount(e), 0);
+  if (total > MAX_STAGED) throw usage(`1 回の input が積むイベントが多すぎます（展開後で ${total} 個。上限 ${MAX_STAGED}）`, 'steps を減らすか、input を分けて送ってください');
+  return total;
+}
 
 // seq の 1 要素・MCP の 1 イベントを検証して、ブリッジに送る形にする
 export function normalizeEvent(e, where = 'seq') {

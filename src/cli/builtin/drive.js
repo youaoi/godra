@@ -3,7 +3,7 @@
 import fs from 'node:fs';
 import { EXIT, GodraError } from '../../core/errors.js';
 import { ctlRequest } from '../../core/ctl.js';
-import { KINDS, OPTION_DEFS, eventFromCli, normalizeEvent, protectNegatives } from '../../core/input-kinds.js';
+import { KINDS, OPTION_DEFS, eventFromCli, normalizeEvent, protectNegatives, checkTotalEvents } from '../../core/input-kinds.js';
 import { parse, parseDuration, parseWhen, stepText } from '../args.js';
 import { liveSession, target } from '../session-target.js';
 
@@ -62,6 +62,7 @@ export async function input(args) {
   } else {
     events = [eventFromCli(kind, rest, values)];
   }
+  checkTotalEvents(events);
   const s = liveSession(target(values));
   const ms = parseDuration(values.timeout, '--timeout');
   const q = await ctlRequest(s.sock, 'input', { events, timeoutMs: ms }, ms + 5000);

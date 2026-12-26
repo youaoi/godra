@@ -7,7 +7,10 @@ godra space                                  # 現在のシーンの 3D ノー�
 godra space /root/Main/Enemy                 # 1 つだけ
 godra space /root/Main/Level --children --type StaticBody3D
 godra space --region -5,0,-5,10,3,10         # 最小の角 x,y,z と、大きさ w,h,d の領域
+godra space --max 200                        # 出す件数（1〜1000。既定 50。範囲外は、その範囲に丸める）
 ```
+
+`--timeout`（既定 10s）で、応答を待つ長さを変えられます。`godra space /` は `/root` と同じです。
 
 | 項目（`--json`） | 内容 |
 |---|---|
@@ -19,7 +22,14 @@ godra space --region -5,0,-5,10,3,10         # 最小の角 x,y,z と、大き�
 | `view.blocked_by` | カメラと中心の間にある、最初のコライダー |
 | `camera` | いまの `Camera3D` の位置・向き・画角 |
 
-`--region` は、原点が領域の中にあるか、自分のメッシュが領域に重なるノードを出します。
+`--region` は、原点が領域の中にあるか、自分のメッシュが領域に重なるノードを出します。値は有限の数で、絶対値は 1,000,000 以下、大きさ（w,h,d）は 0 以上です（`--type ""` や `--region ""` のような空の指定は、エラーです）。
+
+## 大きなシーンでの上限
+
+- 木は **1 回だけ**、反復で走ります（ノードごとに配下を走り直さないので、ノード数に比例する時間です）。見るのは **50,000 ノードまで**。超えたら打ち切って、`truncated` と `scan_truncated` が `true` になり、`notes` に書きます（そのときの `bounds` `nodes` `total` は、見た範囲だけです。`path` や `--type` で絞ってください）。
+- 手前で遮るものを調べるレイは、**画面の中（`in_view`）のノードだけ、1 回の `space` で 200 回まで**です。超えた分の `blocked_by` は `null` で、`notes` に書きます。
+- ブリッジに直接送るときも、`max` は 1〜1000 に丸め、`max` が数値でない・`region` が長さ 6 の有限の数でない（大きさが負・絶対値が 1,000,000 を超える）ときは `BAD_ARGS` で返します。
+- 位置・範囲・カメラの変換が NaN・inf のノードは、`screen: null`・`in_view: false`・`touches_view: false` で、レイは撃ちません（`rotation_deg` も、スケールが 0 に近いときは `nan` です）。
 
 ## 視点を動かす: `input look`
 
@@ -40,7 +50,8 @@ godra input look 100,0 --then-step 2         # 100px でどれだけ回ったか
 ## できないこと
 
 - **headless ではマウスをキャプチャできません**。`Input.mouse_mode = MOUSE_MODE_CAPTURED` にしても `VISIBLE` のままです（Godot の制約）。`if Input.mouse_mode == MOUSE_MODE_CAPTURED` のときだけ視点を動かすゲームは、headless の `look` に反応しません（警告が出ます）。`start --gui` を使ってください。
-- **遮るものは、物理のレイで調べます**。コライダーの無い見た目だけの壁は分かりません。上に重なった UI（Control）も見ません（`godra ui` / `godra why` で調べます）。
+- **遮るものは、物理のレイで調べます**。コライダーの無い見た目だけの壁は分かりません。上に重なった UI（Control）も見ません（`godra ui` / `godra why` で調べます）。**`Area3D` は、遮るものに数えません**（レイを `Area3D` に当てない設定です）。`input_ray_pickable` な `Area3D` が手前でクリックを受け取るゲームでは、`blocked_by` に出ません。
+- **物理のレイを撃てないプロジェクトでは、`blocked_by` を調べません**。`physics/3d/run_on_separate_thread` を有効にしていると、物理フレームの外から物理の空間を借りられないので、遮蔽判定を丸ごとスキップして、`notes` に書きます。
 - 遮るものから、対象の親・子孫のコライダーと、対象の範囲の中で当たったものは除きます。
 - 光源・プローブ・パーティクルは、範囲に入れません。headless では、`MultiMeshInstance3D` の範囲も取れません。
 - 画面の中央で狙うゲームには、`click_node` でなく、`look` で中央に合わせて `click` を送ってください。クリックの前のカーソル移動も `relative` を持つので、キャプチャ中は視点が動きます。

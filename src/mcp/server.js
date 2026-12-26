@@ -77,7 +77,7 @@ export const TOOLS = {
   },
   godra_input_seq: {
     description: '複数の入力をまとめて送る（イベントの配列。ファイルは読まない）。godra_input で送れる種類は、すべて入る',
-    props: { events: { type: 'array', items: 'object', description: `各要素は { kind: ${KINDS.join('|')}, … } のオブジェクト。項目は種類ごと（key | action | text | x,y,space,button | path | dx,dy,steps（look） | x2,y2,path2,steps | direction,amount | from,to,mode,angle | index,device | axis,value）と、at, hold` }, thenStep: amount('送ったあとに進める量（例 5f。数値はフレーム数）') },
+    props: { events: { type: 'array', items: 'object', description: `各要素は { kind: ${KINDS.join('|')}, … } のオブジェクト。項目は種類ごと（key | action | text | x,y,space,button | path | dx,dy,space,steps（look） | x2,y2,path2,steps | direction,amount | from,to,mode,angle | index,device | axis,value）と、at, hold` }, thenStep: amount('送ったあとに進める量（例 5f。数値はフレーム数）') },
     required: ['events'],
     argv: (a) => ['input', pos('seq'), pos('-'), ...(a.thenStep ? [f('then-step', a.thenStep)] : [])],
     stdin: (a) => JSON.stringify(a.events),
