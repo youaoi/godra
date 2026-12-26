@@ -76,7 +76,7 @@ godra stop && godra record stop                                   # → ./smoke.
 godra test tests --jobs 2 --junit out/junit.xml --retries 1       # 全シナリオを実行（CI 向け）
 ```
 
-- 入力の種類（クリック・ダブルクリック・長押し・ドラッグ・スクロール・タッチ・スワイプ・ピンチ・ゲームパッド、各 `*_node`）: [docs/features/input-kinds.md](docs/features/input-kinds.md)
+- 入力の種類（クリック・ダブルクリック・長押し・ドラッグ・相対マウス移動の `look`・スクロール・タッチ・スワイプ・ピンチ・ゲームパッド、各 `*_node`。3D ノードも可）: [docs/features/input-kinds.md](docs/features/input-kinds.md)
 - 操作系（`wait_for` / `emit` / `call` / `type_into` / `press` / `monkey`）: [docs/features/ops.md](docs/features/ops.md)
 - 表明と画像の比較（`expect` / `shot --compare`）: [docs/features/expect.md](docs/features/expect.md)
 - スナップショットと差分、`ui`、`why`: [docs/features/snapshot.md](docs/features/snapshot.md)
@@ -90,7 +90,7 @@ godra step 60 && godra watch --log && godra signals --log
 godra perf --watch 5s
 ```
 
-`watch` / `signals` / `focus` / `scenes` / `timers`（[watch.md](docs/features/watch.md)）と、`perf` / `physics` / `audio` / `userdir` / `loads`（[perf.md](docs/features/perf.md)）です。
+`watch` / `signals` / `focus` / `scenes` / `timers`（[watch.md](docs/features/watch.md)）と、`perf` / `physics` / `audio` / `userdir` / `loads`（[perf.md](docs/features/perf.md)）です。3D のゲームでは、`space` で位置・範囲・カメラからの見え方を調べられます（[space.md](docs/features/space.md)）。
 
 ### 画面
 

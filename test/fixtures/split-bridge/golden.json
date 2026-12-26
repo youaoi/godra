@@ -1690,7 +1690,7 @@
    {
     "error": {
      "code": "INPUT_UNKNOWN",
-     "hint": "key | action | text | click | double_click | long_press | mouse_move | drag | scroll（各 *_node あり）| touch | swipe | pinch | joy_button | joy_axis | seq",
+     "hint": "key | action | text | click | double_click | long_press | mouse_move | drag | scroll（各 *_node あり）| look | touch | swipe | pinch | joy_button | joy_axis | seq",
      "message": "不明な入力の種類: warp"
     },
     "ok": false
@@ -1774,8 +1774,8 @@
    {
     "error": {
      "code": "NOT_CLICKABLE",
-     "hint": "指したい Control のパスを指定してください",
-     "message": "/root は Control / Node2D ではありません（Window）"
+     "hint": "指したいノードのパスを指定してください",
+     "message": "/root は Control / Node2D / Node3D ではありません（Window）"
     },
     "ok": false
    }
@@ -1847,7 +1847,7 @@
    {
     "error": {
      "code": "INPUT_UNKNOWN",
-     "hint": "key | action | text | click | double_click | long_press | mouse_move | drag | scroll（各 *_node あり）| touch | swipe | pinch | joy_button | joy_axis | seq",
+     "hint": "key | action | text | click | double_click | long_press | mouse_move | drag | scroll（各 *_node あり）| look | touch | swipe | pinch | joy_button | joy_axis | seq",
      "message": "不明な入力の種類: touch_node"
     },
     "ok": false

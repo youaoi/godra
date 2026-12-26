@@ -10,7 +10,7 @@ const rank = (l) => LEVELS.indexOf(l);
 const READ = new Set([
   'godra_ps', 'godra_doctor', 'godra_gui_ls', 'godra_logs', 'godra_state', 'godra_find', 'godra_shot',
   'godra_snapshot', 'godra_diff', 'godra_ui', 'godra_why', 'godra_expect',
-  'godra_perf', 'godra_physics', 'godra_audio', 'godra_userdir', 'godra_loads',
+  'godra_perf', 'godra_physics', 'godra_audio', 'godra_userdir', 'godra_loads', 'godra_space',
   'godra_watch', 'godra_signals', 'godra_focus', 'godra_scenes', 'godra_timers',
   'godra_sessions', 'godra_limits', 'godra_crashes', 'godra_crop', 'godra_color', 'godra_annotate',
 ]);

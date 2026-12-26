@@ -24,7 +24,8 @@ export const HELP = `godra — エディタなしで、ワークツリーごと�
   step [N] [--ms M] [--until '<式>' --max-ms M] [--report '<式>']...
   input <種類> <引数> [--at 3f] [--hold 2f|200ms] [--then-step N]     入力を送る（座標は画面＝ビューポート座標。--space window でウィンドウのピクセル）
         key <Key> | action <name> | text "<str>"
-        click x,y | double_click x,y | long_press x,y [--hold 1s] | mouse_move x,y        [--button N]（各 *_node <nodepath> でノードの中心。SubViewport の中も可）
+        click x,y | double_click x,y | long_press x,y [--hold 1s] | mouse_move x,y        [--button N]（各 *_node <nodepath> でノードの中心。SubViewport の中と 3D ノードも可）
+        look dx,dy [--steps N]   相対マウス移動（視点の操作。右と下が正。N フレームに分ける）
         drag x1,y1 x2,y2 [--steps N] | drag_node <pathA> <pathB> | scroll x,y up|down|left|right [--amount N] | scroll_node <path> <dir>
         touch x,y | swipe x1,y1 x2,y2 [--steps N] | pinch cx,cy --from D1 --to D2 [--mode both|gesture|touches] [--angle deg]   [--index N]（touch_down / touch_move / touch_up で多点）
         joy_button <index> [--device N] | joy_axis <axis> <-1..1> [--device N]

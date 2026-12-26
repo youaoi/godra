@@ -54,6 +54,14 @@ static func mm(pos: Vector2, held_btn: int = 0) -> InputEventMouseMotion:
 	return e
 
 
+# 相対移動だけの motion（視点の操作）。位置と、押しているボタンは、送る時点に決める（input_inject.gd の look）
+static func look(rel: Vector2) -> InputEventMouseMotion:
+	var e := InputEventMouseMotion.new()
+	e.relative = rel
+	e.screen_relative = rel
+	return e
+
+
 static func touch(pos: Vector2, index: int, pressed: bool) -> InputEventScreenTouch:
 	var e := InputEventScreenTouch.new()
 	e.position = pos

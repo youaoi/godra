@@ -1,0 +1,13 @@
+config_version=5
+
+[application]
+
+config/name="godra-space3d"
+run/main_scene="res://main.tscn"
+
+[display]
+
+window/size/viewport_width=800
+window/size/viewport_height=600
+window/stretch/mode="canvas_items"
+window/stretch/aspect="keep"
