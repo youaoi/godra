@@ -1,7 +1,7 @@
 // Egg 待ち受け（godra egg serve）のネットワーク側: 複数アドレスのリスナー・認証前の制限（枠・失敗の回数・5 秒の期限）・認証失敗の知らせ・ping・session.json（待ち受け）。
 // remote はネットワークに公開するので、認証前は小さい maxPayload（4KB）と 5 秒の期限で読み、失敗が続く相手は一定時間拒否する。
 // 依存: log.js（と core/）。接続を受けたあとの扱い（hello・ready・置き換え・close コード）は bridge-link.js が、ここで作った limiter / notifier / preAuth を使って行う。
-// 状態の持ち主: limiter notifier preAuth listenOn httpServers pingTimer wss（remote のとき）。
+// 状態の持ち主: limiter notifier preAuth listenOn httpServers pingTimer wss（remote のとき）。閲覧者（ctx.viewers。作るのは bridge-link.js）の ping と、session.json への印は、ここ。
 import http from 'node:http';
 import { WebSocketServer } from 'ws';
 import { EXIT } from '../core/errors.js';
@@ -84,9 +84,10 @@ export async function listenRemote(ctx) {
   for (const l of listenOn.slice(1)) await listenOne(l.host, httpServers[0].address().port, l.kind);
 }
 
-// 切れたことに気づけない接続（携帯回線の切り替えなど）を、ping で見つけて閉じる。remote の認証済みの 1 本だけ
+// 切れたことに気づけない接続（携帯回線の切り替えなど）を、ping で見つけて閉じる。remote の認証済みのブリッジ 1 本と、閲覧者（別に数える。互いに影響しない）
 export function startPing(ctx) {
   ctx.pingTimer = setInterval(() => {
+    ctx.viewers?.ping();
     const { bridge } = ctx;
     if (!bridge) return;
     if (bridge.alive === false) { bridge.terminate(); return; } // 前の ping に pong が返らなかった
@@ -101,5 +102,6 @@ export function writeEggSession(ctx) {
   writeSession(p.id, {
     id: p.id, name: p.name, project: p.projectDir, pid: process.pid, mode: 'egg', realtime: true, git: p.git,
     listen: { host: listenOn[0].host, port }, listeners: listenOn.map((l) => ({ host: l.host, port, ...(l.kind ? { kind: l.kind } : {}) })), ports: { ws: port }, status: 'waiting', startedAt: new Date().toISOString(), sock,
+    ...(ctx.viewers ? { viewer: { enabled: true, control: ctx.viewers.control, max: ctx.viewers.max } } : {}), // 閲覧者を受けるときだけ（egg serve --viewer）。トークンや、接続中の閲覧者の情報は入れない
   });
 }

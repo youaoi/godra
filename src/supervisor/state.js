@@ -9,7 +9,7 @@
 //   godot-proc.js:     godotPath env godot startTimer
 //   hang.js:           udp hbPort hb hung hangPromise hangTimer stacks（stacks は createCtx が作る）
 //   remote.js:         limiter notifier preAuth legacyWarn listenOn httpServers pingTimer wss（remote のとき）
-//   bridge-link.js:    wss（remote でないとき）bridge ready pending nextId
+//   bridge-link.js:    wss（remote でないとき）bridge ready pending nextId viewers（remote のとき。--viewer のときだけ。閲覧者の接続は viewer.js が持つ）
 //   ctl-server.js:     ctl lastActivity（ping 以外の要求のたび）
 //   ctl-handlers.js:   lastCmd recordOnExit draining（stop）
 //   lifecycle.js:      shutdownPromise ttlTimer rotateTimer recordOnExit ready lastActivity（onReady）shuttingDown
@@ -71,6 +71,7 @@ export function createCtx(p) {
     limiter: null,
     notifier: null,
     preAuth: null,
+    viewers: null, // remote のとき: 閲覧者（viewer）の受け入れ（godra egg serve --viewer のときだけ。viewer.js）
     listenOn: [],
     port: null,
     // 上から差し込まれる（lifecycle.js の installLifecycle）

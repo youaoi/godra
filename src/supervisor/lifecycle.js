@@ -29,6 +29,7 @@ function cleanup(ctx) {
   if (p.gui) { try { release(p.id, { record: ctx.recordOnExit && !ctx.hung }); } catch { /* 無視 */ } }
   try { ctx.udp?.close(); } catch { /* 無視 */ }
   try { ctx.ctl?.close(); } catch { /* 無視 */ }
+  try { ctx.viewers?.close(); } catch { /* 無視 */ } // 閲覧者の接続と、ほかのセッションへの ctl の接続
   try { for (const c of ctx.wss?.clients ?? []) c.terminate(); } catch { /* 無視 */ }
   try { ctx.wss?.close(); } catch { /* 無視 */ }
   for (const h of ctx.httpServers) { try { h.close(); } catch { /* 無視 */ } }

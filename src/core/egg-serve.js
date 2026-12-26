@@ -272,6 +272,9 @@ export const CLOSE_REASONS = Object.freeze({
   [CLOSE_HELLO_TIMEOUT]: 'hello timeout',
   [CLOSE_TOO_MANY]: 'too many failures',
 });
+// 閲覧者（viewer）の接続を、認証のあとで閉じるときのコード。CLOSE_REASONS（認証の失敗）とは別の表にする（m49 が表の中身を固定している）
+export const CLOSE_VIEWER_BUSY = 4409; // 閲覧者の数が上限（一時的。ほかの閲覧者が切れたら、つなぎ直せる）
+export const VIEWER_CLOSE_REASONS = Object.freeze({ [CLOSE_VIEWER_BUSY]: 'viewer_busy' });
 export const CLOSE_GRACE_MS = 1000; // close フレームを送ったあと、相手が閉じなければ、この時間で強制的に切る
 export const AUTH_NOTICE_INTERVAL_MS = 60_000; // 認証失敗の知らせは、同じ相手につき、この間に 1 回まで
 
@@ -296,6 +299,8 @@ export function parseHello(msg) {
 export const PROTO = 2;
 export const LABEL_CLIENT = 'godra-egg/v2 client|';
 export const LABEL_SERVER = 'godra-egg/v2 server|';
+export const LABEL_VIEWER_CLIENT = 'godra-egg/v2 viewer|';
+export const LABEL_VIEWER_SERVER = 'godra-egg/v2 viewer-server|';
 export const NONCE_HEX = /^[0-9a-f]{32}$/; // 16 バイトの乱数の hex
 export const PROOF_HEX = /^[0-9a-f]{64}$/; // HMAC-SHA256 の hex
 
@@ -312,10 +317,19 @@ export function makeProofCheck(token) {
       return got.length === want.length && crypto.timingSafeEqual(got, want);
     },
     welcomeProof: (nonce, cnonce) => proofOf(token, LABEL_SERVER, nonce, cnonce),
+    // 閲覧者（viewer）。ラベルをブリッジと分けるので、ブリッジの proof を閲覧者として（逆も）使い回せない
+    verifyViewer(nonce, cnonce, proof) {
+      if (typeof proof !== 'string' || !PROOF_HEX.test(proof)) return false;
+      const want = Buffer.from(proofOf(token, LABEL_VIEWER_CLIENT, nonce, cnonce), 'hex');
+      const got = Buffer.from(proof, 'hex');
+      return got.length === want.length && crypto.timingSafeEqual(got, want);
+    },
+    viewerWelcomeProof: (nonce, cnonce) => proofOf(token, LABEL_VIEWER_SERVER, nonce, cnonce),
   };
 }
 
-export const challengeMessage = (nonce) => JSON.stringify({ ev: 'challenge', v: PROTO, nonce });
+// caps は、閲覧者（viewer）を受けるときだけ ['viewer']。無いとき（既定）は、今までと同じキー（ev, v, nonce）のまま
+export const challengeMessage = (nonce, caps) => JSON.stringify({ ev: 'challenge', v: PROTO, nonce, ...(Array.isArray(caps) && caps.length ? { caps } : {}) });
 export const welcomeMessage = (proof) => JSON.stringify({ ev: 'welcome', proof });
 
 // hello が proto 2 の形かどうか（proto が 2 のもの。ev は問わない）。2 でなければ proto 1（旧ブリッジ）の扱い
@@ -336,6 +350,34 @@ export function parseHelloV2(msg) {
     proto: PROTO,
   };
 }
+
+// 閲覧者（viewer）の hello。role が "viewer" の proto 2。形が不正なら null（token の項目があるものも不正）
+export function parseHelloViewer(msg) {
+  if (!isProto2(msg) || msg.ev !== 'hello' || msg.role !== 'viewer') return null;
+  if (Object.hasOwn(msg, 'token')) return null;
+  if (typeof msg.cnonce !== 'string' || !NONCE_HEX.test(msg.cnonce)) return null;
+  if (typeof msg.proof !== 'string' || !PROOF_HEX.test(msg.proof)) return null;
+  return { cnonce: msg.cnonce, proof: msg.proof };
+}
+// 閲覧者への welcome。features は、閲覧者の側で使える機能（"jpeg" は常に入る）
+export const viewerWelcomeMessage = (proof, features) => JSON.stringify({ ev: 'welcome', proof, features });
+
+// ---- 閲覧者（viewer）の設定 ----
+export const DEFAULT_MAX_VIEWERS = 2;
+export const MAX_VIEWERS_LIMIT = 8;
+// 同時に受ける閲覧者の数。環境変数 GODRA_EGG_MAX_VIEWERS（1〜8）。空なら既定。範囲外・数字でないものは USAGE（黙って既定に戻さない）
+export function maxViewersFrom(env = process.env) {
+  const raw = env.GODRA_EGG_MAX_VIEWERS;
+  if (raw === undefined || raw === '') return DEFAULT_MAX_VIEWERS;
+  const n = /^\d+$/.test(String(raw)) ? Number(raw) : NaN;
+  if (!Number.isSafeInteger(n) || n < 1 || n > MAX_VIEWERS_LIMIT) {
+    throw new GodraError('USAGE', `GODRA_EGG_MAX_VIEWERS は 1〜${MAX_VIEWERS_LIMIT} の整数で指定してください（今: ${JSON.stringify(raw)}）`, {
+      exit: EXIT.USAGE, hint: `同時につなげる閲覧者の数です。既定は ${DEFAULT_MAX_VIEWERS}`,
+    });
+  }
+  return n;
+}
+export const VIEWER_ENCRYPTION_NOTICE = '閲覧者の通信は暗号化されません。画面と入力が同じネットワークの人に見えうる。Tailscale 経由なら Tailscale が暗号化します';
 
 // ---- proto 1（トークンを平文で送る旧方式）を受けるか ----
 // 既定: loopback と Tailscale のリスナーでは受ける（外から見えない・暗号化されている）。LAN・全アドレス・その他では拒否（平文の盗聴でトークンが見える）。
@@ -377,7 +419,7 @@ export function raisePayloadLimit(ws, bytes = AUTH_MAX_PAYLOAD) {
 // close フレームを、決まったコードと理由で送って閉じる。相手が閉じなければ、CLOSE_GRACE_MS 後に terminate する。
 // 送れない（もう閉じかけ・壊れた）ときは、すぐ terminate。呼ぶ側は、先に 'error' の listener を付けておくこと
 export function closeWith(ws, code, { graceMs = CLOSE_GRACE_MS } = {}) {
-  const reason = CLOSE_REASONS[code];
+  const reason = CLOSE_REASONS[code] ?? VIEWER_CLOSE_REASONS[code];
   if (reason === undefined) throw new Error(`未定義の close コード: ${code}`);
   if (ws.readyState !== 1) { ws.terminate(); return; } // 1 = OPEN
   try { ws.close(code, reason); } catch { ws.terminate(); return; }

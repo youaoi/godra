@@ -1,7 +1,8 @@
 // Godot（remote のときは端末の Egg）からの逆接続: WebSocket の待ち受け（ローカル）・接続の認証と置き換え・応答の突き合わせ・コマンドの送信（bridgeRequest）。
 // 依存: remote.js（認証の失敗の知らせ・接続元のアドレス）・hang.js（応答が来ないときの固まりの判定）（と core/）。
 // 上へは、ctx.onReady（lifecycle.js が差し込む）を呼ぶだけ。
-// 状態の持ち主: wss（remote でないとき）bridge ready pending nextId（ctx）。
+// 閲覧者（role:"viewer" の hello）も、認証はここ（認証前の枠・失敗の回数・5 秒のタイマーは、ブリッジと共有）。通ったものは viewer.js に渡し、ctx.bridge には触らない。
+// 状態の持ち主: wss（remote でないとき）bridge ready pending nextId viewers（ctx。viewers は --viewer のときだけ）。
 import { WebSocketServer } from 'ws';
 import { EXIT } from '../core/errors.js';
 import { retract } from '../core/inject.js';
@@ -9,11 +10,12 @@ import { procStat } from '../core/ops2-hang.js';
 import { writeSession } from '../core/session.js';
 import {
   AUTH_MAX_PAYLOAD, AUTH_TIMEOUT_MS, CLOSE_HELLO_TIMEOUT, CLOSE_TOO_MANY, CLOSE_UNAUTHORIZED, challengeMessage, classifyHost, closeWith, isProto2, legacyAllowed,
-  newNonce, parseHello, parseHelloV2, peerOf, raisePayloadLimit, welcomeMessage,
+  newNonce, parseHello, parseHelloV2, parseHelloViewer, peerOf, raisePayloadLimit, welcomeMessage,
 } from '../core/egg-serve.js';
 import { declareHung, hungError, stalledMs } from './hang.js';
 import { appendSupervisorLog } from './log.js';
 import { localOf, noteAuthFailure } from './remote.js';
+import { createViewers } from './viewer.js';
 
 // この接続が来たリスナーの種類（classifyHost の値）。remote.js の upgrade が付ける。無ければ、接続先のアドレスから決める
 const listenerKind = (req) => req.godraListener?.kind ?? classifyHost(localOf(req) ?? '');
@@ -35,8 +37,10 @@ export function rejectPending(ctx, message) {
 
 export function attachBridge(ctx) {
   const { p, remote, wss, pending } = ctx;
+  if (remote?.viewer) ctx.viewers = createViewers(ctx); // 閲覧者（godra egg serve --viewer）。無効なら null のまま（role:"viewer" の hello は 4401 で断る）
   wss.on('connection', (ws, req) => {
     let authed = false;
+    let viewer = false; // 閲覧者として認証が通った接続（ブリッジの処理は、いっさい通さない）
     const addr = remote ? peerOf(req) : '';
     const leavePreAuth = () => { req.socket?.godraLeavePreAuth?.(); }; // 認証が通ったら、枠を返す（何度呼んでもよい）
     if (remote) {
@@ -66,12 +70,14 @@ export function attachBridge(ctx) {
     // proto 2（チャレンジ応答）: 接続のたびに新しい nonce を送る。proto 1 の旧ブリッジは、未知の ev（id が無いもの）を無視するだけ。
     // 認証前は、challenge の中身（nonce）以外を、相手に何も返さない。nonce は接続ごとの値で、ログ・session.json・close の理由には書かない
     const nonce = remote ? newNonce() : null;
-    if (remote) ws.send(challengeMessage(nonce), () => {});
+    // 閲覧者を受けるときだけ、challenge に caps: ["viewer"] を付ける（無効のときは、今までと同じキー）
+    if (remote) ws.send(challengeMessage(nonce, ctx.viewers ? ['viewer'] : undefined), () => {});
     // maxPayload を超えた、壊れたフレームなど。'error' に listener が無いと supervisor ごと落ちる
     ws.on('error', () => refuse());
     ws.on('pong', () => { ws.alive = true; });
     ws.on('message', (data) => {
       if (refused && !authed) return; // close フレームを送ったあとに来たものは読まない（数え直さない）
+      if (viewer) return; // 閲覧者のメッセージは viewer.js が読む。ready や、ブリッジへの要求の返事として扱わない
       let msg;
       try { msg = JSON.parse(data.toString()); } catch { if (!authed) refuse(CLOSE_UNAUTHORIZED); return; }
       if (typeof msg !== 'object' || msg === null || Array.isArray(msg)) { if (!authed) refuse(CLOSE_UNAUTHORIZED); return; }
@@ -97,6 +103,21 @@ export function attachBridge(ctx) {
           ctx.ready = false; // この接続の ready を待つ
           writeSession(p.id, { hello: { godot: hello.godot, headless: hello.headless, proto: hello.proto }, ...(remote ? { status: 'connecting', via: localOf(req) } : {}) });
         };
+        if (remote && isProto2(msg) && msg.role !== undefined) {
+          // 閲覧者（role:"viewer"）。ブリッジとは別扱い: establish() は呼ばない（ctx.bridge の置き換えも、session.json の変更もしない）。
+          // 閲覧者を受けない設定、role が viewer 以外、proof（ラベルは viewer 用）が違うときは、ふつうの認証の失敗（4401。数える）
+          const hv = ctx.viewers && msg.role === 'viewer' ? parseHelloViewer(msg) : null;
+          if (hv && ctx.proofCheck.verifyViewer(nonce, hv.cnonce, hv.proof)) {
+            authed = true;
+            viewer = true;
+            clearTimeout(authTimer);
+            leavePreAuth();
+            ctx.viewers.accept(ws, ctx.proofCheck.viewerWelcomeProof(nonce, hv.cnonce)); // 上限なら、welcome のあとに viewer_busy で閉じる
+          } else {
+            refuse(CLOSE_UNAUTHORIZED);
+          }
+          return;
+        }
         if (remote && isProto2(msg)) {
           // proto 2: トークンは送られてこない。proof（HMAC）を、この接続の nonce と cnonce で検証する。トークンが載っていれば、平文で送るブリッジなので拒否する
           const hello2 = parseHelloV2(msg);
@@ -112,6 +133,7 @@ export function attachBridge(ctx) {
         // proto 1（トークンを平文で送る旧方式）。remote では、リスナーの種類で受けるか決める。受けないものは、hello の中身は見ずに断る。
         // ただし、proto 1 の形（ev が hello で、token が文字列）でないものは、旧方式のブリッジではない（トークンを知らない相手の、任意の JSON）。
         // 'legacy'（--legacy-auth の案内を出す断り方）にせず、ふつうの認証の失敗にする
+        if (remote && msg.role !== undefined) { refuse(CLOSE_UNAUTHORIZED); return; } // proto 1（トークンを送る旧方式）に role は無い。混ぜたものは断る
         if (remote && !legacyAllowed(listenerKind(req), remote.legacyAuth)) { refuse(CLOSE_UNAUTHORIZED, isProto1Shape(msg) ? 'legacy' : undefined); return; }
         const hello = parseHello(msg);
         if (hello && ctx.tokenOk(hello.token) && (remote || !ctx.bridge)) {
