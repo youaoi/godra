@@ -173,9 +173,13 @@ func _hb_loop(port: int, token: String) -> void:
 func _send(msg: Dictionary) -> void:
 	if typeof(msg.get("id")) == TYPE_STRING and str(msg["id"]).begins_with("godra-replay"):
 		return  # 再生した操作の応答は、待っている相手がいない
-	var err := _ws.send_text(JSON.stringify(msg))
+	var text := JSON.stringify(msg)
+	var err := _ws.send_text(text)
 	if err != OK:
 		push_error("godra: 応答を送れません（%d）" % err)
+		# 大きすぎる応答（送信バッファ outbound_buffer_size を超える）は、黙って落とさず、小さなエラーで返す（呼び出し側が、タイムアウトまで待たされないように）
+		if msg.has("id") and msg.get("ok", false) == true:
+			_ws.send_text(JSON.stringify({"id": msg["id"], "ok": false, "error": {"code": "TOO_LARGE", "message": "応答が大きすぎて送れません（%d 文字）" % text.length(), "hint": "結果を小さくしてください（件数・範囲・画像の幅を絞る）"}}))
 
 
 # 認証を 1 歩進める（hello を送る時機も、lib/egg_auth.gd が決める。bridge/ext/debug.gd も、これを呼ぶ）

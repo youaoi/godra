@@ -51,14 +51,21 @@ static func shot(b, id, args: Dictionary) -> void:
 		return b._err(id, "BAD_ARGS", "format は png か jpeg です: %s" % fmt)
 	var qv = args.get("quality", QUALITY_DEFAULT)
 	var quality: float = clampf(float(qv) if (typeof(qv) == TYPE_INT or typeof(qv) == TYPE_FLOAT) else QUALITY_DEFAULT, QUALITY_MIN, QUALITY_MAX)
+	var nv = args.get("node", "")  # null などは、指定なし（str(null) は "<null>" になる）
+	var node_path: String = nv if typeof(nv) == TYPE_STRING else ""
+	var pv = args.get("path", "")
+	if not inline and typeof(pv) != TYPE_STRING:
+		return b._err(id, "BAD_ARGS", "path は文字列で指定してください")
 	await RenderingServer.frame_post_draw
 	var drawn := Engine.get_frames_drawn()
 	var frozen: bool = b.get_tree().paused
-	var img: Image = b.get_viewport().get_texture().get_image()
+	var tex = b.get_viewport().get_texture()  # null のことがある（型は付けない）
+	var img: Image = tex.get_image() if tex != null else null
+	if img == null or img.is_empty():
+		return b._err(id, "ENCODE_FAILED", "画面の画像を取得できません", "窓が最小化されている、または大きさが 0 かもしれません")
 	var root: Window = b.get_tree().root
 	var vsz := root.get_visible_rect().size
 	var view := Rect2i(0, 0, int(round(vsz.x)), int(round(vsz.y)))
-	var node_path := str(args.get("node", ""))
 	if node_path != "":
 		var n: Node = b.get_tree().root.get_node_or_null(node_path)
 		if n == null:
@@ -80,7 +87,7 @@ static func shot(b, id, args: Dictionary) -> void:
 	if fmt == "jpeg":
 		img.convert(Image.FORMAT_RGB8)  # JPEG にアルファは無い
 	if not inline:
-		var out := str(args.get("path", ""))
+		var out: String = pv
 		var err: int = img.save_jpg(out, quality) if fmt == "jpeg" else img.save_png(out)
 		if err != OK:
 			return b._err(id, "SAVE_FAILED", "%s を保存できません: %s（%d）" % ["JPEG" if fmt == "jpeg" else "PNG", out, err])

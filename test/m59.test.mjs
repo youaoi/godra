@@ -166,7 +166,7 @@ test('shot: 撮れないとき（headless・存在しない・終わった・egg
   for (const f of [h, dead, egg, noData]) await f.stop();
 });
 
-test('shot: 同じセッションへは 1 件ずつ（実行中は積まずに BUSY）。ほかのセッションは同時に撮れる。終われば、また撮れる', { timeout: 60_000 }, async () => {
+test('shot: 同じセッションへは 1 件ずつ（実行中は積まずに BUSY）。1 人の閲覧者の shot も 1 件ずつ。別の閲覧者は、ほかのセッションを同時に撮れる。終われば、また撮れる', { timeout: 60_000 }, async () => {
   const a = await gui();
   const b = await gui();
   const { v } = await viewer('ro');
@@ -176,9 +176,10 @@ test('shot: 同じセッションへは 1 件ずつ（実行中は積まずに B
   const second = await v.request('shot', { session: a.id });
   assert.equal(code(second), 'BUSY', '実行中は断る');
   assert.equal(a.cmds('shot').length, 1, '積み上げない');
-  assert.equal(code(await v.request('shot', { session: b.id })), 'ok', 'ほかのセッションは撮れる');
-  // 別の閲覧者からも、同じセッションは 1 件ずつ
+  assert.equal(code(await v.request('shot', { session: b.id })), 'BUSY', '1 人の閲覧者は、並列に撮らせられない（送信バッファに、画像を積み上げない）');
+  // 別の閲覧者は、ほかのセッションを同時に撮れる。同じセッションは、やはり 1 件ずつ
   const { v: other } = await viewer('ro');
+  assert.equal(code(await other.request('shot', { session: b.id })), 'ok', 'ほかの閲覧者は、ほかのセッションを撮れる');
   assert.equal(code(await other.request('shot', { session: a.id })), 'BUSY');
   a.release();
   assert.equal(code(await first), 'ok');
@@ -257,12 +258,13 @@ test('input: --viewer-control が無いと READ_ONLY（検証より先に断る�
 });
 
 test('input: click / drag / key を normalizeEvent で検証して、ctl の input に送る（passive にしない）。結果は queued / frozen / warnings', { timeout: 60_000 }, async () => {
-  const f = await startFakeSession({ mode: 'gui', respond: (r) => (r.cmd === 'input' ? { queued: r.args.events.length, frozen: true, span: 4, warnings: ['frozen です。step で進めてください'], path: '/Users/someone/x', other: 1 } : {}) });
+  const f = await startFakeSession({ mode: 'gui', respond: (r) => (r.cmd === 'input' ? { queued: r.args.events.length, frozen: true, span: 4, warnings: ['click 120,80 はウィンドウの外です（座標系=viewport。ウィンドウ 100x100、画面 100x100、画面→ウィンドウの倍率 1.0000）', '/Users/someone/game/Btn は disabled です（押しても反応しません）'], path: '/Users/someone/x', other: 1 } : {}) });
   const { v } = await viewer('rw');
   const events = [click(120, 80, { hold: 3, button: '1' }), { kind: 'drag', x: '10', y: 20, x2: 300, y2: 40.5, steps: 8 }, { kind: 'key', key: 'Space', hold: '200ms' }];
   const r = await v.request('input', { session: f.id, events });
   assert.equal(r.ok, true, JSON.stringify(r));
-  assert.deepEqual(r.result, { queued: 3, frozen: true, span: 4, warnings: ['frozen です。step で進めてください'] }, 'queued / frozen / warnings（と span）だけ');
+  assert.deepEqual(r.result, { queued: 3, frozen: true, span: 4, warnings: ['座標がウィンドウの外です', '入力に注意があります（詳しくは Mac の godra で確かめてください）'] }, 'queued / frozen / warnings（と span）だけ。警告は固定の文（パス・座標は返さない。m66 で詳しく）');
+  assert.equal(JSON.stringify(r).includes('someone'), false);
   const sent = f.cmds('input');
   assert.equal(sent.length, 1);
   assert.equal(sent[0].passive, false, '入力は操作なので、--ttl を延ばす');
@@ -296,7 +298,7 @@ test('input: 許可しない種類・不正な値・数と長さの上限は、U
   assert.equal(f.requests.length, 0, '不正な要求は、ctl に送らない');
   // 上限ちょうどは通る。at / hold の上限ちょうども通る
   assert.equal(code(await v.request('input', { session: f.id, events: Array.from({ length: MAX_EVENTS }, () => click()) })), 'ok');
-  assert.equal(code(await v.request('input', { session: f.id, events: [click(1, 2, { hold: 600, at: '10s' }), click(1, 2, { hold: '10s' })] })), 'ok');
+  assert.equal(code(await v.request('input', { session: f.id, events: [click(1, 2, { hold: 600 }), click(1, 2, { at: '10s' }), click(1, 2, { hold: '10s' })] })), 'ok');
   // セッションの指定が不正・存在しない
   assert.equal(code(await v.request('input', { session: '../x', events: [click()] })), 'USAGE');
   assert.equal(code(await v.request('input', { session: '00000000', events: [click()] })), 'NO_SESSION');
