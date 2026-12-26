@@ -89,6 +89,7 @@ export function createCtlClients() {
     conn.on('data', (d) => {
       link.buf += d;
       if (link.buf.length > MAX_REPLY_BYTES) { drop(key, link, 'ERROR'); return; }
+      if (!d.includes('\n')) return; // 大きな画像は、何度かに分かれて届く。改行が来るまで、溜まった全体を探し直さない
       let i;
       while ((i = link.buf.indexOf('\n')) >= 0) {
         const line = link.buf.slice(0, i);
