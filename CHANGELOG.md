@@ -21,6 +21,9 @@
 - Viewer hardening: caps on `drag` steps / press length / expanded events per `input`, fixed warning texts, a single deadline covering ctl connect + reply, idle ctl links are evicted when the 16-link pool is full, async branch lookup (no event-loop stalls), and send-buffer limits (`BUSY` at 16 MiB, disconnect at 32 MiB, one `shot` per viewer).
 - Bridge `shot`: `ENCODE_FAILED` when the viewport image is null/empty, `null` `node`/`path` handled, and oversized replies (>16 MiB) now return a small `TOO_LARGE` error instead of timing out.
 - Pairing: the QR fallback notice follows `--no-pair-name`, host dedupe is case-insensitive, and `parsePairUri` rejects URIs over 4096 bytes or with user/port/path/fragment.
+- Hardened `godra space` against large scenes (single iterative scan capped at 50,000 nodes, at most 200 occlusion rays, `truncated` + `notes`), validated `region`/`max` in the bridge, and handled NaN/inf transforms and scaled nodes correctly (`rotation_deg`).
+- Capped `input` expansion (`steps` 1–1000, `look` `dx`/`dy`, 50,000 events per request, 100,000 queued) in both the CLI and the bridge, and fixed replay of malformed `look` journal entries and the duplicate `drag_node` capture warning.
+- Allowed `space` in MCP scenario steps; `godra space` gained `--timeout` and now rejects empty `--type`/`--region`.
 
 ## 0.6.0 — 2026-12-25
 
