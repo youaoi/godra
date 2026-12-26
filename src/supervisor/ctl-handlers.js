@@ -58,7 +58,7 @@ export function createCommands(ctx) {
       return forward('exec', { code: a.code }, a.timeoutMs);
     },
     shot: async (a) => {
-      // 画像は、指定したパスに「ゲームの側で」保存される。端末のファイルシステムに保存されても、Mac からは読めない
+      // 画像は、指定したパスに「ゲームの側で」保存される（inline:true のときは保存せず、base64 で応答に載る。引数は、そのままブリッジへ渡す）。端末のファイルシステムに保存されても、Mac からは読めない
       if (remote) throw Object.assign(new Error('Egg への接続では、shot はまだ使えません（画像が端末の側に保存されてしまいます）'), { code: 'WRONG_MODE', exit: EXIT.WRONG_MODE });
       if (!p.gui) throw Object.assign(new Error('headless のセッションではスクリーンショットを撮れません'), { code: 'WRONG_MODE', exit: EXIT.WRONG_MODE, hint: 'godra start --gui --restart' });
       return forward('shot', a);
