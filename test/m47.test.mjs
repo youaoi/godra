@@ -552,7 +552,10 @@ test('起動の失敗でも、既存の override.cfg（--merge-override）は 1 
   const s = await startLocal({ dir, env: { FAKE_DIE_START: '1' }, args: ['--merge-override'] });
   assert.equal(s.r.code, EXIT.DEAD);
   assert.equal(errJson(s.r).code, 'DEAD');
+  // 後始末は supervisor が `start` の応答のあとに終える（CI の遅い runner では間に合わないことがある）ので、戻るのを待つ
+  await until(() => fs.readFileSync(path.join(dir, 'override.cfg'), 'utf8') === original, { what: 'override.cfg が元に戻る' });
   assert.equal(fs.readFileSync(path.join(dir, 'override.cfg'), 'utf8'), original);
+  await until(() => !exists(path.join(dir, '.godra_bridge')), { what: '.godra_bridge が消える' });
   assert.equal(exists(path.join(dir, '.godra_bridge')), false);
   const sd = sdirOf(projectId(dir));
   assert.equal(exists(path.join(sd, 'journal.json')), false);
