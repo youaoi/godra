@@ -45,7 +45,9 @@ async function space(args) {
   const lines = [];
   if (r.camera) lines.push(`${blue('camera')} ${r.camera.path} pos=${xyz(r.camera.position)} forward=${xyz(r.camera.forward)} ${r.camera.projection}${r.camera.fov ? ` fov=${r.camera.fov}` : ''}${r.camera.size != null ? ` size=${r.camera.size}` : ''}`);
   lines.push(`${blue('bounds')} ${r.root} ${box(r.bounds, r.bounds_from)}`);
-  lines.push(`${blue('nodes')} ${r.nodes.length}/${r.total}${r.truncated ? '（--max で増やせます）' : ''}`);
+  // --max で増やせるのは、該当が --max より多いとき（nodes < total）だけ。走査の上限（5 万ノード）で打ち切ったときは、--max では増やせないので、別の文言にする
+  const hint = `${r.nodes.length < r.total ? '（--max で増やせます）' : ''}${r.scan_truncated ? '（走査の上限で打ち切りました）' : ''}`;
+  lines.push(`${blue('nodes')} ${r.nodes.length}/${r.total}${hint}`);
   for (const n of r.nodes) lines.push(`  ${n.path} ${n.type}${n.visible ? '' : ' 非表示'} pos=${xyz(n.position)} rot=${xyz(n.rotation_deg)}${n.bounds ? `\n    bounds ${box(n.bounds, n.bounds_from)}` : ''}${viewText(n.view)}`);
   lines.push(...r.notes.map((n) => `note: ${n}`));
   return { data: r, text: lines.join('\n') };

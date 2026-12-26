@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { EXIT, GodraError } from './errors.js';
 import { ctlRequest } from './ctl.js';
-import { normalizeEvent } from './input-kinds.js';
+import { checkTotalEvents, normalizeEvent } from './input-kinds.js';
 import { runScenario, loadScenario } from './scenario.js';
 import { diffTrees, flatten } from './treediff.js';
 import { cliError, dumpJournal, replay, runCli } from './savestate.js';
@@ -18,7 +18,11 @@ const usage = (m, hint) => new GodraError('USAGE', m, { exit: EXIT.USAGE, hint }
 export function readSteps(file) {
   let body;
   try { body = JSON.parse(fs.readFileSync(file, 'utf8')); } catch (e) { throw usage(`--steps の JSON を読めません: ${file}（${e.code ?? e.message}）`); }
-  if (Array.isArray(body)) return { kind: 'seq', events: body.map((e) => normalizeEvent(e, '--steps')) };
+  if (Array.isArray(body)) {
+    const events = body.map((e) => normalizeEvent(e, '--steps'));
+    checkTotalEvents(events); // godra input seq と同じ、展開後の総数の上限（steps の大きい look を何千件も並べて、1 回で数百万のイベントを積ませない）
+    return { kind: 'seq', events };
+  }
   loadScenario(file); // 形を先に確かめる
   return { kind: 'scenario' };
 }

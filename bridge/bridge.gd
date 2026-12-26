@@ -361,6 +361,11 @@ func _stage(spec: Dictionary, staged: Array, warnings: Array) -> Dictionary:
 	return InputStage.stage(self, spec, staged, warnings)
 
 
+# 待ち行列に積む前の上限の検査（積む経路は、必ず通す）。{"err": [...]} か {}
+func _check_capacity(staged: Array) -> Dictionary:
+	return InputStage.check_capacity(self, staged)
+
+
 func _inject_due() -> void:
 	_injector.inject_due()
 

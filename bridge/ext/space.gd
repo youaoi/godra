@@ -124,10 +124,13 @@ func _info(b, sc: Dictionary, i: int, rs: Dictionary) -> Dictionary:
 
 
 # グローバルの向き（度）。スケールがあると get_euler() は誤った角度を返すので、スケールを除いた回転で求める（負のスケール＝反転も、符号ごと除く）。
-# スケールが 0 に近い・値が壊れているときは、角度が決まらないので nan
+# スケールが 0 に近い・値が壊れている・せん断で 2 軸がほぼ平行（行列式が 0 に近い）ときは、角度が決まらないので nan
 func _euler_deg(basis: Basis) -> Vector3:
 	var s := basis.get_scale()
 	if not s.is_finite() or absf(s.x) < 1e-9 or absf(s.y) < 1e-9 or absf(s.z) < 1e-9:
+		return Vector3(NAN, NAN, NAN)
+	var lens := basis.x.length() * basis.y.length() * basis.z.length()
+	if not is_finite(basis.determinant()) or absf(basis.determinant()) <= 1e-9 * lens:
 		return Vector3(NAN, NAN, NAN)
 	return Basis(basis.x / s.x, basis.y / s.y, basis.z / s.z).orthonormalized().get_euler() * (180.0 / PI)
 

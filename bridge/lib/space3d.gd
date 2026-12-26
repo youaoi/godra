@@ -17,12 +17,20 @@ static func own_bounds(n: Node):
 			if parts[i + 1] is Mesh:
 				var ma := (parts[i + 1] as Mesh).get_aabb()
 				if ma.size != Vector3.ZERO:   # 空のメッシュ（面が無い）は、原点に点を 1 つ足してしまうので数えない
-					out = _merge(out, (n as GridMap).global_transform * (parts[i] as Transform3D) * ma)
+					out = _merge(out, _finite((n as GridMap).global_transform * (parts[i] as Transform3D) * ma))
 		return out
 	if n is GeometryInstance3D and not (n is GPUParticles3D or n is CPUParticles3D):
 		var a := (n as GeometryInstance3D).get_aabb()
-		return null if a.size == Vector3.ZERO else (n as Node3D).global_transform * a
+		return null if a.size == Vector3.ZERO else _finite((n as Node3D).global_transform * a)
 	return null
+
+
+# 範囲が有限でなければ（位置・スケールが NaN / inf のノード）null。親や root の集計に混ぜると、健全なノードの範囲まで壊れる（AABB.merge は NaN を伝える）
+static func _finite(a):
+	if a == null:
+		return null
+	var b := a as AABB
+	return b if b.position.is_finite() and b.size.is_finite() and b.end.is_finite() else null
 
 
 static func _collision_bounds(n: Node):
@@ -32,7 +40,7 @@ static func _collision_bounds(n: Node):
 	if shape == null or shape is WorldBoundaryShape3D or shape is SeparationRayShape3D:
 		return null
 	var a = _shape_aabb(shape)
-	return null if a == null or (a as AABB).size == Vector3.ZERO else (n as Node3D).global_transform * (a as AABB)
+	return null if a == null or (a as AABB).size == Vector3.ZERO else _finite((n as Node3D).global_transform * (a as AABB))
 
 
 # 形のローカルの範囲。単純な形は寸法から計算する（get_debug_mesh() は、呼ぶとデバッグ用のメッシュを作って持ち続けるので、普段使わないゲームに残したくない）。

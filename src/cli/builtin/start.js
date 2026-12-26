@@ -46,6 +46,7 @@ export async function start(args) {
     'allow-exec': { type: 'boolean' },
     'no-steal': { type: 'boolean' },
     steal: { type: 'boolean' },
+    'no-takeover': { type: 'boolean' },
     frozen: { type: 'boolean' },
     realtime: { type: 'boolean' },
     scenario: { type: 'string' },
@@ -124,7 +125,7 @@ export async function start(args) {
     if (values.gui) {
       const grace = checkGrace(values.grace !== undefined ? Number(values.grace) : guiConfig().grace);
       lease = await acquire({
-        proj, scenario: values.scenario, grace, noSteal: !!values['no-steal'] || (setting('gui.noSteal') && !values.steal),
+        proj, scenario: values.scenario, grace, noSteal: !!values['no-steal'] || (setting('gui.noSteal') && !values.steal), takeover: !values['no-takeover'], // --no-takeover: 期限切れの貸出も奪わない（空きが無ければ GUI_BUSY）
         expectMs: values.expect ? parseDur(values.expect, '--expect') : undefined,
         waitMs: values.wait === undefined ? 0 : parseDur(values.wait, '--wait'),
       });
