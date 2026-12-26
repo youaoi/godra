@@ -246,7 +246,7 @@ export function makeKit(tag) {
     conn.on('connect', () => conn.write(`${JSON.stringify({ id: 1, cmd, args, ...extra })}\n`));
     conn.on('data', (d) => { buf += d; const i = buf.indexOf('\n'); if (i >= 0) { clearTimeout(t); conn.end(); resolve(JSON.parse(buf.slice(0, i))); } });
     conn.on('error', (e) => { clearTimeout(t); reject(e); });
-    conn.on('close', () => { clearTimeout(t); });
+    conn.on('close', () => { clearTimeout(t); reject(new Error(`${cmd} の応答が来る前に、接続が閉じられました`)); }); // 応答済みなら reject は無視される。終わりかけの supervisor に当たっても、止まらない
   });
 
   const cleanup = async () => {
