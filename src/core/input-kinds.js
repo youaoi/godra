@@ -77,6 +77,7 @@ export const SCHEMA = {
   long_press_node: { path: [nodePath, R], ...button },
   mouse_move: { ...xy },
   mouse_move_node: { path: [nodePath, R] },
+  look: { dx: [coord, R], dy: [coord, R], space: [space], ...steps },
   drag: { ...xy2, ...button, ...steps },
   drag_node: { path: [nodePath, R], path2: [nodePath, R], ...button, ...steps },
   scroll: { ...xy, ...direction },
@@ -120,7 +121,7 @@ export function normalizeEvent(e, where = 'seq') {
 // 位置引数の形: xy = "x,y"、path = ノードのパス、word = そのまま（型は SCHEMA が検証する）
 const POSITIONALS = {
   key: ['key'], action: ['action'], text: ['text*'],
-  click: ['xy'], double_click: ['xy'], long_press: ['xy'], mouse_move: ['xy'],
+  click: ['xy'], double_click: ['xy'], long_press: ['xy'], mouse_move: ['xy'], look: ['dxy'],
   click_node: ['path'], double_click_node: ['path'], long_press_node: ['path'], mouse_move_node: ['path'],
   scroll: ['xy', 'direction'], scroll_node: ['path', 'direction'],
   drag: ['xy', 'xy2'], drag_node: ['path', 'path2'],
@@ -129,7 +130,7 @@ const POSITIONALS = {
 };
 const EXAMPLES = {
   key: 'key Space', action: 'action jump', text: 'text "hello"',
-  click: 'click 120,80', double_click: 'double_click 120,80', long_press: 'long_press 120,80 --hold 1s', mouse_move: 'mouse_move 120,80',
+  click: 'click 120,80', double_click: 'double_click 120,80', long_press: 'long_press 120,80 --hold 1s', mouse_move: 'mouse_move 120,80', look: 'look 120,-30 --steps 10',
   click_node: 'click_node /root/Main/PlayButton', double_click_node: 'double_click_node /root/Main/Item', long_press_node: 'long_press_node /root/Main/Item --hold 1s', mouse_move_node: 'mouse_move_node /root/Main/Item',
   scroll: 'scroll 300,200 down --amount 3', scroll_node: 'scroll_node /root/Main/List down',
   drag: 'drag 100,100 300,200 --steps 8', drag_node: 'drag_node /root/Main/Card /root/Main/Slot',
@@ -144,7 +145,7 @@ export const OPTION_DEFS = Object.fromEntries(OPTION_KEYS.map((k) => [k, { type:
 
 function parseXY(s, kind) {
   const parts = String(s).split(',');
-  if (parts.length !== 2 || parts.some((p) => p.trim() === '')) throw usage(`${kind} は x,y で指定してください（例: ${EXAMPLES[kind]}）`);
+  if (parts.length !== 2 || parts.some((p) => p.trim() === '')) throw usage(`${kind} は ${kind === 'look' ? 'dx,dy' : 'x,y'} で指定してください（例: ${EXAMPLES[kind]}）`);
   return parts;
 }
 
@@ -158,6 +159,7 @@ export function eventFromCli(kind, rest, values) {
   const e = { kind };
   shape.forEach((p, i) => {
     if (p === 'xy') { [e.x, e.y] = parseXY(rest[i], kind); }
+    else if (p === 'dxy') { [e.dx, e.dy] = parseXY(rest[i], kind); }
     else if (p === 'xy2') { [e.x2, e.y2] = parseXY(rest[i], kind); }
     else if (p === 'text*') e.text = rest.slice(i).join(' ');
     else e[p] = rest[i];

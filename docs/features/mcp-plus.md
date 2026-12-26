@@ -213,7 +213,7 @@ godra_state { "path": "/root/Main", "depth": 3, "output": "changes" } // 前回�
 
 `godra_state` の `depth` は `path` と一緒に指定します。`path` が無いと watch グループの状態を返すので、`depth` を指定するとエラーになります（`max` は watch の件数の上限として使います）。
 
-`output` は `godra_state` `godra_find` `godra_ui` `godra_physics` `godra_audio` `godra_timers` `godra_perf` `godra_ps` で使えます。
+`output` は `godra_state` `godra_find` `godra_ui` `godra_physics` `godra_space` `godra_audio` `godra_timers` `godra_perf` `godra_ps` で使えます。
 
 切られたときは、2 つ目の text に、次のような知らせが付きます。`more` を、そのまま呼びます。
 

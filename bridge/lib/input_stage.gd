@@ -8,7 +8,7 @@ const Ev := preload("input_events.gd")
 const Point := preload("input_point.gd")
 
 const POINT_KINDS := ["click", "double_click", "long_press", "mouse_move", "scroll", "drag"]  # 末尾に _node を付けると、ノードのパスで指す
-const PLAIN_KINDS := ["key", "action", "text", "touch", "touch_down", "touch_move", "touch_up", "swipe", "pinch", "joy_button", "joy_axis"]
+const PLAIN_KINDS := ["key", "action", "text", "touch", "touch_down", "touch_move", "touch_up", "swipe", "pinch", "joy_button", "joy_axis", "look"]
 const LONG_PRESS_FRAMES := 30   # long_press の既定の長さ（60fps で 0.5 秒）
 const WHEEL_BUTTONS := {"up": MOUSE_BUTTON_WHEEL_UP, "down": MOUSE_BUTTON_WHEEL_DOWN, "left": MOUSE_BUTTON_WHEEL_LEFT, "right": MOUSE_BUTTON_WHEEL_RIGHT}
 
@@ -19,14 +19,14 @@ static func stage(b, spec: Dictionary, staged: Array, warnings: Array) -> Dictio
 	var is_node := kind.ends_with("_node")
 	var bk := kind.trim_suffix("_node") if is_node else kind
 	if not ((is_node and POINT_KINDS.has(bk)) or (not is_node and (POINT_KINDS.has(bk) or PLAIN_KINDS.has(bk)))):
-		return Ev.in_err("INPUT_UNKNOWN", "不明な入力の種類: %s" % kind, "key | action | text | click | double_click | long_press | mouse_move | drag | scroll（各 *_node あり）| touch | swipe | pinch | joy_button | joy_axis | seq")
+		return Ev.in_err("INPUT_UNKNOWN", "不明な入力の種類: %s" % kind, "key | action | text | click | double_click | long_press | mouse_move | drag | scroll（各 *_node あり）| look | touch | swipe | pinch | joy_button | joy_axis | seq")
 	var at: int = b._to_frames(spec.get("at"), 0)
 	var hold: int = b._to_frames(spec.get("hold"), LONG_PRESS_FRAMES if bk == "long_press" else 1)
 	if at < 0 or hold < 0:
 		return Ev.in_err("NO_FIXED_FPS", "ms 指定には --fixed-fps が必要です", "--realtime を付けずに start してください")
 	var base: int = b._clock + at
 	var btn := int(spec.get("button", 1))
-	var steps := maxi(1, int(spec.get("steps", 8 if bk == "pinch" else 5)))
+	var steps := maxi(1, int(spec.get("steps", 8 if bk == "pinch" else (1 if bk == "look" else 5))))
 	var index := int(spec.get("index", 0))
 	var device := int(spec.get("device", 0))
 	var pt := {}
@@ -92,6 +92,16 @@ static func stage(b, spec: Dictionary, staged: Array, warnings: Array) -> Dictio
 			staged.append(Ev.ent(t2 + hold, Ev.mb(p, btn, false), vp))
 		"mouse_move":
 			staged.append(Ev.ent(base, Ev.mm(pt["pos"]), vp))
+		"look":
+			if not Ev.is_num(spec.get("dx")) or not Ev.is_num(spec.get("dy")):
+				return Ev.in_err("BAD_ARGS", "look には dx,dy の数値が必要です")
+			var rel: Vector2 = Point.xf_vec(b, Vector2(float(spec["dx"]), float(spec["dy"])), str(spec.get("space", "viewport"))) / steps
+			for i in steps:
+				var le := Ev.ent(base + i, Ev.look(rel))
+				le["look"] = true
+				staged.append(le)
+			if DisplayServer.get_name() == "headless":
+				warnings.append("headless では Input.mouse_mode が CAPTURED になりません（Godot の制約）。キャプチャ中だけ視点を動かすゲームでは反応しないので、start --gui を使ってください")
 		"scroll":
 			var dir := str(spec.get("direction", ""))
 			if not WHEEL_BUTTONS.has(dir):

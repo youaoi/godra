@@ -22,6 +22,7 @@
 | `double_click` | `double_click 120,80` | click → 1 フレームあけて、2 回目の押下（`double_click=true`）→ 解放 | `--button`、`--hold` |
 | `long_press` | `long_press 120,80 --hold 1s` | click と同じ。既定の長さが 30f | `--hold` |
 | `mouse_move` | `mouse_move 120,80` | `MouseMotion` だけ（ホバー） | |
+| `look` | `look 120,-30 --steps 10` | 相対移動だけの `MouseMotion`（視点の操作。右と下が正）。カーソルは動かさない。[space.md](space.md) | `--steps`（既定 1。合計をフレームに分ける）、`--space` |
 | `drag` | `drag 100,100 300,200 --steps 8` | motion → 押下 → 途中の motion を 1 フレームに 1 つ（`--steps` 個、`button_mask` つき）→ 終点で解放 | `--steps`（既定 5）、`--button`、`--hold`（終点で離すまで） |
 | `scroll` | `scroll 300,200 down --amount 3` | motion → `MOUSE_BUTTON_WHEEL_*` の押下と解放（同じフレーム）、`factor` = `--amount` | 方向は `up|down|left|right`、`--amount`（既定 1。小数可） |
 | `touch` | `touch 120,80` | `ScreenTouch` 押下 → 解放 | `--index`（指の番号）、`--hold` |
@@ -40,7 +41,9 @@
 | `scroll_node` | `scroll_node /root/Main/List down --amount 2` |
 | `drag_node` | `drag_node /root/Main/Card /root/Main/Slot`（A の中心から B の中心へ） |
 
-`disabled` のボタン、`mouse_filter=IGNORE` の Control は、送ったうえで警告します。見えないノード（`NOT_VISIBLE`）、Control / Node2D でないもの（`NOT_CLICKABLE`）、無いもの（`NODE_NOT_FOUND`）はエラーです。
+`disabled` のボタン、`mouse_filter=IGNORE` の Control は、送ったうえで警告します。見えないノード（`NOT_VISIBLE`）、Control / Node2D / Node3D でないもの（`NOT_CLICKABLE`）、無いもの（`NODE_NOT_FOUND`）はエラーです。
+
+3D ノードは、範囲の中心をいまのカメラで画面に写した位置を指します。画面に無ければ `OFFSCREEN` のエラー、手前に別のコライダーがあれば警告です（[space.md](space.md)）。
 
 ## seq / MCP での項目名
 
@@ -51,6 +54,7 @@
 | `key` / `action` / `text` | `key` / `action`（`strength`） / `text` |
 | `click`・`double_click`・`long_press`・`mouse_move` | `x`, `y`, `space`, `button`（`mouse_move` は `button` なし） |
 | `*_node`（`drag_node` 以外） | `path`, `button`（`scroll_node` は `direction`, `amount`） |
+| `look` | `dx`, `dy`, `space`, `steps` |
 | `drag` | `x`, `y`, `x2`, `y2`, `space`, `button`, `steps` |
 | `drag_node` | `path`, `path2`, `button`, `steps` |
 | `scroll` | `x`, `y`, `space`, `direction`, `amount` |

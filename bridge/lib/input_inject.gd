@@ -32,7 +32,13 @@ func dispatch(q: Dictionary) -> void:
 	var key := int(q.get("vp", 0))
 	if b._journal != null:
 		b._journal.on_event(b, q)
-	if ev is InputEventMouseMotion:
+	if q.get("look", false):
+		# 視点の操作: 相対移動はそのまま使い、カーソルは動かさない（mouse_last も変えない）。まだ動かしていなければ、画面の中央
+		var lk := ev as InputEventMouseMotion
+		lk.position = mouse_last.get(key, Vector2(b.get_tree().root.size) / 2.0)
+		lk.global_position = lk.position
+		lk.button_mask = Input.get_mouse_button_mask()
+	elif ev is InputEventMouseMotion:
 		var mm := ev as InputEventMouseMotion
 		var last: Vector2 = mouse_last.get(key, mm.position)
 		mm.relative = mm.position - last

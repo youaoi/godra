@@ -396,7 +396,10 @@ func on_event(_br, q: Dictionary) -> void:
 		var n = instance_from_id(int(q["vp"]))
 		if n is Node and (n as Node).is_inside_tree():
 			vp = str((n as Node).get_path())
-	_log({"k": "e", "ev": q["ev"], "vp": vp})
+	var e := {"k": "e", "ev": q["ev"], "vp": vp}
+	if q.get("look", false):
+		e["look"] = true   # 再生でも、相対移動を位置の差で上書きしない
+	_log(e)
 
 
 func on_command(_br, cmd: String, args: Dictionary) -> void:
@@ -462,7 +465,7 @@ func _journal_dump(id, args: Dictionary) -> void:
 		var n = instance_from_id(int(q.get("vp", 0))) if int(q.get("vp", 0)) != 0 else null
 		if n is Node:
 			vp = str((n as Node).get_path())
-		pending.append(_pack({"at": q["at"], "ev": q["ev"], "vp": vp}))
+		pending.append(_pack({"at": q["at"], "ev": q["ev"], "vp": vp, "look": bool(q.get("look", false))}))
 	var meta := {
 		"v": 1, "it": _b._it, "clock": _b._clock, "fps": _b._fps, "frozen0": _frozen0, "paused": _b.get_tree().paused, "hasExec": _has_exec,
 		"seed": s_boot_seed, "seedSource": s_boot_src, "clockAt": s_boot_clock, "net": OS.get_environment("GODRA_NET") == "1", "scene": _b.get_tree().current_scene.scene_file_path if _b.get_tree().current_scene != null else "",
@@ -501,7 +504,7 @@ func _replay_tick(b) -> void:
 				if vid < 0:
 					_job["skipped"] = int(_job.get("skipped", 0)) + 1
 				else:
-					b._dispatch({"at": b._clock, "ev": Marshalls.base64_to_variant(str(e["ev"]), true), "vp": vid})
+					b._dispatch({"at": b._clock, "ev": Marshalls.base64_to_variant(str(e["ev"]), true), "vp": vid, "look": bool(e.get("look", false))})
 			"c":
 				# type_into などが積む入力は、送り出した時点のものがテープにあるので、二重に送らない
 				var n: int = b._queue.size()
@@ -519,7 +522,7 @@ func _finish_replay(b) -> void:
 		for q in _job.get("pending", []):
 			var vid := _vp_id(str(q["vp"]))
 			if vid >= 0:
-				b._queue.append({"at": int(q["at"]), "ev": Marshalls.base64_to_variant(str(q["ev"]), true), "vp": vid})
+				b._queue.append({"at": int(q["at"]), "ev": Marshalls.base64_to_variant(str(q["ev"]), true), "vp": vid, "look": bool(q.get("look", false))})
 	_finish_job(b, {"clock": b._clock, "it": b._it, "entries": int(_job["pos"]), "skipped": int(_job.get("skipped", 0)), "tree": _tree(_job)})
 
 

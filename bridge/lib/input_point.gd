@@ -4,6 +4,7 @@ extends RefCounted
 # 呼び出し: lib/input_stage.gd
 
 const Ev := preload("input_events.gd")
+const S3 := preload("space3d.gd")
 
 static func warn_outside(b, pos: Vector2, label: String, space: String, warnings: Array) -> void:
 	var wsz := Vector2(b.get_tree().root.size)
@@ -36,16 +37,23 @@ static func node_point(b, path: String, name: String, warnings: Array) -> Dictio
 	var cn: Node = b.get_node_or_null(path)
 	if cn == null:
 		return Ev.in_err("NODE_NOT_FOUND", "ノードが見つかりません: %s" % path, "godra find <pattern> で探せます")
-	if not (cn is CanvasItem):
-		return Ev.in_err("NOT_CLICKABLE", "%s は Control / Node2D ではありません（%s）" % [path, cn.get_class()], "指したい Control のパスを指定してください")
+	if not (cn is CanvasItem or cn is Node3D):
+		return Ev.in_err("NOT_CLICKABLE", "%s は Control / Node2D / Node3D ではありません（%s）" % [path, cn.get_class()], "指したいノードのパスを指定してください")
 	var root: Window = b.get_tree().root
 	var vp: Viewport = cn.get_viewport()
 	if vp != root and not (vp is SubViewport):
 		return Ev.in_err("NOT_IN_ROOT_VIEWPORT", "%s は %s の中にあります（ルートでも SubViewport でもありません）" % [path, vp.get_class() if vp != null else "ビューポート無し"], "Window の中のノードは未対応です。画面座標を調べて x,y で指してください")
-	if not (cn as CanvasItem).is_visible_in_tree():
+	if not cn.is_visible_in_tree():
 		return Ev.in_err("NOT_VISIBLE", "%s は表示されていません（自分か親が visible=false）" % path, "押せる状態になってから、もう一度")
-	var local_center := (cn as Control).size / 2.0 if cn is Control else Vector2.ZERO
-	var cpos: Vector2 = (cn as CanvasItem).get_global_transform_with_canvas() * local_center
+	var cpos: Vector2
+	if cn is Node3D:
+		var t := _point_3d(cn, path, name, warnings)
+		if t.has("err"):
+			return t
+		cpos = t["pos"]
+	else:
+		var local_center := (cn as Control).size / 2.0 if cn is Control else Vector2.ZERO
+		cpos = (cn as CanvasItem).get_global_transform_with_canvas() * local_center
 	var label := "%s %s（中心 %s,%s）" % [name, path, Ev.num(cpos.x), Ev.num(cpos.y)]
 	if cn is BaseButton and (cn as BaseButton).disabled:
 		warnings.append("%s は disabled です（押しても反応しません）" % path)
@@ -83,3 +91,21 @@ static func node_point(b, path: String, name: String, warnings: Array) -> Dictio
 	if not Rect2(Vector2.ZERO, Vector2(sv.size)).has_point(cpos):
 		warnings.append("%s は SubViewport の外にあります（位置 %s,%s、SubViewport %dx%d）" % [path, Ev.num(cpos.x), Ev.num(cpos.y), sv.size.x, sv.size.y])
 	return {"pos": cpos, "vp": sv.get_instance_id(), "label": label + "（push_input）"}
+
+
+# 3D ノード → そのノードの Viewport の座標。範囲の中心を、いまのカメラで画面に写す。
+# 画面に無いもの（背後・画面の外）は、別の場所を押してしまうので、警告ではなくエラーにする
+static func _point_3d(n: Node3D, path: String, name: String, warnings: Array) -> Dictionary:
+	var bd := S3.bounds(n)
+	var v := S3.view(n, bd)
+	if v.is_empty():
+		return Ev.in_err("NO_CAMERA_3D", "%s を写している Camera3D がありません" % path, "current な Camera3D のある画面になってから、もう一度")
+	if not v["in_view"]:
+		var where := "カメラの背後" if v["behind"] else "画面の外"
+		return Ev.in_err("OFFSCREEN", "%s の中心は%sにあります（カメラの正面から、右へ %.1f 度・上へ %.1f 度、距離 %.2f）" % [path, where, v["turn"].x, v["turn"].y, v["distance"]], "視点を向けてから、もう一度（godra input look <dx,dy>。向きは godra space %s で確かめられます）" % path)
+	var by = S3.blocker(n, bd, v)
+	if by != null:
+		warnings.append("%s の手前に %s があります（カメラからのレイが先に当たります）" % [path, by.get_path()])
+	if Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
+		warnings.append("マウスがキャプチャされています。%s の座標はゲームに使われないことが多く、カーソルの移動で視点も回ります（input look で画面の中央に合わせて、input click を中央に送ってください）" % name)
+	return {"pos": v["screen"]}

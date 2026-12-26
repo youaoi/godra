@@ -47,6 +47,7 @@ export const NOT_WRITE_PROPS = {
   godra_minimize: { path: '読むだけ（シナリオ）' },
   godra_snapshot: { path: 'ノードのパス（ファイルではない）' },
   godra_state: { path: 'ノードのパス' },
+  godra_space: { path: 'ノードのパス' },
   godra_why: { path: 'ノードのパス' },
   godra_emit: { path: 'ノードのパス' },
   godra_call: { path: 'ノードのパス' },

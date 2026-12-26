@@ -8,7 +8,7 @@ import { findProject } from './project.js';
 import { isAlive, listSessions, readSession } from './session.js';
 
 // 次の引数を値として取るオプション（位置引数を数えるときに飛ばす）
-const VALUE_FLAGS = new Set(['-s', '--session', '--profile', '--at', '--hold', '--then-step', '--timeout', '--button', '--space', '--scene', '--arg', '--node', '--within', '--type', '--index', '--frames', '--message', '--fields', '--depth', '--max', '--group', '-n', '--since', '--data', '--import', '--steps', '--device', '--amount', '-o', '-f', '--file', '--wait', '--expect', '--count', '--name', '--out', '--speed', '--project', '--preset', '--include', '--godot', '--host', '--port']);
+const VALUE_FLAGS = new Set(['-s', '--session', '--profile', '--at', '--hold', '--then-step', '--timeout', '--button', '--space', '--scene', '--arg', '--node', '--within', '--type', '--region', '--index', '--frames', '--message', '--fields', '--depth', '--max', '--group', '-n', '--since', '--data', '--import', '--steps', '--device', '--amount', '-o', '-f', '--file', '--wait', '--expect', '--count', '--name', '--out', '--speed', '--project', '--preset', '--include', '--godot', '--host', '--port']);
 
 const tryOr = (fn, other) => { try { return fn(); } catch { return other; } };
 
@@ -124,7 +124,7 @@ async function candidates(words, { commands: all, help }) {
     if (kind.startsWith('scroll') && n === 2) return ['up', 'down', 'left', 'right'];
     return [];
   }
-  if (['state', 'emit', 'call', 'type_into'].includes(cmd) && n === 0) return live(before, 'node', cur);
+  if (['state', 'space', 'emit', 'call', 'type_into'].includes(cmd) && n === 0) return live(before, 'node', cur);
   if (cmd === 'expect' && n === 0) return ['node'];
   if (cmd === 'expect' && n === 1 && pos[0] === 'node') return live(before, 'node', cur);
   if (cmd === 'egg' && n === 0) return ['serve', 'push', 'play', 'stop', 'ls', 'pair', 'scenario'];

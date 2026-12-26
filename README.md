@@ -87,7 +87,7 @@ godra stop && godra record stop                                   # → ./smoke.
 godra test tests --jobs 2 --junit out/junit.xml --retries 1       # run every scenario, CI-friendly
 ```
 
-- Input kinds: click, double click, long press, drag, scroll, touch, swipe, pinch, gamepad, and `*_node` variants — [docs/features/input-kinds.md](docs/features/input-kinds.md)
+- Input kinds: click, double click, long press, drag, `look` (relative mouse), scroll, touch, swipe, pinch, gamepad, and `*_node` variants (2D, UI and 3D nodes) — [docs/features/input-kinds.md](docs/features/input-kinds.md)
 - Operations: `wait_for`, `emit`, `call`, `type_into`, `press`, `monkey` — [docs/features/ops.md](docs/features/ops.md)
 - Assertions and image comparison: `expect`, `shot --compare` — [docs/features/expect.md](docs/features/expect.md)
 - Snapshots, `diff`, `ui`, `why` — [docs/features/snapshot.md](docs/features/snapshot.md)
@@ -101,7 +101,7 @@ godra step 60 && godra watch --log && godra signals --log
 godra perf --watch 5s
 ```
 
-`watch`, `signals`, `focus`, `scenes`, `timers` ([watch.md](docs/features/watch.md)) and `perf`, `physics`, `audio`, `userdir`, `loads` ([perf.md](docs/features/perf.md)).
+`watch`, `signals`, `focus`, `scenes`, `timers` ([watch.md](docs/features/watch.md)) and `perf`, `physics`, `audio`, `userdir`, `loads` ([perf.md](docs/features/perf.md)). For 3D games, `space` reports global positions, bounds and what the camera sees ([space.md](docs/features/space.md)).
 
 ### Screens
 

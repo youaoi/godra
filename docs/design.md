@@ -342,6 +342,12 @@ neon と Astra が使えなかったため、最終監査は Claude Fable 5.2 �
 
 **対応しないもの**: `m2` の凍結中 CPU のテストは、Linux では `ps %cpu` が起動からの平均になるため、遅い環境でゆらぐことがあります（CI は `GODRA_SKIP_GUI=1` の `test:fast`）。
 
+### 7.12 3D 対応（未リリース）
+
+- **`input look`**: `InputEventMouseMotion` の `relative` は、これまで直前の位置との差で決めていた（`input_inject.gd`）。`look` だけは待ち行列の `look: true` の印で見分けて、渡した値をそのまま送る。操作の記録（`time.gd`）にも印を残し、再生で上書きしない。
+- **`space` と `*_node` の 3D 対応**は、同じ計算（`bridge/lib/space3d.gd`）を使う。`space` の `screen` が、`click_node` の押す位置になる。画面に無い 3D ノードは、別のものを押してしまうので、警告でなくエラーにした。
+- headless の Godot は `MOUSE_MODE_CAPTURED` にならない（4.7 で確認）。詳しくは [features/space.md](features/space.md)。
+
 ### 7.11 0.5.0 の追加
 
 - デバッグ（ブレークポイント、ステップ実行、エラー時の停止、ホットリロード）: [debug.md](features/debug.md)

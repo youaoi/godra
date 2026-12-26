@@ -60,13 +60,13 @@ export const TOOLS = {
     argv: (a) => ['step', ...(a.n !== undefined ? [pos(a.n)] : []), ...(a.ms ? [f('ms', a.ms)] : []), ...(a.until ? [f('until', a.until)] : []), ...(a.maxMs ? [f('max-ms', a.maxMs)] : []), ...(a.report ?? []).map((r) => f('report', r))],
   },
   godra_input: {
-    description: '入力を送る。key / action / text、マウス（click / double_click / long_press / mouse_move / drag / scroll。各 *_node はノードのパスで中心を指す。SubViewport の中のノードも可）、タッチ（touch / swipe / pinch / touch_down・touch_move・touch_up）、ゲームパッド（joy_button / joy_axis）。座標は画面（ビューポート）座標。value は、種類ごとの引数を空白で区切って渡す',
+    description: '入力を送る。key / action / text、マウス（click / double_click / long_press / mouse_move / drag / scroll。各 *_node はノードのパスで中心を指す。SubViewport の中のノードと 3D ノードも可）、視点の操作（look: 相対マウス移動）、タッチ（touch / swipe / pinch / touch_down・touch_move・touch_up）、ゲームパッド（joy_button / joy_axis）。座標は画面（ビューポート）座標。value は、種類ごとの引数を空白で区切って渡す',
     props: {
       kind: { type: 'string', enum: KINDS },
-      value: str('種類ごとの引数。key: キー名 / action: アクション名 / text: 文字列 / click・double_click・long_press・mouse_move・touch・touch_down・touch_move・touch_up: "x,y"（画面座標。godra_state の座標と同じ） / *_node: ノードのパス（/root/Main/PlayButton） / drag・swipe: "x1,y1 x2,y2" / drag_node: "pathA pathB" / scroll: "x,y down" / scroll_node: "path down" / pinch: "cx,cy"（from と to が必要） / joy_button: "番号" / joy_axis: "軸 値（-1.0〜1.0）"'),
+      value: str('種類ごとの引数。key: キー名 / action: アクション名 / text: 文字列 / click・double_click・long_press・mouse_move・touch・touch_down・touch_move・touch_up: "x,y"（画面座標。godra_state の座標と同じ） / *_node: ノードのパス（/root/Main/PlayButton） / look: "dx,dy"（右と下が正） / drag・swipe: "x1,y1 x2,y2" / drag_node: "pathA pathB" / scroll: "x,y down" / scroll_node: "path down" / pinch: "cx,cy"（from と to が必要） / joy_button: "番号" / joy_axis: "軸 値（-1.0〜1.0）"'),
       space: { type: 'string', enum: ['viewport', 'window'], description: '座標系。viewport（既定）は画面座標、window はウィンドウのピクセル座標' },
       at: str('いつ（例 3f, 200ms）'), hold: str('押している長さ（long_press の既定は 30f）'), thenStep: amount('送ったあとに進める量（例 5f。数値はフレーム数）'),
-      button: num('マウスのボタン（1 左・2 右・3 中、既定 1）'), steps: num('drag / swipe / pinch の途中経過の数（既定 5、pinch は 8）'),
+      button: num('マウスのボタン（1 左・2 右・3 中、既定 1）'), steps: num('drag / swipe / pinch / look を何段階に分けるか（既定 5、pinch は 8、look は 1）'),
       amount: str('scroll の量（factor。既定 1）'), from: str('pinch の最初の 2 点間の距離（ピクセル）'), to: str('pinch の最後の 2 点間の距離'),
       mode: { type: 'string', enum: ['both', 'gesture', 'touches'], description: 'pinch の送り方。both（既定）は MagnifyGesture と 2 点のタッチの両方、gesture は MagnifyGesture だけ、touches は 2 点のタッチだけ' },
       angle: str('pinch の 2 点を結ぶ線の角度（度、既定 0＝水平）'), index: num('touch 系の指の番号（既定 0）'), device: num('joy_button / joy_axis のデバイス番号（既定 0）'),
@@ -77,7 +77,7 @@ export const TOOLS = {
   },
   godra_input_seq: {
     description: '複数の入力をまとめて送る（イベントの配列。ファイルは読まない）。godra_input で送れる種類は、すべて入る',
-    props: { events: { type: 'array', items: 'object', description: `各要素は { kind: ${KINDS.join('|')}, … } のオブジェクト。項目は種類ごと（key | action | text | x,y,space,button | path | x2,y2,path2,steps | direction,amount | from,to,mode,angle | index,device | axis,value）と、at, hold` }, thenStep: amount('送ったあとに進める量（例 5f。数値はフレーム数）') },
+    props: { events: { type: 'array', items: 'object', description: `各要素は { kind: ${KINDS.join('|')}, … } のオブジェクト。項目は種類ごと（key | action | text | x,y,space,button | path | dx,dy,steps（look） | x2,y2,path2,steps | direction,amount | from,to,mode,angle | index,device | axis,value）と、at, hold` }, thenStep: amount('送ったあとに進める量（例 5f。数値はフレーム数）') },
     required: ['events'],
     argv: (a) => ['input', pos('seq'), pos('-'), ...(a.thenStep ? [f('then-step', a.thenStep)] : [])],
     stdin: (a) => JSON.stringify(a.events),
@@ -121,7 +121,7 @@ export const TOOLS = {
 const bad = (text) => ({ isError: true, content: [{ type: 'text', text }] });
 
 // 出力の量を選べる tool（JSON で、大きくなりうる、見るためのもの）
-const VIEWS = new Set(['godra_state', 'godra_find', 'godra_ui', 'godra_physics', 'godra_audio', 'godra_timers', 'godra_perf', 'godra_ps']);
+const VIEWS = new Set(['godra_state', 'godra_find', 'godra_ui', 'godra_physics', 'godra_space', 'godra_audio', 'godra_timers', 'godra_perf', 'godra_ps']);
 const VIEW_PROPS = { output: { type: 'string', enum: ['full', 'summary', 'changes'], description: 'full（既定）/ summary: 件数と見本だけ / changes: 同じ引数の前回の結果との差分だけ' } };
 // 上限そのものはすべての tool に効く。引数として見せるのは、長くなりうるものだけ（一覧も文脈を使うので）
 const LONG = new Set([...VIEWS, 'godra_logs', 'godra_diff', 'godra_snapshot', 'godra_exec', 'godra_call', 'godra_run', 'godra_test', 'godra_watch', 'godra_signals', 'godra_userdir', 'godra_loads', 'godra_monkey']);
@@ -129,6 +129,7 @@ const MAX_CHARS = { maxChars: num('結果の文字数の上限（この 1 回だ
 // 切ったときに、絞り込み方も知らせる
 const HINTS = {
   godra_state: 'path・fields・depth・max で範囲を絞るか、output: "summary" を使うと、短くなります', godra_ui: 'within で範囲を絞るか、output: "summary" を使うと、短くなります',
+  godra_space: 'path・type・region・max で範囲を絞れます',
   godra_logs: 'errors: true で絞るか、since に前回の mark を渡すと、新しい行だけになります', godra_diff: 'ignore / onlyProps で絞れます', godra_snapshot: 'show は長くなります。godra_diff や godra_state の path で絞れます',
 };
 const propsOf = (name, t) => ({ ...(VIEWS.has(name) ? VIEW_PROPS : {}), ...(LONG.has(name) || t.long ? MAX_CHARS : {}), ...t.props, cwd });
