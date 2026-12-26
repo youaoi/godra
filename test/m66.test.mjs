@@ -4,6 +4,7 @@
 //  C5 QR の注意文と host の重複（大文字小文字）／S3 parsePairUri の長さと余計な要素／P1 ブランチは非同期（遅い git でイベントループを止めない）／
 //  P2 送信バッファの上限（読まない閲覧者に、積み上げない。ハード上限で切る）／M1 docs の食い違い。
 // 本物の ~/.local/state/godra は使わない（GODRA_HOME は一時フォルダ）。
+import { findGodot } from '../src/core/godot.js';
 import { test as rawTest, after } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -24,7 +25,8 @@ after(() => kit.cleanup());
 
 const skipGui = process.env.GODRA_SKIP_GUI === '1' ? 'GODRA_SKIP_GUI=1' : false;
 const STALL_PRELOAD = path.resolve('test/fixtures/viewer/stall-connect.mjs');
-const GODOT = process.env.GODRA_GODOT ?? '/Applications/Godot.app/Contents/MacOS/Godot';
+let GODOT = null; // 窓つきの C3 だけが直接起動する。見つからなければ、そのテストは落ちる前に findGodot が投げる
+const godotBin = () => (GODOT ??= findGodot());
 
 const shared = {};
 const getServe = (kind, extra = {}) => {
@@ -416,7 +418,7 @@ test('C4(2): 送信バッファ（16MiB）を超える応答は、黙って落�
   const proj = path.join(root, 'big-proj');
   fs.cpSync(path.resolve('test/fixtures/shot-inline'), proj, { recursive: true });
   execFileSync('git', ['-C', proj, 'init', '-q', '-b', 'main']);
-  const start = await godra(['start', '--godot', GODOT, '--json'], { cwd: proj, timeout: 120_000 });
+  const start = await godra(['start', '--json'], { cwd: proj, timeout: 120_000 });
   assert.equal(start.code, 0, start.err);
   const info = JSON.parse(start.out).result;
   try {
@@ -504,7 +506,7 @@ func _initialize():
 	print("RESULT:" + JSON.stringify(results))
 	quit()
 `);
-  const r = spawnSync(GODOT, ['--path', dir, '-s', 'res://run.gd'], { encoding: 'utf8', timeout: scaled(120_000), env: { ...process.env, GODRA_URL: '' } });
+  const r = spawnSync(godotBin(), ['--path', dir, '-s', 'res://run.gd'], { encoding: 'utf8', timeout: scaled(120_000), env: { ...process.env, GODRA_URL: '' } });
   const line = (r.stdout ?? '').split('\n').find((l) => l.startsWith('RESULT:'));
   assert.ok(line, `Godot の出力に RESULT が無い: ${r.stdout?.slice(-500)} ${r.stderr?.slice(-500)}`);
   const res = JSON.parse(line.slice('RESULT:'.length));

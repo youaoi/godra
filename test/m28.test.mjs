@@ -153,7 +153,8 @@ test('break: 起動の途中（_ready）でも止まり、ハング検知は誤�
   assert.equal(statusOf(), 'paused-at-breakpoint');
   assert.equal(json(['locals']).stop.location, at('ping.connect'));
   ok(['continue']);
-  assert.equal(run(`${M}return m.ticks > 0`), true);
+  // continue の直後は、最初の tick がまだ来ていないことがある（遅い runner）。条件を待つ
+  assert.equal(await until(() => run(`${M}return m.ticks > 0`) === true), true, 'continue のあと、ticks が進む');
   const e = fails(['exec', 'get_tree().current_scene.spin()'], 'HUNG', 6);
   assert.match(e.message, /spin \(res:\/\/main\.gd:/);
 });
