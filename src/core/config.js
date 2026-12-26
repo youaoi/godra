@@ -45,6 +45,8 @@ export const SETTINGS = {
   'start.timeout': { env: 'GODRA_START_TIMEOUT', type: 'duration', default: '60s', doc: 'start が ready を待つ時間（--timeout が優先）', project: true },
   'egg.lan': { env: 'GODRA_EGG_LAN', type: 'bool', default: false, doc: 'egg serve が、LAN のアドレスでも待ち受ける（--lan と同じ。LAN の接続は、トークンは送られないが、通信の内容は暗号化されない。godra.toml には書けない）' },
   'egg.legacyAuth': { env: 'GODRA_EGG_LEGACY_AUTH', type: 'string', default: '', doc: 'egg serve が、トークンを平文で送る旧方式（proto 1）を受けるか: allow（どのリスナーでも）| deny（どのリスナーでも断る）| 空（既定: 127.0.0.1 と Tailscale だけ受ける）。--legacy-auth / --no-legacy-auth が優先。godra.toml には書けない' },
+  'egg.viewer': { env: 'GODRA_EGG_VIEWER', type: 'bool', default: false, doc: 'egg serve が、閲覧者（Egg の「リモート」タブ）を受けて、ほかのセッションの一覧と画面を見せる（--viewer と同じ。閲覧者の通信は暗号化されない。godra.toml には書けない）' },
+  'egg.viewerControl': { env: 'GODRA_EGG_VIEWER_CONTROL', type: 'bool', default: false, doc: 'egg serve が、閲覧者からの入力（クリック・ドラッグ・キー）も受ける（--viewer-control と同じ。egg.viewer を含む。godra.toml には書けない）' },
   'project.trust': { env: 'GODRA_TRUST_PROJECT', type: 'bool', default: false, doc: 'godra.toml の、安全側を緩める指定（exec.disable=false / mergeOverride / data）も効かせる（godra.toml には書けない）' },
 };
 

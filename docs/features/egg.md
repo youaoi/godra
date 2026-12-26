@@ -3,7 +3,7 @@
 端末（Egg）の Godot が **Mac へ逆接続してくる**のを待ち受けるモードです。Godot は起動せず、WebSocket のサーバーだけを立てます。つながったあとは、ふつうのセッション（`godra ps` に出る、`-s` で指定できる、ctl ソケットがある）として、`state` / `exec` / `input` / `step` / `freeze` などが使えます。
 
 ```
-godra egg serve [--port 47600] [--host <addr>] [--token <T>] [--rotate-token] [--no-exec | --allow-exec] [--no-qr] [--show-uri] [--pair-file] [--no-pair-name] [--bonjour | --no-bonjour] [--lan] [--qr-host tailscale|lan|<addr>] [--json]
+godra egg serve [--port 47600] [--host <addr>] [--token <T>] [--rotate-token] [--no-exec | --allow-exec] [--no-qr] [--show-uri] [--pair-file] [--no-pair-name] [--bonjour | --no-bonjour] [--lan] [--qr-host tailscale|lan|<addr>] [--viewer | --viewer-control] [--json]
 ```
 
 前面で動きます。**Ctrl-C**、または別の端末から **`godra stop`**（プロジェクトの外で起動したときは `-s <id|名前>`）で止まります。
@@ -458,6 +458,81 @@ godra egg serve: 認証に失敗した接続がありました（相手: 100.101
 - proto 1 を、そのリスナーでは受けないために断ったときは、別の 1 行です（同じく、同じ相手につき 1 分に 1 回まで）: `godra egg serve: proto 1（トークンを平文で送る旧方式）の接続を断りました（相手: …）。Egg を更新してください（…--legacy-auth）`。ログには `auth failed: peer=… code=4401 why=legacy`。
 - proto 1 を受けたときの警告は、**起動中に 1 回だけ**です（`godra egg serve: 注意: proto 1 のブリッジ（トークンを平文で送る旧方式）の接続を受け入れました。Egg を更新すると、トークンは送られなくなります（--no-legacy-auth で拒否できます）`。ログにも 1 行）。
 - ログ（`supervisor.log`）には、同じ条件で `auth failed: peer=<アドレス> code=<コード>` を 1 行残します（トークンは残しません）。セッションのファイルには書きません。
+
+## 閲覧者（viewer）: Egg の「リモート」タブ
+
+Mac で動いている**ほかの godra セッション**（`godra start` のゲーム）を、Egg の「リモート」タブから、見て操作するための接続です。ゲーム 1 本に絞ったリモートコントロールで、Mac のデスクトップ全体を共有するものではありません。画面は静止画（約 1 秒ごとに取り直す）、入力はクリック・ドラッグ・キーだけです。
+
+**既定は無効**です。`godra egg serve` に、次のどちらかを付けたときだけ受けます。
+
+| 指定 | 受けるもの |
+|---|---|
+| `--viewer`（`GODRA_EGG_VIEWER=1`、`config.json` の `egg.viewer`） | 一覧（`sessions`）と画面（`shot`）。入力は受けません（`READ_ONLY`） |
+| `--viewer-control`（`GODRA_EGG_VIEWER_CONTROL=1`、`egg.viewerControl`。`--viewer` を含む） | 上に加えて、入力（`input`） |
+
+`godra.toml` からは、どちらも有効にできません（`egg.lan` と同じ、このマシン全体の設定です。書くと、設定の読み込みで断ります）。閲覧者の同時数は、環境変数 **`GODRA_EGG_MAX_VIEWERS`**（1〜8。既定 2。不正な値は、起動前に `USAGE`）で変えられます。
+
+起動したときに「**閲覧者の通信は暗号化されません。画面と入力が同じネットワークの人に見えうる。Tailscale 経由なら Tailscale が暗号化します**」と表示します。`--json` の結果には `viewer: { enabled, control, max }`（無効なら `{ enabled: false, control: false }`）が入ります。session.json には、有効なときだけ同じ `viewer` が入ります（無効のときは、今までと同じキーのまま）。
+
+### 接続の流れ（ブリッジとは別の接続）
+
+同じポートとトークンを使いますが、ゲームの接続（ブリッジ）とは**別扱い**です。
+
+1. サーバーが `challenge` を送ります。閲覧者を受けるときだけ、`caps` が付きます（無効のときは、今までと同じ `ev` / `v` / `nonce` だけ）。
+
+   ```json
+   { "ev": "challenge", "v": 2, "nonce": "<32 文字の hex>", "caps": ["viewer"] }
+   ```
+
+   `caps` に `viewer` が無ければ、Egg の閲覧者は何も送らずに閉じます（hello を送ると、動いているゲームの接続と置き換わるため）。
+2. 閲覧者が `role: "viewer"` の `hello` を送ります。`proof = hex(HMAC-SHA256(トークン, "godra-egg/v2 viewer|" + nonce + "|" + cnonce))`。ブリッジ用（`client|`）とラベルが違うので、片方の proof をもう片方として使い回せません。
+
+   ```json
+   { "ev": "hello", "proto": 2, "role": "viewer", "cnonce": "<32 文字の hex>", "proof": "<64 文字の hex>" }
+   ```
+3. 通れば `welcome` を返します。ラベルは `godra-egg/v2 viewer-server|`。`features` は、閲覧者の側で使える機能で、`"jpeg"` は常に入ります。
+
+   ```json
+   { "ev": "welcome", "proof": "<64 文字の hex>", "features": ["jpeg"] }
+   ```
+4. 閲覧者の数が上限なら、welcome のあとに、close コード **4409**（理由 `viewer_busy`）で閉じます（一時的。認証の失敗ではないので、失敗の回数には数えません）。
+
+閲覧者を受けない設定のとき、`role: "viewer"` の hello は、ふつうの認証の失敗（**4401**）で断ります。proto 1（トークンを平文で送る旧方式）に `role` が混じったものも断ります。
+
+ブリッジとの関係（`test/m58.test.mjs` が確かめています）:
+
+- 閲覧者の認証は `establish()` を通りません。**`ctx.bridge` を置き換えず、session.json も変えません**。閲覧者の接続中も、切れたあとも、動いているブリッジは切れません。
+- 閲覧者が `ready` や、ブリッジへの要求の `id` を付けた返事を送っても、ブリッジのものとしては扱いません（偽の返事を送り込めません）。
+- 認証前の接続の枠・失敗の回数（1 分に 10 回で拒否）・5 秒の `hello` の期限は、**ブリッジと共有**です。
+- 閲覧者にも ping を送り（周期はブリッジと同じ）、pong が返らない接続は切ります。ブリッジの ping とは別に数えます。
+
+### 要求と応答
+
+認証後は、`{"id":1,"cmd":"…","args":{…}}` に、`{"id":1,"ok":true,"result":{…}}` か `{"id":1,"ok":false,"error":{"code":"…","message":"…"}}` で答えます。受けるのは **`sessions` / `shot` / `input` の 3 つだけ**です（`exec`・`stop`・`state` や、拡張のコマンドは `UNKNOWN_CMD`）。認証後の 1 メッセージは 64KB まで（認証前の 4KB から、閲覧者の接続だけ引き上げます）。
+
+| cmd | args | result |
+|---|---|---|
+| `sessions` | なし | `{ sessions: [{ id, name, mode, status, startedAt, branch, shot, input }] }` |
+| `shot` | `session`、`maxWidth`（既定 640。64〜1920）、`format`（`"png"` 既定 / `"jpeg"`）、`quality`（既定 0.7。0.3〜0.95） | `{ format, data, width, height, view, drawn, frozen }`（`data` は base64。`view` は画像が写している範囲 `{ x, y, width, height }`） |
+| `input` | `session`、`events`（1〜32 件） | `{ queued, frozen, warnings }`（`godra input seq` と同じ） |
+
+- `sessions`: 動いている `gui` / `headless` のセッションの一覧です。**egg serve 自身（と、ほかの egg serve）は含めません**。`shot` は「画面を撮れるか（gui）」、`input` は「入力を受けられるか（`--viewer-control` が有効で、そのセッションが `ready`）」です。`branch` は、いまの git のブランチ名（git の外は `null`）。**プロジェクトの絶対パスは返しません**（ユーザー名が入るため）。読むだけで、セッションの掃除（古いものの回収）はしません。
+- `shot`: 対象セッションの `ctl.sock` に、ctl の `shot` を `{ inline: true, format, quality, maxWidth }` で送ります。`inline: true` のときは、ブリッジが画像をファイルに保存せず、応答に載せて返します（ブリッジ側の実装は、`bridge/` の持ち主の担当）。返すのは上の 7 項目だけです。同じセッションへの `shot` は **1 件ずつ**で、実行中に来たものは積まずに `BUSY` で断ります（クライアントは、直前の画像を出したまま、次の周期でやり直してください）。headless のセッションは `WRONG_MODE`。
+- `input`: `--viewer-control` が無ければ、検証より先に `READ_ONLY` で断ります。`events` は、1 つずつ `normalizeEvent`（`godra input seq` と同じ検証）を通します。許すのは **`click`・`drag`・`key` だけ**です（ほかの種類は `USAGE`）。`at` / `hold` は 600 フレーム（10 秒）まで。対象の ctl には `input` をそのまま送ります。
+- 失敗の `message` は、コードごとの**決まった文**です。対象のセッションやゲームが返した文字列（パスを含みうる）は、そのまま返しません。コードは `USAGE` / `UNKNOWN_CMD` / `READ_ONLY` / `NO_SESSION`（セッションが無い・終わった）/ `BUSY` / `TIMEOUT` / `WRONG_MODE` / `SHOT_FAILED` / `ERROR` などです。
+
+### 他のセッションへの呼び出しと上限
+
+- ほかのセッションへは、その `ctl.sock` に、つなぎっぱなしの小さなクライアント（NDJSON。`src/supervisor/viewer.js`）で呼びます。接続は、`shot` と `input` で別にして（遅い画面の取得の後ろに入力が並ばないように）、切れたら次の要求で張り直します。使われない接続は 30 秒で閉じます。
+- 上限: 1 人の閲覧者が同時に待たせられる要求は **4 件**、全閲覧者の合計は **8 件**（超えたら `BUSY`）。`shot` は 10 秒、`input` は 7 秒でタイムアウト（`TIMEOUT`。その接続は捨てます）。つなぎっぱなしの接続は 16 本まで。閲覧者への送信が 16MB 溜まっているときは、画面を渡しません（`BUSY`）。
+- **`--ttl`（無操作の自動停止）には、閲覧を数えません**。対象のセッションの supervisor は、要求に `passive: true` が付いているとき、最後の操作の時刻を更新しません。閲覧者の `sessions`（ctl は呼びません）と `shot` は `passive` で、**`input` は付けません**（操作として数え、自動停止を延ばします）。`godra ps` や `godra shot` など、ほかの CLI は、今までどおり操作に数えます。
+
+### 安全の考え方
+
+- 既定は無効で、`godra.toml` からは有効にできません。閲覧者の入力は信頼せず、種類・数・長さ・値の範囲を上で絞ります。**任意のコードを実行する経路（`exec`・`step --until` など）は、閲覧者には開けません**。
+- 閲覧者は、`--no-exec` のセッションにも `shot` / `input` できます（どちらも GDScript を実行しません）。
+- **閲覧者の通信は、認証後も `ws://` のままで、暗号化も改ざんの検出もしません**。画面と入力が、同じネットワークの人に見えうるので、Tailscale 経由（既定）か、信頼できるネットワークでだけ使ってください。
+- 閲覧者を許すと、そのトークンを知っている端末が、Mac の gui のセッションの画面を見られます（`--viewer-control` なら、操作もできます）。使わないときは付けないでください。
 
 ## 安全
 

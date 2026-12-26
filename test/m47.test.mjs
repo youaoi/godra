@@ -599,7 +599,7 @@ test('supervisor の依存の向き: 各ファイルは、自分より下の段�
   const dir = path.resolve('src/supervisor');
   const level = {
     'state.js': 0, 'lock.js': 0, 'log.js': 0, 'ext-meta.js': 0,
-    'godot-proc.js': 1, 'remote.js': 1,
+    'godot-proc.js': 1, 'remote.js': 1, 'viewer.js': 1,
     'hang.js': 2,
     'bridge-link.js': 3,
     'ctl-handlers.js': 4, 'ctl-server.js': 4, 'lifecycle.js': 4,
