@@ -67,6 +67,12 @@
 
 MCP の `godra_input` は、`kind` と `value`（種類ごとの引数を空白で区切った文字列。例: `drag` なら `"100,100 300,200"`、`joy_axis` なら `"0 -0.5"`）に、`steps` `amount` `from` `to` `mode` `angle` `index` `device` `button` `space` `at` `hold` `thenStep` を付けます。`godra_input_seq` は、上の seq と同じ配列を `events` に渡します。
 
+### 上限
+
+- `steps` は 1〜1000、`look` の `dx` `dy` は絶対値 1,000,000 以下、`text` は 10,000 文字まで（CLI は範囲外を `USAGE` で断ります。ブリッジに直接送られたときは、`steps` を 1〜1000 に丸めて警告し、`dx` `dy` と `text` が範囲外・`steps` が数値でないときは `BAD_ARGS` で返します）。
+- **1 回の `input`（`seq` なら全体）が積むイベントは、展開後で 50,000 個まで**です（`look` の `steps: 1000` を 1,000 件並べる、のような送り方を断ります）。`text` の 10,000 文字は 20,000 個になるので、それより大きい値にしてあります。超えたら CLI は `USAGE`、ブリッジは `TOO_MANY_EVENTS` です。
+- ブリッジの待ち行列（まだ送っていないイベント）も、合計 100,000 個までです。凍結したまま `step` せずに積み続けると、ここで `TOO_MANY_EVENTS` になります（`godra step` で進めると空きます）。
+
 ## pinch
 
 `pinch cx,cy --from D1 --to D2` は、中心 `(cx,cy)` の両側に 2 点（距離 D1）を置き、`--steps` 個の段階で距離を D2 まで変えます。

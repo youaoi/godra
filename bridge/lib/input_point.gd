@@ -95,7 +95,7 @@ static func node_point(b, path: String, name: String, warnings: Array) -> Dictio
 
 # 3D ノード → そのノードの Viewport の座標。範囲の中心を、いまのカメラで画面に写す。
 # 画面に無いもの（背後・画面の外）は、別の場所を押してしまうので、警告ではなくエラーにする
-static func _point_3d(n: Node3D, path: String, name: String, warnings: Array) -> Dictionary:
+static func _point_3d(n: Node3D, path: String, _name: String, warnings: Array) -> Dictionary:
 	var bd := S3.bounds(n)
 	var v := S3.view(n, bd)
 	if v.is_empty():
@@ -107,5 +107,8 @@ static func _point_3d(n: Node3D, path: String, name: String, warnings: Array) ->
 	if by != null:
 		warnings.append("%s の手前に %s があります（カメラからのレイが先に当たります）" % [path, by.get_path()])
 	if Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
-		warnings.append("マウスがキャプチャされています。%s の座標はゲームに使われないことが多く、カーソルの移動で視点も回ります（input look で画面の中央に合わせて、input click を中央に送ってください）" % name)
+		# drag_node は始点と終点の両方がここを通る。同じ警告を 2 回出さない（name に依らない文面にして、重複を除く）
+		var cap := "マウスがキャプチャされています。3D ノードの座標はゲームに使われないことが多く、カーソルの移動で視点も回ります（input look で画面の中央に合わせて、input click を中央に送ってください）"
+		if not warnings.has(cap):
+			warnings.append(cap)
 	return {"pos": v["screen"]}

@@ -32,7 +32,7 @@ func dispatch(q: Dictionary) -> void:
 	var key := int(q.get("vp", 0))
 	if b._journal != null:
 		b._journal.on_event(b, q)
-	if q.get("look", false):
+	if q.get("look", false) and ev is InputEventMouseMotion:   # look の印があっても、イベントが MouseMotion でなければ（壊れた journal の再生など）普通の送り方に回す
 		# 視点の操作: 相対移動はそのまま使い、カーソルは動かさない（mouse_last も変えない）。まだ動かしていなければ、画面の中央
 		var lk := ev as InputEventMouseMotion
 		lk.position = mouse_last.get(key, Vector2(b.get_tree().root.size) / 2.0)

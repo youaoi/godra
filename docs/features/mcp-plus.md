@@ -11,7 +11,7 @@ CLI の動きは変わりません（exec のサンドボックスは、MCP か�
 
 | 段階 | できること |
 |---|---|
-| `read` | 見るだけ。`state` `find` `ui` `why` `logs` `shot` `crop` `color` `annotate` `diff` `perf` `sessions` `limits` `crashes` など。ゲームの起動・停止・時間の操作・入力、ゲームの中にフックを置くこと、状態のファイルを書くことはできません |
+| `read` | 見るだけ。`state` `find` `ui` `why` `space` `logs` `shot` `crop` `color` `annotate` `diff` `perf` `sessions` `limits` `crashes` など。ゲームの起動・停止・時間の操作・入力、ゲームの中にフックを置くこと、状態のファイルを書くことはできません |
 | `input`（**既定**） | `read` ＋ 起動・停止、時間の操作、入力、シナリオの実行と保存。**任意コードは実行できません**（MCP から起動したゲームは `--no-exec`） |
 | `exec` | `input` ＋ 任意の GDScript（`godra_exec`、`call`、`emit`、`step` の `until` など） |
 
@@ -109,7 +109,7 @@ CLI の動きは変わりません（exec のサンドボックスは、MCP か�
 
 そこで、`exec` の権限が**無い**ときだけ、シナリオを読む `loadScenario` が、step のコマンドを許可リスト（`src/mcp/scenario-guard.js`）に照らします（MCP のサーバが、CLI を呼ぶときに `GODRA_SCENARIO_RESTRICT=1` を渡します。読むのは 1 回なので、検査したあとに、ファイルを差し替えることはできません）。
 
-- **使えるコマンド**: `start` `stop` `state` `find` `logs` `freeze` `thaw` `step` `input` `shot` `crop` `annotate` `color` `press` `type_into` `wait_for` `expect node` `marks` `ps` `ui` `why` `focus` `scenes` `timers` `perf` `physics` `audio` `watch` `signals` `loads` `userdir` `snapshot` `diff` `rng` `clock` `speed` `net` `leaks` `hang-check` `log-query` `textcheck` `label` `save` `restore` `rewind` `film` `matrix` `monkey` `bundle` `crashes` `gui` `doctor` `limits` `config` `debug` `break` `continue` `stepover` `stepin` `stepout` `locals` `profile` `coverage`（`start` / `report` / `stop`）。`debug` は `start` だけ、`profile` は `launch` / `start` / `stop` / `run` / `report` だけです。つまり、**MCP の `input` 以下で、同じ名前の tool として使えるコマンド**です。
+- **使えるコマンド**: `start` `stop` `state` `find` `logs` `freeze` `thaw` `step` `input` `shot` `crop` `annotate` `color` `press` `type_into` `wait_for` `expect node` `marks` `ps` `ui` `why` `focus` `scenes` `timers` `perf` `physics` `audio` `space` `watch` `signals` `loads` `userdir` `snapshot` `diff` `rng` `clock` `speed` `net` `leaks` `hang-check` `log-query` `textcheck` `label` `save` `restore` `rewind` `film` `matrix` `monkey` `bundle` `crashes` `gui` `doctor` `limits` `config` `debug` `break` `continue` `stepover` `stepin` `stepout` `locals` `profile` `coverage`（`start` / `report` / `stop`）。`debug` は `start` だけ、`profile` は `launch` / `start` / `stop` / `run` / `report` だけです。つまり、**MCP の `input` 以下で、同じ名前の tool として使えるコマンド**です。
 - **使えない引数**: `stop --all`、`step --until` / `--report`、`wait_for --expr`、`userdir --show-secrets`、`bundle --show-secrets` / `--include-userdata`、`crashes --show-secrets`、`start --data`（`isolated` 以外）、`--godot`（`start` と、`start` に引数を渡す `debug start` / `profile launch` / `coverage start`）。`expect` は `expect node` だけです。
 - **サブコマンドは許可リスト**です（0.2.x の修正）。`debug` / `profile` / `coverage` は、上に書いたサブコマンドだけ通します。`__` で始まる内部用のサブコマンド（`coverage __collect <フォルダ>` / `profile __collect <フォルダ>` / `debug __serve <id>` / `debug __launch <id>`）は、渡されたフォルダ・id に、そのままフォルダと JSON を作るので、どこにあっても断ります（以前は、これで場所の検査を通らずに、任意のフォルダへ書けました）。`debug start` / `profile launch` / `coverage start` は、残りの引数を `start` に渡すので、`start` と同じく `--data` は `isolated` だけです。`debug` の hub（`src/core/debug-hub.js`）は、念のため、セッションの id が 16 進 8 桁でなければ（`..` など）、何も書かずに断ります。
 - **使えないコマンド**: 上にないもの全部（`exec` `call` `emit` `reload` `hook` `plugin` `unit` `test` `flaky` `minimize` `determinism` `node` `worktree` `data` `egg` `clean` `prune` `init` `mcp` `completion`）。

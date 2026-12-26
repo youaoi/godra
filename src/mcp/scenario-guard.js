@@ -17,7 +17,7 @@ const SAFE = {
   net: NONE, leaks: NONE, 'hang-check': NONE, 'log-query': NONE, textcheck: NONE, label: NONE, save: NONE, restore: NONE, rewind: NONE,
   film: NONE, matrix: NONE, monkey: NONE, bundle: ['show-secrets', 'include-userdata'], crashes: ['show-secrets'],
   gui: NONE, doctor: NONE, limits: NONE, config: NONE, debug: NONE, break: NONE, continue: NONE, stepover: NONE, stepin: NONE, stepout: NONE, locals: NONE,
-  profile: NONE, coverage: NONE, expect: NONE,
+  profile: NONE, coverage: NONE, expect: NONE, space: NONE,
 };
 
 // サブコマンドを持つコマンドは、使ってよいサブコマンドを明示する（許可リスト）。__ で始まる内部用のサブコマンド

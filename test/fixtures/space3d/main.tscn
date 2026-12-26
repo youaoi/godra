@@ -72,6 +72,14 @@ mesh = SubResource("box")
 visible = false
 mesh = SubResource("box")
 
+; m68: スケールつきの向き（rotation_deg）の確認用。カメラの視野の外（y=40）に置く。
+; Scaled: スケール 2・X 軸まわりに 30 度 / Squashed: スケール 0.5・Y 軸まわりに 40 度
+[node name="Scaled" type="Node3D" parent="."]
+transform = Transform3D(2, 0, 0, 0, 1.7320508, -1, 0, 1, 1.7320508, 0, 40, -30)
+
+[node name="Squashed" type="Node3D" parent="."]
+transform = Transform3D(0.38302222, 0, 0.3213938, 0, 0.5, 0, -0.3213938, 0, 0.38302222, 0, 40, -31)
+
 [node name="Trigger" type="Area3D" parent="."]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 3, -10)
 
