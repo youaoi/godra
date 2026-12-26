@@ -181,6 +181,26 @@ export function pickQrHost(listeners, want) {
   return hit;
 }
 
+// ペアリング URI の host= に並べる経路（QR / --show-uri / .godraegg）の上限。Egg が読むのも、最大 4 つ
+export const MAX_PAIR_HOSTS = 4;
+const PAIR_HOST_KINDS = ['tailscale', 'lan']; // 追加の経路にするのは、端末から届く見込みのある種類だけ（loopback・全アドレス・その他は入れない）
+
+// URI の host= に並べる待ち受け（先頭が既定の接続先）。want: undefined | 'all' | 'tailscale' | 'lan' | 'loopback' | <待ち受けているアドレス>
+//  ・明示したアドレス・種類（--qr-host tailscale|lan|loopback|<addr>）は、そのアドレス 1 つだけ（利用者が 1 つに絞った意図を尊重する）
+//  ・指定なし・all は、pickQrHost の選ぶアドレスを先頭に、残りの tailscale / lan を待ち受けの順に並べる（最大 MAX_PAIR_HOSTS、同じアドレスは 1 つ）。
+//    待ち受けが 1 つなら、結果も 1 つ（従来と同じ URI）
+export function pickPairHosts(rawListeners, want) {
+  const listeners = rawListeners.map((l) => (l.kind ? l : { ...l, kind: classifyHost(l.host) })); // kind が無いものは、アドレスで決める（待ち受けの一覧は、kind つき）
+  if (want !== undefined && want !== 'all') return [pickQrHost(listeners, want)];
+  const head = pickQrHost(listeners);
+  const out = [head];
+  for (const l of listeners) {
+    if (l === head || out.some((o) => o.host === l.host) || !PAIR_HOST_KINDS.includes(l.kind)) continue;
+    out.push(l);
+  }
+  return out.slice(0, MAX_PAIR_HOSTS);
+}
+
 // egg serve が動いていないときの、egg pair --file の接続先（動いているときは、待ち受けているアドレスから pickQrHost が選ぶ）。
 // want: undefined | 'tailscale' | 'lan' | 'loopback' | <アドレス>。host（--host）があればそれ。
 // 明示した指定（--qr-host tailscale / lan）は、見つからなければ USAGE にする（黙って 127.0.0.1 に変えない。端末から届かないファイルができる）。
@@ -556,13 +576,13 @@ function tokenLines({ token, tokenSource, tokenFile, tokenSaved, rotated }) {
   return [`  トークン: （${tokenSource === 'flag' ? '--token' : '環境変数 GODRA_TOKEN'} で指定されたものを使います。保存はしません）`];
 }
 
-// extraUrls: 2 つ目以降の待ち受け（{ url, kind }）。あるときは、先頭の接続先に種類を添える
-export function bannerLines({ url, kind, extraUrls = [], token, tokenSource, tokenFile, tokenSaved = false, rotated = false, sessionId, name, notices }) {
+// extraUrls: 2 つ目以降の待ち受け（{ url, kind, host? }）。あるときは、先頭の接続先に種類を添える。qrHosts: QR / .godraegg に入る経路のアドレス（先頭が既定。複数のとき、追加の経路にも印を付ける）
+export function bannerLines({ url, kind, extraUrls = [], qrHosts = [], token, tokenSource, tokenFile, tokenSaved = false, rotated = false, sessionId, name, notices }) {
   const lines = ['godra egg serve: 待ち受けを始めました（Godot は起動しません）'];
   for (const n of notices) lines.push(`注意: ${n}`);
   lines.push(
-    `  接続先:   ${url}${extraUrls.length && kind ? `（${KIND_LABEL[kind]}。QR / .godraegg はこちら）` : ''}`,
-    ...extraUrls.map((u) => `            ${u.url}（${KIND_LABEL[u.kind]}）`),
+    `  接続先:   ${url}${extraUrls.length && kind ? `（${KIND_LABEL[kind]}。QR / .godraegg ${qrHosts.length > 1 ? 'の先頭（既定の接続先）' : 'はこちら'}）` : ''}`,
+    ...extraUrls.map((u) => `            ${u.url}（${KIND_LABEL[u.kind]}${qrHosts.length > 1 && qrHosts.includes(u.host) ? '。QR / .godraegg にも載ります' : ''}）`),
     ...tokenLines({ token, tokenSource, tokenFile, tokenSaved, rotated }),
     '  Egg に入れる内容: 接続先（GODRA_URL）とトークン（GODRA_TOKEN）。GODRA_KEEP_ALIVE=1 なら、切れても 2 秒ごとにつなぎ直します',
     `  セッション: ${sessionId} ${name}（godra ps / godra <コマンド> -s ${sessionId} / godra stop -s ${sessionId}）`,
@@ -596,24 +616,33 @@ export function pairNameWanted({ flagOff = false, env = process.env } = {}) {
 }
 
 // Egg が開くペアリング URI。host は `<アドレス>:<ポート>` 全体（IPv6 は [...] で囲む）。host・token・name は URL エンコードする。
+// 経路が複数あるときは、host= を繰り返す（hosts の順。先頭が既定の接続先。同じものは 1 つ、最大 MAX_PAIR_HOSTS。ポートは共通）。
+// hosts が無ければ、host 1 つ（従来と同じ形）。古い Egg は、先頭の host だけを読む。
 // name と id は省略可（古い Egg は無視する）。どちらも秘密ではなく、認証には使わない（Egg が同じ Mac を見分けて、表示するだけ）。
 //  ・name: Mac の名前（表示用。pairName の規則で整える。空なら付けない）
 //  ・id: Bonjour の TXT の id と同じ値（egg-id.js の、Mac ごとの固定 ID。32 文字の hex）。形が違うものは付けない
 // トークンが入るので、端末への表示と --json の 1 行の出力だけに使う（ファイル・ログ・セッションには書かない。.godraegg は別）
-export function pairUri({ host, port, token, name, id }) {
-  const addr = net.isIPv6(host) ? `[${host}]` : host;
+export function pairUri({ host, hosts, port, token, name, id }) {
+  const list = [...new Set(Array.isArray(hosts) && hosts.length ? hosts : [host])].slice(0, MAX_PAIR_HOSTS);
+  const hostParams = list.map((h) => `host=${encodeURIComponent(`${net.isIPv6(h) ? `[${h}]` : h}:${port}`)}`).join('&');
   const shown = pairName(name);
-  return `godra-egg://pair?host=${encodeURIComponent(`${addr}:${port}`)}&token=${encodeURIComponent(token)}${shown === undefined ? '' : `&name=${encodeURIComponent(shown)}`}${typeof id === 'string' && ID_FORMAT.test(id) ? `&id=${id}` : ''}`;
+  return `godra-egg://pair?${hostParams}&token=${encodeURIComponent(token)}${shown === undefined ? '' : `&name=${encodeURIComponent(shown)}`}${typeof id === 'string' && ID_FORMAT.test(id) ? `&id=${id}` : ''}`;
 }
 
-// QR に入りきらないときの、段階的な URI（name を外す → id も外す。同じなら省く）。pairingLines の qrFallbacks に渡す
-export function pairQrFallbacks({ host, port, token, name, id }) {
-  const full = pairUri({ host, port, token, name, id });
+// QR に入りきらないときの、段階的な URI。外す順は、name → id → 追加の経路（後ろから 1 つずつ）。先頭の host と token は外さない。
+// 同じになる段階は省く。pairingLines の qrFallbacks に渡す（{ uri, note } の配列。--show-uri と .godraegg は、いつも完全な形）
+export function pairQrFallbacks({ host, hosts, port, token, name, id }) {
+  const list = [...new Set(Array.isArray(hosts) && hosts.length ? hosts : [host])].slice(0, MAX_PAIR_HOSTS);
+  const full = pairUri({ hosts: list, port, token, name, id });
   const steps = [];
-  const noName = pairUri({ host, port, token, id });
-  if (noName !== full) steps.push({ uri: noName, note: 'QR に入りきらないので、Mac の名前（name）を QR に載せませんでした（--show-uri の URI と .godraegg には載ります）' });
-  const bare = pairUri({ host, port, token });
-  if (bare !== noName) steps.push({ uri: bare, note: 'QR に入りきらないので、Mac の名前（name）と ID（id）を QR に載せませんでした（--show-uri の URI と .godraegg には載ります）' });
+  let prev = full;
+  const add = (uri, note) => { if (uri !== prev) { steps.push({ uri, note }); prev = uri; } };
+  add(pairUri({ hosts: list, port, token, id }), 'QR に入りきらないので、Mac の名前（name）を QR に載せませんでした（--show-uri の URI と .godraegg には載ります）');
+  add(pairUri({ hosts: list, port, token }), 'QR に入りきらないので、Mac の名前（name）と ID（id）を QR に載せませんでした（--show-uri の URI と .godraegg には載ります）');
+  const dropped = [...(pairName(name) === undefined ? [] : ['Mac の名前（name）']), ...(typeof id === 'string' && ID_FORMAT.test(id) ? ['ID（id）'] : [])];
+  for (let k = list.length - 1; k >= 1; k--) {
+    add(pairUri({ hosts: list.slice(0, k), port, token }), `QR に入りきらないので、${[...dropped, `追加の経路（host）${list.length - k} 個`].join('・')}を QR に載せませんでした（--show-uri の URI と .godraegg には全部載ります）`);
+  }
   return steps;
 }
 

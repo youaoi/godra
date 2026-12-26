@@ -5,10 +5,14 @@
 //  ・画面・--json・ログには、パスだけを出す（中身は出さない）
 import fs from 'node:fs';
 import os from 'node:os';
+import net from 'node:net';
 import path from 'node:path';
 import { EXIT, GodraError } from './errors.js';
 import { SAVED_FORMAT, tokenPath } from './egg-token.js';
 import { writeAtomic, writeFileExclusive } from './fsutil.js';
+import { MAX_PAIR_HOSTS, pairName } from './egg-serve.js';
+import { ID_FORMAT } from './egg-id.js';
+import { isNumericAlias } from './netaddr.js';
 
 export const EXTENSION = '.godraegg';
 export const FILE_NAME = `godra-egg${EXTENSION}`;
@@ -90,4 +94,43 @@ export function readSavedToken(file = tokenPath()) {
   const token = fs.readFileSync(file, 'utf8').trim();
   if (!SAVED_FORMAT.test(token)) throw fail('形が違います。egg serve が作り直します');
   return token;
+}
+
+// `<アドレス>:<ポート>`（IPv6 は [...]）→ { host, port }。読めなければ null（ホスト名か IP アドレス、1〜65535 のポートだけ。0 や 127.1 のような数字だけの書き方は読めないものとして扱う）
+function parseHostPort(text) {
+  const m = /^(?:\[([^\]]+)\]|([^:[\]]+)):(\d{1,5})$/.exec(String(text));
+  if (!m) return null;
+  const port = Number(m[3]);
+  if (!(port >= 1 && port <= 65_535)) return null;
+  if (m[1] !== undefined) return net.isIPv6(m[1]) ? { host: m[1], port } : null;
+  const host = m[2];
+  if (!(net.isIP(host) || /^[A-Za-z0-9]([A-Za-z0-9.-]{0,251}[A-Za-z0-9])?$/.test(host)) || isNumericAlias(host)) return null;
+  return { host, port };
+}
+
+// ペアリング URI（QR / .godraegg の中身）を読む。戻り値: { hosts: [{ host, port }…], token, name?, id? }
+//  ・host= は繰り返せる（searchParams.getAll）。先頭が既定の接続先で、先頭が読めなければ、全体を拒否する（PAIR_URI_INVALID）。
+//    2 つ目以降は、読めないもの・同じもの（大文字小文字を区別しない）を飛ばし、全部で MAX_PAIR_HOSTS（4）つまで
+//  ・token が無い・空なら拒否。name は pairName の規則で整え、id は形（32 文字の hex）が合うものだけ
+export function parsePairUri(text) {
+  const bad = (why) => new GodraError('PAIR_URI_INVALID', `ペアリングの URI が読めません（${why}）`, { exit: EXIT.USAGE });
+  let u;
+  try { u = new URL(String(text).trim()); } catch { throw bad('URL の形ではありません'); }
+  if (u.protocol !== 'godra-egg:' || u.hostname.toLowerCase() !== 'pair') throw bad('godra-egg://pair?… の形ではありません');
+  const raw = u.searchParams.getAll('host');
+  if (raw.length === 0) throw bad('host がありません');
+  const first = parseHostPort(raw[0]);
+  if (!first) throw bad('先頭の host が読めません');
+  const hosts = [first];
+  const key = (h) => `${h.host.toLowerCase()}:${h.port}`;
+  for (const r of raw.slice(1)) {
+    if (hosts.length >= MAX_PAIR_HOSTS) break;
+    const h = parseHostPort(r);
+    if (h && !hosts.some((x) => key(x) === key(h))) hosts.push(h);
+  }
+  const token = u.searchParams.get('token');
+  if (!token) throw bad('token がありません');
+  const name = pairName(u.searchParams.get('name'));
+  const id = u.searchParams.get('id');
+  return { hosts, token, ...(name === undefined ? {} : { name }), ...(id !== null && ID_FORMAT.test(id) ? { id } : {}) };
 }
