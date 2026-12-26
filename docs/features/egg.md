@@ -3,7 +3,7 @@
 端末（Egg）の Godot が **Mac へ逆接続してくる**のを待ち受けるモードです。Godot は起動せず、WebSocket のサーバーだけを立てます。つながったあとは、ふつうのセッション（`godra ps` に出る、`-s` で指定できる、ctl ソケットがある）として、`state` / `exec` / `input` / `step` / `freeze` などが使えます。
 
 ```
-godra egg serve [--port 47600] [--host <addr>] [--token <T>] [--rotate-token] [--no-exec | --allow-exec] [--no-qr] [--show-uri] [--pair-file] [--no-pair-name] [--bonjour | --no-bonjour] [--lan] [--qr-host tailscale|lan|<addr>] [--viewer | --viewer-control] [--json]
+godra egg serve [--port 47600] [--host <addr>] [--token <T>] [--rotate-token] [--no-exec | --allow-exec] [--no-qr] [--show-uri] [--pair-file] [--no-pair-name] [--bonjour | --no-bonjour] [--lan] [--qr-host tailscale|lan|<addr>|all] [--viewer | --viewer-control] [--json]
 ```
 
 前面で動きます。**Ctrl-C**、または別の端末から **`godra stop`**（プロジェクトの外で起動したときは `-s <id|名前>`）で止まります。
@@ -67,7 +67,7 @@ godra-egg://pair?host=100.101.102.103%3A47600&token=<トークン>&name=<Mac の
 - `--no-pair-name`（または環境変数 `GODRA_EGG_PAIR_NAME=0`）で、**`name` だけ**を外します（既定は載せる）。`id` はランダムな値で、ホスト名のような個人の情報を含まないので、外しません。環境変数は `0` / `1`（`false` / `true`、`off` / `on` も可）。**フラグが優先**です。読めない値は、起動前に `USAGE`。`godra.toml` からは変えられません。`egg pair --file` にも同じフラグと環境変数が効きます。
 - **`--no-bonjour` とは独立**です。Bonjour の広告をしなくても、URI を作る（QR / `--show-uri` / `--json` / `.godraegg` を使う）ときは `name` を載せます。URI は、利用者がそれらを使ったときだけ作られ、画面・`--json`・ファイルのほかには出ません。名前（ホスト名）を URI に載せたくないときは、`--no-pair-name` を付けてください。
 - `name` / `id` を載せる場所は、すべて同じです（`src/core/egg-serve.js` の `pairUri` の 1 か所）: QR、`--show-uri`、`--json` の `result.pairUri`、`.godraegg`。
-- **QR だけ、入りきらないときに外します**: QR の容量は 213 バイトまでなので、長い名前（日本語は 1 文字が約 9 文字に膨らみます）やトークンで入りきらないときは、`name`、それでも入らなければ `id` の順に外した URI で QR を描き、「Mac の名前（name）を QR に載せませんでした」と 1 行出します。`--show-uri` の URI と `.godraegg` は、容量の上限がないので、完全な形のままです。
+- **QR だけ、入りきらないときに外します**: QR の容量は 213 バイトまでなので、長い名前（日本語は 1 文字が約 9 文字に膨らみます）やトークンで入りきらないときは、`name` → `id` → 追加の `host`（後ろから 1 つずつ）の順に外した URI で、入る最初のものを描き、外したもの（例:「Mac の名前（name）を QR に載せませんでした」。`--no-pair-name` で `name` が無いときは、`name` とは書きません）を 1 行出します。`--show-uri` の URI と `.godraegg` は、容量の上限がないので、完全な形のままです。
 
 アドレスは、起動時に表示する待ち受けアドレスと同じです（`--host` が `0.0.0.0` / `::` のままだと、端末から届くアドレスではないので、注意を出します）。
 
@@ -538,17 +538,17 @@ Mac で動いている**ほかの godra セッション**（`godra start` のゲ
 |---|---|---|
 | `sessions` | なし | `{ sessions: [{ id, name, mode, status, startedAt, branch, shot, input }] }` |
 | `shot` | `session`、`maxWidth`（既定 640。64〜1920）、`format`（`"png"` 既定 / `"jpeg"`）、`quality`（既定 0.7。0.3〜0.95） | `{ format, data, width, height, view, drawn, frozen }`（`data` は base64。`view` は画像が写している範囲 `{ x, y, width, height }`（入力の座標）。`drawn` は描画の通し番号で、増えていれば画面が新しくなっている。`frozen` は凍結中か） |
-| `input` | `session`、`events`（1〜32 件） | `{ queued, frozen, warnings }`（`godra input seq` と同じ） |
+| `input` | `session`、`events`（1〜32 件） | `{ queued, frozen, span?, warnings }`（`queued` は積んだイベントの数、`span` は最後のイベントまでのフレーム数（あれば）。`godra input seq` と同じ。`warnings` は下記の固定の文） |
 
-- `sessions`: 動いている `gui` / `headless` のセッションの一覧です。**egg serve 自身（と、ほかの egg serve）は含めません**。`shot` は「画面を撮れるか（gui）」、`input` は「入力を受けられるか（`--viewer-control` が有効で、そのセッションが `ready`）」です。`branch` は、いまの git のブランチ名（git の外は `null`）。**プロジェクトの絶対パスは返しません**（ユーザー名が入るため）。読むだけで、セッションの掃除（古いものの回収）はしません。
-- `shot`: 対象セッションの `ctl.sock` に、ctl の `shot` を `{ inline: true, format, quality, maxWidth }` で送ります。`inline: true` のときは、ブリッジが画像をファイルに保存せず、応答に載せて返します（ブリッジ側の実装は、`bridge/` の持ち主の担当）。返すのは上の 7 項目だけです。同じセッションへの `shot` は **1 件ずつ**で、実行中に来たものは積まずに `BUSY` で断ります（クライアントは、直前の画像を出したまま、次の周期でやり直してください）。headless のセッションは `WRONG_MODE`。
-- `input`: `--viewer-control` が無ければ、検証より先に `READ_ONLY` で断ります。`events` は、1 つずつ `normalizeEvent`（`godra input seq` と同じ検証）を通します。許すのは **`click`・`drag`・`key` だけ**です（ほかの種類は `USAGE`）。`at` / `hold` は 600 フレーム（10 秒）まで。対象の ctl には `input` をそのまま送ります。
-- 失敗の `message` は、コードごとの**決まった文**です。対象のセッションやゲームが返した文字列（パスを含みうる）は、そのまま返しません。コードは `USAGE` / `UNKNOWN_CMD` / `READ_ONLY` / `NO_SESSION`（セッションが無い・終わった）/ `BUSY` / `TIMEOUT` / `WRONG_MODE` / `SHOT_FAILED` / `ERROR` などです。
+- `sessions`: 動いている `gui` / `headless` のセッションの一覧です。**egg serve 自身（と、ほかの egg serve）は含めません**。`shot` は「画面を撮れるか（gui）」、`input` は「入力を受けられるか（`--viewer-control` が有効で、そのセッションが `ready`）」です。`branch` は、いまの git のブランチ名（git の外・detached HEAD・取れていないときは `null`）。ブランチは `git symbolic-ref` を**非同期**で呼んで取り（2 秒でタイムアウト、同じプロジェクトの呼び出しは重ねず、結果は 10 秒キャッシュ）、イベントループを止めません。初めて取るものは最大 500ms だけ待ち、間に合わなかった分は `null` で返して、次の要求で入ります。**プロジェクトの絶対パスは返しません**（ユーザー名が入るため）。読むだけで、セッションの掃除（古いものの回収）はしません。
+- `shot`: 対象セッションの `ctl.sock` に、ctl の `shot` を `{ inline: true, format, quality, maxWidth }` で送ります。`inline: true` のときは、ブリッジが画像をファイルに保存せず、応答に載せて返します。返すのは上の 7 項目だけです。同じセッションへの `shot` は **1 件ずつ**で、実行中に来たものは積まずに `BUSY` で断ります。1 人の閲覧者が同時に待たせられる `shot` も **1 件**です（送信バッファに画像を積み上げないため）。クライアントは、直前の画像を出したまま、次の周期でやり直してください。headless のセッションは `WRONG_MODE`。
+- `input`: `--viewer-control` が無ければ、検証より先に `READ_ONLY` で断ります。`events` は、1 つずつ `normalizeEvent`（`godra input seq` と同じ検証）を通します。許すのは **`click`・`drag`・`key` だけ**です（ほかの種類は `USAGE`）。`at` / `hold` は 600 フレーム（10 秒）まで、`drag` の `steps` は **60** まで、**`at` + `steps` + `hold` の合計も 600 フレームまで**（押しっぱなしにさせません。時間は 60fps のフレームに直します）。1 回の `input` が展開されたあとのイベントの数（`click` / `key` は 4 個、`drag` は `steps + 3` 個と数えます）は、合計 **256 個まで**です（超えたら `USAGE`）。対象の ctl には `input` をそのまま送ります。`warnings` は、対象のブリッジが返した文字列をそのまま返さず、既知の型（座標がウィンドウの外にある）だけ固定の文（「座標がウィンドウの外です」）に、それ以外は固定の 1 文（「入力に注意があります…」）にして、重複を 1 つにまとめます（最大 8 つ）。ノードのパス・座標・ウィンドウの大きさは返しません。
+- 失敗の `message` は、コードごとの**決まった文**です。対象のセッションやゲームが返した文字列（パスを含みうる）は、そのまま返しません。コードは `USAGE` / `UNKNOWN_CMD` / `READ_ONLY` / `NO_SESSION`（セッションが無い・終わった）/ `BUSY` / `TIMEOUT` / `WRONG_MODE` / `SHOT_FAILED`（画像を作れなかった）/ `TOO_LARGE`（画像が大きすぎる。`maxWidth` を下げるか `format` を `jpeg` に）/ `ERROR` などです。
 
 ### 他のセッションへの呼び出しと上限
 
 - ほかのセッションへは、その `ctl.sock` に、つなぎっぱなしの小さなクライアント（NDJSON。`src/supervisor/viewer.js`）で呼びます。接続は、`shot` と `input` で別にして（遅い画面の取得の後ろに入力が並ばないように）、切れたら次の要求で張り直します。使われない接続は 30 秒で閉じます。
-- 上限: 1 人の閲覧者が同時に待たせられる要求は **4 件**、全閲覧者の合計は **8 件**（超えたら `BUSY`）。`shot` は 10 秒、`input` は 7 秒でタイムアウト（`TIMEOUT`。その接続は捨てます）。つなぎっぱなしの接続は 16 本まで。閲覧者への送信が 16MB 溜まっているときは、画面を渡しません（`BUSY`）。
+- 上限: 1 人の閲覧者が同時に待たせられる要求は **4 件**、全閲覧者の合計は **8 件**（超えたら `BUSY`）。`shot` は 10 秒、`input` は 7 秒でタイムアウト（`TIMEOUT`。その接続は捨てます）。つなぎっぱなしの接続は 16 本までで、枠が埋まっていても、使っていない（応答待ちでない）最も古い接続を閉じて空けます（全部が使用中のときだけ `BUSY`）。接続の確立から応答までを合わせて、この時間で `TIMEOUT` にします。閲覧者への送信が 16MiB 溜まっているあいだは、新しい要求を（`sessions` も `input` も）`BUSY` で断ります。読まないまま 32MiB を超えて溜めた閲覧者は、接続を切ります。
 - **`--ttl`（無操作の自動停止）には、閲覧を数えません**。対象のセッションの supervisor は、要求に `passive: true` が付いているとき、最後の操作の時刻を更新しません。閲覧者の `sessions`（ctl は呼びません）と `shot` は `passive` で、**`input` は付けません**（操作として数え、自動停止を延ばします）。`godra ps` や `godra shot` など、ほかの CLI は、今までどおり操作に数えます。
 
 ### 安全の考え方
@@ -680,7 +680,7 @@ QR の代わりに、ペアリング情報を**ファイルで端末に送る**�
 
 ```
 godra egg serve --pair-file     # 待ち受けと同時に作る。止める（Ctrl-C / godra stop / SIGTERM）と消える
-godra egg pair --file [--out <フォルダ>] [--force] [--host <addr> | --qr-host tailscale|lan|<addr>] [--port N]   # 保存済みのトークンで、ファイルだけ作る
+godra egg pair --file [--out <フォルダ>] [--force] [--host <addr> | --qr-host tailscale|lan|<addr>|all] [--port N] [--no-pair-name]   # 保存済みのトークンで、ファイルだけ作る
 ```
 
 - どちらも、`0700` の一時フォルダ（`mkdtemp`）の中に `0600` で作ります。**画面と `--json` には、パスだけを出します**（中身もトークンも出しません。ログにも残しません）。`egg serve --json` の結果には `pairFile`（パス）が入ります。

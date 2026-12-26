@@ -114,9 +114,12 @@ function parseHostPort(text) {
 //  ・token が無い・空なら拒否。name は pairName の規則で整え、id は形（32 文字の hex）が合うものだけ
 export function parsePairUri(text) {
   const bad = (why) => new GodraError('PAIR_URI_INVALID', `ペアリングの URI が読めません（${why}）`, { exit: EXIT.USAGE });
+  const trimmed = String(text).trim();
+  if (Buffer.byteLength(trimmed, 'utf8') > MAX_BYTES) throw bad(`長すぎます（${MAX_BYTES} バイトまで）`); // .godraegg の決まりと同じ。長い入力を、走査しない
   let u;
-  try { u = new URL(String(text).trim()); } catch { throw bad('URL の形ではありません'); }
+  try { u = new URL(trimmed); } catch { throw bad('URL の形ではありません'); }
   if (u.protocol !== 'godra-egg:' || u.hostname.toLowerCase() !== 'pair') throw bad('godra-egg://pair?… の形ではありません');
+  if (u.username !== '' || u.password !== '' || u.port !== '' || u.pathname !== '' || u.hash !== '') throw bad('godra-egg://pair?… の形ではありません（ユーザー・ポート・パス・フラグメントは付けられません）');
   const raw = u.searchParams.getAll('host');
   if (raw.length === 0) throw bad('host がありません');
   const first = parseHostPort(raw[0]);

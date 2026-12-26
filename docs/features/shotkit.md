@@ -48,7 +48,7 @@ godra store store.scenario.json --locales ja,en --sizes 1290x2796 -o store/
 | `format` | `"png"`（既定）か `"jpeg"`（`"jpg"` も可）。それ以外は `BAD_ARGS`。`inline` でなくても `"jpeg"` なら、JPEG で `path` に保存します（応答は今までと同じ `{path, width, height}`） |
 | `quality` | JPEG の品質。0.3〜0.95 に丸めます（既定 0.7。数でないときも既定）。PNG では使いません |
 | `maxWidth` | 画面が大きければ、この幅に縮めます（縦横比は保ちます。拡大はしません）。inline では bilinear で縮め、上限は 1920（指定なしも 1920）。保存する形（inline でない）は、今までどおり Lanczos |
-| `node` | 指定した Control の範囲だけを撮ります（`godra shot --node` と同じ） |
+| `node` | 指定した Control の範囲だけを撮ります（`godra shot --node` と同じ）。文字列のときだけ使います（`null` などは、指定なし） |
 
 結果（inline）:
 
@@ -61,6 +61,8 @@ godra store store.scenario.json --locales ja,en --sizes 1290x2796 -o store/
 - `drawn`: 撮った時点の `Engine.get_frames_drawn()`。撮るたびに増えるので、画面が新しくなったか、同じ画面を撮り直していないかの目安になります。
 - `frozen`: ゲームの時間が止まっているか（`godra freeze` 中は `true`）。凍結中も描画は続くので、`drawn` は増えます。
 - 大きさの上限: 画像のバイト数が 9 MiB を超えるとき（大きい縦長の窓の PNG など）は、`TOO_LARGE` で断ります（`maxWidth` を小さくするか、`format: "jpeg"` にします）。ブリッジ⇔supervisor の ws は 1 通 16 MiB までです。1920×1080 のノイズ（圧縮されにくい最悪の画面）でも、PNG が約 6 MB（base64 で約 8 MB）で収まります。
+- ブリッジの応答は、どのコマンドでも、送信バッファ（16 MiB）までです。超える応答（巨大な `exec` の結果など）は、黙って落として呼び出し側を待たせず、`TOO_LARGE` の小さなエラー（応答が大きすぎて送れません）で返します。
+- 画面の画像を取れないとき（窓が最小化されている・大きさが 0 などで、ビューポートの画像が `null` か空）は、応答が返らなくならないよう、`ENCODE_FAILED` で返します。保存する形（inline でない）で `path` が文字列でないときは `BAD_ARGS` です。
 - 失敗の応答（`NODE_NOT_FOUND` など）に、プロジェクトや状態フォルダの絶対パスは入れません。headless のセッションは、今までと同じ `WRONG_MODE`（exit 4）です。Egg への接続（`egg serve` 自身）の `shot` は、まだ使えません。
 
 ## film / demo

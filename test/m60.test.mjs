@@ -209,6 +209,12 @@ test('inline: JPEG と PNG の中身・大きさ・view（縮小しても変わ�
     const text = `${e.message} ${e.hint ?? ''}`;
     assert.ok(!text.includes(root) && !text.includes(g.dir) && !text.includes(state), `絶対パスが入っています: ${text}`);
   }
+  // node / path が null（文字列でない）: 指定なしとして扱う（str(null) の "<null>" というパスを探したり、"<null>" というファイルに保存したりしない）
+  const nullNode = await g.shot({ inline: true, node: null, maxWidth: 100 });
+  assert.deepEqual([nullNode.width, nullNode.view], [100, { x: 0, y: 0, width: 640, height: 480 }], 'node: null は全画面');
+  const nullPath = await failure(g.shot({ path: null }));
+  assert.equal(nullPath.code, 'BAD_ARGS', 'path が文字列でない保存は、BAD_ARGS');
+  assert.ok(!fs.existsSync(path.join(g.dir, '<null>')) && !fs.existsSync('<null>'), '"<null>" というファイルを作らない');
   const ok = await g.shot({ inline: true, maxWidth: 100, path: leak });
   assert.equal(ok.format, 'png');
   assert.ok(!fs.existsSync(leak), 'inline のときは、path があっても保存しない');
