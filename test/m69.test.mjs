@@ -832,7 +832,11 @@ test('V-7: projects は短い間（既定 300 ms）キャッシュする（登�
   const r = await h.ask('run', { project: reg.name });
   assert.equal(r.ok, false);
   assert.equal(r.error.code, 'START_FAILED');
-  assert.deepEqual((await h.ask('sessions')).result.sessions.map((x) => x.id).sort(), ['abcd1234', reg2.id].sort(), 'run のあとの sessions は、古い一覧を返さない');
+  // 失敗した起動の子（supervisor）の後始末は、run の応答より少し遅れることがある（遅い runner）。消えるまで待つ（古いキャッシュなら、待っても変わらないので、落ちる）
+  const ids = async () => (await h.ask('sessions')).result.sessions.map((x) => x.id).sort();
+  const wantIds = ['abcd1234', reg2.id].sort();
+  for (let i = 0; i < 100 && JSON.stringify(await ids()) !== JSON.stringify(wantIds); i++) await sleep(100);
+  assert.deepEqual(await ids(), wantIds, 'run のあとの sessions は、古い一覧を返さない');
   assert.deepEqual((await h.ask('projects')).result.projects.map((x) => x.running), [false, true], 'run のあとの projects も');
   for (const id of ['abcd1234', reg2.id]) fs.rmSync(path.join(state, 'sessions', id), { recursive: true, force: true });
   h.viewers.close();
