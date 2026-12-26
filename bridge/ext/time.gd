@@ -561,6 +561,9 @@ func _trace_tick(b, completed: bool) -> void:
 			var e: Dictionary = b._stage(spec, staged, warnings)
 			if e.has("err"):
 				return _finish_job(b, {"error": e["err"]})
+			var cap: Dictionary = b._check_capacity(staged) # 1 件ごとに数える（queue_input と同じ上限。巨大な配列を作り切らない）
+			if cap.has("err"):
+				return _finish_job(b, {"error": cap["err"]})
 		b._queue.append_array(staged)
 		_job["c0"] = b._clock
 		_job["warnings"] = warnings

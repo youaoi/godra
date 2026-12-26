@@ -3,6 +3,8 @@
 // 受けるコマンドは sessions / shot / input / projects / run の 5 つだけ（exec・stop・拡張のコマンドは通さない）。ほかのセッションへは、そのセッションの ctl.sock を、つなぎっぱなしの小さなクライアントで呼ぶ。
 // projects / run は、Mac 側で事前に登録した（godra egg serve --viewer-control --viewer-run <名前>=<パス>）プロジェクトだけを、登録した名前で起動する。閲覧者から渡せるのは名前だけ（パス・引数・シーン・フラグは渡せない）。
 // 閲覧者に返すのは、決まった形の値と決まった文だけ（プロジェクトの絶対パスや、内部のエラー文字列は、そのまま返さない。登録したパスも返さない）。
+// run の安全: 起動の直前に、登録したフォルダ（realpath・dev/ino・project.godot）を再確認する。子の godra start は GODRA_START_PIN で cwd だけを見る。子の GODRA_* は許可リスト。
+// 起動の期限切れ・close で、その run が始めた途中のセッションは止める（abortStart）。起動の間隔はサーバー全体（完了から数える）で、START_FAILED が続くと伸びる。
 // 依存: log.js（と core/）。上へは何も呼ばない。
 // 状態の持ち主: ctx.viewers（bridge-link.js の attachBridge が、createViewers で作る）。閲覧者の接続の集合・ctl の接続・shot の実行中の印・登録した名前→パスの表・起動中の godra start の子は、ここの中だけ。
 import fs from 'node:fs';
@@ -10,10 +12,14 @@ import net from 'node:net';
 import { execFile } from 'node:child_process';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { projectId, stateDir, socketPath } from '../core/paths.js';
-import { isAlive, readSession } from '../core/session.js';
+import { projectId, sessionDir, stateDir, socketPath } from '../core/paths.js';
+import { isActive, isAlive, readSession, reapStale } from '../core/session.js';
+import { release as releaseLease } from '../core/gui.js';
+import { PIN_ENV } from '../core/project.js';
+import { sleepSync } from '../core/time.js';
+import { startTimeOf } from '../core/godot.js';
 import { normalizeEvent } from '../core/input-kinds.js';
-import { CLOSE_VIEWER_BUSY, closeWith, raisePayloadLimit, viewerWelcomeMessage } from '../core/egg-serve.js';
+import { CLOSE_VIEWER_BUSY, VIEWER_RUN_ENV_NEVER, closeWith, raisePayloadLimit, viewerWelcomeMessage } from '../core/egg-serve.js';
 import { appendSupervisorLog } from './log.js';
 
 export const FEATURES = ['jpeg']; // 閲覧者の側で使える機能（映像 video.* は、あとで足される）。jpeg は常に入る。登録したプロジェクトがあれば projects、さらに --viewer-control なら run が足される（featuresOf）
@@ -34,17 +40,41 @@ export const MAX_LINKS = 16; // つなぎっぱなしの ctl の接続の数の�
 export const SHOT_TIMEOUT_MS = 10_000;
 export const INPUT_TIMEOUT_MS = 7000;
 export const RUN_TIMEOUT_MS = 60_000; // run の期限（godra start が準備完了になるまで）。超えたら START_FAILED
-export const RUN_MIN_INTERVAL_MS = 2000; // 同じ閲覧者の run の間隔（連打を BUSY で断る）
+export const RUN_MIN_INTERVAL_MS = 2000; // run の間隔の既定（GODRA_EGG_VIEWER_RUN_INTERVAL_MS で変えられる）。接続ごと（直前の run の完了から）と、サーバー全体（直前の起動の完了から）の両方に効く
+export const RUN_BACKOFF_MAX_MS = 30_000; // 起動の失敗（START_FAILED）が続いたときの間隔の上限（間隔 × 2 の累乗で延びる。成功で戻る）
 export const DEFAULT_MAX_RUN = 2; // viewer から起動したセッションの同時数の既定（GODRA_EGG_VIEWER_MAX_RUN。egg.js が検証して渡す）
-const START_ARGS = Object.freeze(['start', '--gui', '--realtime', '--no-exec', '--json', '--timeout', '45s']); // 起動の引数は固定（閲覧者の値は 1 つも入れない）。--timeout は RUN_TIMEOUT_MS より短くして、godra start 自身が先に失敗を返せるようにする
+// 起動の引数は固定（閲覧者の値は 1 つも入れない。登録名の --name だけが、末尾に足される）。
+//  --no-takeover: ほかの GUI セッション（登録外を含む）の貸出を、期限切れでも奪わない（空きが無ければ START_FAILED）
+//  --wait 0s: 枠（同時数・GUI）が空くのを待たない（待つと、期限を過ぎた godra start の裏で、起動が続いてしまう）
+//  --timeout は RUN_TIMEOUT_MS より短くして、godra start 自身が先に失敗を返せるようにする
+const START_ARGS = Object.freeze(['start', '--gui', '--realtime', '--no-exec', '--no-takeover', '--wait', '0s', '--json', '--timeout', '45s']);
 const GODRA_BIN = fileURLToPath(new URL('../../bin/godra.js', import.meta.url)); // いまの godra（PATH 上の godra は探さない）
-// 子（godra start）に渡さない環境変数: egg の秘密と、プロジェクトの決め方・起動の挙動を変えるもの（cwd のプロジェクトを起動させる）
-const START_ENV_DROP = ['GODRA_TOKEN', 'GODRA_SCENARIO_PROJECT', 'GODRA_BOOT_JOB'];
+// 子（godra start）に引き継ぐ GODRA_* の許可リスト（これ以外の GODRA_* は、egg serve を起動した環境にあっても、起動先に渡さない）。GODRA_* 以外（PATH・HOME など）は、そのまま渡す。
+// 起動に要るもの（状態の置き場・Godot・同時数と資源の上限・GUI の貸出の長さ・自動停止と固まりの判定）と、テストの安全弁（GODRA_TEST_*）だけ。
+// 足したいものは、環境変数 GODRA_EGG_VIEWER_RUN_ENV=NAME1,NAME2（egg serve の起動時）で足す。GODRA_TOKEN・GODRA_SCENARIO_PROJECT・GODRA_BOOT_JOB・GODRA_START_PIN（VIEWER_RUN_ENV_NEVER）は、足せない
+export const START_ENV_ALLOW = Object.freeze([
+  'GODRA_HOME', 'GODRA_SOCK_DIR', 'GODRA_GODOT',
+  'GODRA_MAX_GUI', 'GODRA_MAX_SESSIONS', 'GODRA_MAX_CPU', 'GODRA_MAX_MEMORY', 'GODRA_GUI_SCREEN',
+  'GODRA_GUI_GRACE', 'GODRA_GUI_DEFAULT_EXPECT', 'GODRA_GUI_MIN_EXPECT', 'GODRA_GUI_MAX_EXPECT', 'GODRA_GUI_NO_STEAL',
+  'GODRA_TTL', 'GODRA_HANG_AFTER',
+]);
+const START_ENV_ALLOW_PREFIX = Object.freeze(['GODRA_TEST_']);
+// 起動先の環境（src は process.env。extra は GODRA_EGG_VIEWER_RUN_ENV の名前）
+export function startEnv(src = process.env, extra = []) {
+  const allow = new Set([...START_ENV_ALLOW, ...extra.filter((n) => !VIEWER_RUN_ENV_NEVER.includes(n))]);
+  const env = {};
+  for (const [k, v] of Object.entries(src)) {
+    if (!k.startsWith('GODRA_') || allow.has(k) || START_ENV_ALLOW_PREFIX.some((x) => k.startsWith(x))) env[k] = v;
+  }
+  for (const k of VIEWER_RUN_ENV_NEVER) delete env[k];
+  return env;
+}
 const IDLE_LINK_MS = 30_000; // 使われない ctl の接続は閉じる
 const MAX_REPLY_BYTES = 16 * 1024 * 1024; // ctl の 1 件の応答の上限（png の画面は、数 MB になりうる）
 export const MAX_BUFFERED_BYTES = 16 * 1024 * 1024; // 閲覧者への送信が溜まっていたら、新しい要求は BUSY で断る（遅い回線に、積み上げない）
 export const HARD_BUFFERED_BYTES = 32 * 1024 * 1024; // これを超えて溜めた閲覧者は、切る。shot は 1 件ずつ（上の上限の内側 + 画像 1 枚 ≒ 28MiB）なので、読んでいる相手は届かない
 const SESSIONS_CACHE_MS = 500;
+const PROJECTS_CACHE_MS = 300;
 const BRANCH_CACHE_MS = 10_000;
 const BRANCH_TIMEOUT_MS = 2000; // git を呼ぶ時間の上限
 const BRANCH_WAIT_MS = 500; // sessions がブランチを待つ上限（遅い git で、一覧を止めない）
@@ -267,18 +297,82 @@ function inputResult(r) {
 
 // ---- 登録したプロジェクトの起動 ----
 
-// godra start --gui --realtime --no-exec --json を、子プロセス（execFile。シェルなし）で 1 回呼ぶ。cwd は登録したパス（realpath）。成功したら、セッションの id を返す。
+// 登録したフォルダが、登録したときのままか（run の、spawn の直前に呼ぶ）。実パスが同じ・dev/ino が同じ・直下の project.godot が通常のファイル。
+// 崩れていたら（フォルダの消失・入れ替え・シンボリックリンクへの差し替え）、固定の START_FAILED（パスは出さない）。
+export function verifyProject(e) {
+  try {
+    if (fs.realpathSync(e.dir) !== e.dir) throw new Error('moved');
+    const st = fs.statSync(e.dir, { bigint: true });
+    if (!st.isDirectory() || String(st.dev) !== e.dev || String(st.ino) !== e.ino) throw new Error('replaced');
+    if (!fs.lstatSync(path.join(e.dir, 'project.godot')).isFile()) throw new Error('no project.godot');
+  } catch { throw fail('START_FAILED'); }
+}
+
+// 期限・supervisor の終了で止めた起動の、あとしまつ。godra start だけを殺しても、切り離された supervisor（と Godot）は起動を続けて、
+// 同時数の上限・GUI の枠・egg serve の停止を迂回してしまう。ここで、その起動で出来かけたものを止める。
+// 対象は、「spawn の前には動いていなかった（activeBefore が false）、同じ id のセッション」だけ（lock / session.json が spawn のあとに出来たもの）。登録外・既存のセッションには触れない。
+// supervisor は、切り離し（detached）で起動されるので、そのプロセスグループごと（import の Godot も含めて）SIGKILL する。同期で、短い間（最大 3 秒）待つ。止めたら true
+export function abortStart({ id, activeBefore, spawnedAt } = {}) {
+  if (typeof id !== 'string' || activeBefore !== false || !Number.isFinite(spawnedAt)) return false;
+  const dir = sessionDir(id);
+  const readJson = (f) => { try { return JSON.parse(fs.readFileSync(path.join(dir, f), 'utf8')); } catch { return null; } };
+  const paramPending = () => { try { return fs.readdirSync(dir).some((f) => /^start-[0-9a-f]+\.json$/.test(f)); } catch { return false; } }; // supervisor がまだパラメータを読んでいない
+  const since = spawnedAt - 1000;
+  // 止める supervisor の pid: lock（起動の途中）と session.json（起動したあと）から。spawn の前からあるもの（古い lock・別の起動）は対象外
+  const targets = () => {
+    const out = new Set();
+    const lock = readJson('lock');
+    if (lock && Number.isInteger(lock.pid) && Number(lock.at) >= since && isAlive(lock.pid)) out.add(lock.pid);
+    const s = readSession(id);
+    if (s && Number.isInteger(s.pid) && Date.parse(s.startedAt) >= since && isAlive(s.pid)) out.add(s.pid);
+    return { pids: out, session: s };
+  };
+  const deadline = Date.now() + 3000;
+  let killed = false;
+  let quiet = 0;
+  while (Date.now() < deadline) {
+    const { pids, session } = targets();
+    for (const pid of pids) {
+      try { process.kill(-pid, 'SIGKILL'); } catch { try { process.kill(pid, 'SIGKILL'); } catch { /* 既に終わった */ } }
+      killed = true;
+    }
+    if (session && Number.isInteger(session.godotPid) && pids.has(session.pid) && isAlive(session.godotPid) && (!session.godotStart || startTimeOf(session.godotPid) === session.godotStart)) {
+      try { process.kill(session.godotPid, 'SIGKILL'); } catch { /* 既に終わった */ }
+    }
+    if (killed) {
+      while (Date.now() < deadline && [...pids].some((pid) => isAlive(pid))) sleepSync(20);
+      break;
+    }
+    if (!paramPending() && ++quiet >= 5) break; // supervisor がパラメータを読んで lock を作るまでの、わずかな間は待つ
+    sleepSync(25);
+  }
+  if (!killed) return false;
+  try { reapStale(id); } catch { /* 無視 */ } // 注入したものを戻し、lock・session.json を消す
+  try { for (const f of fs.readdirSync(dir)) if (/^(start|result)-[0-9a-f]+\.json$/.test(f)) fs.rmSync(path.join(dir, f), { force: true }); } catch { /* 無視 */ }
+  try { releaseLease(id); } catch { /* 無視 */ }
+  return true;
+}
+
+// godra start --gui --realtime --no-exec ... --json を、子プロセス（execFile。シェルなし）で 1 回呼ぶ。cwd は登録したパス（realpath）。成功したら、セッションの id を返す。
 // 失敗（終了コードが 0 でない・期限・出力が読めない・起動できない）は、どれも固定の START_FAILED（Godot の出力・パス・内部のエラー文字列は、返さない・残さない）。
-// 期限を過ぎたら、子を SIGKILL する（execFile の timeout）。track(child) は、実行中の子を呼び出し元に知らせる（supervisor の終了で回収する）。終わったら track(null)。
-export function launchProject(dir, { timeoutMs = RUN_TIMEOUT_MS, track } = {}) {
-  const env = { ...process.env };
-  for (const k of START_ENV_DROP) delete env[k];
+// 期限を過ぎたら、子を SIGKILL する（execFile の timeout）。そのとき、その起動で出来かけたセッションも止める（abortStart。id を渡したときだけ）。
+// track(child, info) は、実行中の子と、あとしまつに要る印を呼び出し元に知らせる（supervisor の終了で回収する）。終わったら track(null)。
+// name: 登録名（--name。sessions に実フォルダ名を出さない）。pin: 登録したフォルダの dev:ino（親を遡らず、同じフォルダだけを起動させる）。env: 足す環境変数の名前
+export function launchProject(dir, { timeoutMs = RUN_TIMEOUT_MS, track, name, pin, id: sid, env: extraEnv = [] } = {}) {
+  const env = startEnv(process.env, extraEnv);
+  if (pin) env[PIN_ENV] = pin;
+  const argv = [GODRA_BIN, ...START_ARGS, ...(name ? ['--name', name] : [])];
+  const info = { id: sid, activeBefore: sid ? isActive(sid) : true, spawnedAt: Date.now() };
   return new Promise((resolve, reject) => {
     let child;
     try {
-      child = execFile(process.execPath, [GODRA_BIN, ...START_ARGS], { cwd: dir, env, timeout: timeoutMs, killSignal: 'SIGKILL', maxBuffer: 64 * 1024, windowsHide: true }, (err, stdout) => {
+      child = execFile(process.execPath, argv, { cwd: dir, env, timeout: timeoutMs, killSignal: 'SIGKILL', maxBuffer: 64 * 1024, windowsHide: true }, (err, stdout) => {
         track?.(null);
-        if (err) { reject(fail('START_FAILED')); return; }
+        if (err) {
+          if (err.killed) { try { abortStart(info); } catch { /* 無視 */ } } // 期限（または supervisor の終了）で殺した。出来かけたセッションを残さない
+          reject(fail('START_FAILED'));
+          return;
+        }
         let id;
         try {
           const msg = JSON.parse(String(stdout).trim().split('\n').at(-1));
@@ -289,7 +383,7 @@ export function launchProject(dir, { timeoutMs = RUN_TIMEOUT_MS, track } = {}) {
       });
     } catch { reject(fail('START_FAILED')); return; }
     child.stdin?.end();
-    track?.(child);
+    track?.(child, info);
   });
 }
 
@@ -299,22 +393,40 @@ export function createViewers(ctx) {
   const { p, remote } = ctx;
   const control = !!remote.viewer?.control;
   const max = remote.viewer?.max ?? 2;
-  // 登録したプロジェクト（名前 → realpath）。Map で引く（__proto__ や constructor を名前に渡されても、プロトタイプには届かない）。パスは、ここから外へ出さない
+  // 登録したプロジェクト（名前 → { dir: realpath, id: セッションの id, dev, ino }）。Map で引く（__proto__ や constructor を名前に渡されても、プロトタイプには届かない）。パスは、ここから外へ出さない
+  // id と dev / ino は、登録のとき（egg serve の起動）に決めたもの。無ければ（直接呼ばれたとき）いま決める。run のたびの再検証（verifyProject）は、この印と比べる
   const runs = new Map();
   for (const r of Array.isArray(remote.viewer?.run) ? remote.viewer.run : []) {
-    if (r && typeof r.name === 'string' && typeof r.dir === 'string' && runs.size < 16) runs.set(r.name, r.dir);
+    if (!r || typeof r.name !== 'string' || typeof r.dir !== 'string' || runs.size >= 16) continue;
+    let { id, dev, ino } = r;
+    try {
+      if (typeof id !== 'string') id = projectId(r.dir);
+      if (typeof dev !== 'string' || typeof ino !== 'string') { const st = fs.statSync(r.dir, { bigint: true }); dev = String(st.dev); ino = String(st.ino); }
+    } catch { id = id ?? null; dev = dev ?? null; ino = ino ?? null; } // 消えている: 起動のとき verifyProject が断る
+    runs.set(r.name, { name: r.name, dir: r.dir, id, dev, ino });
   }
   const maxRun = remote.viewer?.maxRun ?? DEFAULT_MAX_RUN;
+  const runIntervalMs = remote.viewer?.runIntervalMs ?? RUN_MIN_INTERVAL_MS;
+  const runTimeoutMs = remote.viewer?.runTimeoutMs ?? RUN_TIMEOUT_MS;
+  const sessionsCacheMs = remote.viewer?.sessionsCacheMs ?? SESSIONS_CACHE_MS; // キャッシュの長さ（CLI からは変えられない。単体のテストが、時間に頼らずに確かめるため）
+  const projectsCacheMs = remote.viewer?.projectsCacheMs ?? PROJECTS_CACHE_MS;
+  const runEnv = Array.isArray(remote.viewer?.runEnv) ? remote.viewer.runEnv.filter((n) => typeof n === 'string') : [];
   const features = featuresOf({ runCount: runs.size, control });
   const started = new Set(); // viewer から起動したセッションの id（動いている間だけ数える）
   let launching = false; // godra start の実行中（同時に走る起動は 1 件）
+  let launchDeadline = 0; // 実行中の起動の期限（BUSY の retryAfterMs の目安）
+  let lastLaunchEnd = 0; // 直前の起動（godra start の実行）が終わった時刻（サーバー全体。接続を張り直しても迂回できない）
+  let failStreak = 0; // 起動の失敗（START_FAILED）の連続数。成功で 0 に戻る
   let launchChild = null; // 実行中の godra start（supervisor の終了で回収する）
+  let launchInfo = null; // その起動のあとしまつに要る印（abortStart）
   let closed = false;
   const viewers = new Set(); // 認証が通って、受け入れた接続
   const ctl = createCtlClients();
   const shotBusy = new Set(); // shot の実行中のセッション（同じセッションへの shot は 1 件ずつ。積まない）
   let inFlight = 0;
   let listCache = { at: 0, rows: [] };
+  let listGen = 0; // 一覧を作り直した世代（run のあとに無効にしたら、作りかけの古い一覧は、保存しない）
+  let projectsCache = { at: 0, value: null };
   const branches = new Map(); // プロジェクトのパス → { at, branch }
   const branchJobs = new Map(); // プロジェクトのパス → 実行中の git（同じものは重ねない）
   let listJob = null; // 実行中の一覧づくり（同時に来た sessions は、同じものを待つ）
@@ -366,31 +478,29 @@ export function createViewers(ctx) {
       await Promise.race([Promise.all(jobs), new Promise((r) => { timer = setTimeout(r, BRANCH_WAIT_MS); })]);
       clearTimeout(timer);
     }
-    // プロジェクトの絶対パス（ユーザー名が入る）は返さない
+    // プロジェクトの絶対パス（ユーザー名が入る）は返さない。登録したプロジェクトのセッションは、実フォルダの名前ではなく、登録名で見せる（手で起動したものも）
     return live.map((s) => ({
-      id: s.id, name: clip(s.name, 64) ?? s.id, mode: s.mode, status: clip(s.status, 32) ?? 'unknown', startedAt: clip(s.startedAt, 40),
+      id: s.id, name: aliasOf(s)?.name ?? clip(s.name, 64) ?? s.id, mode: s.mode, status: clip(s.status, 32) ?? 'unknown', startedAt: clip(s.startedAt, 40),
       branch: branches.get(s.project)?.branch ?? null,
       shot: s.mode === 'gui',
       input: control && s.status === 'ready',
     }));
   };
   const sessionRows = async () => {
-    if (Date.now() - listCache.at < SESSIONS_CACHE_MS) return listCache.rows;
-    listJob ??= buildRows().then((rows) => { listCache = { at: Date.now(), rows }; return rows; }).finally(() => { listJob = null; });
+    if (Date.now() - listCache.at < sessionsCacheMs) return listCache.rows;
+    const gen = listGen;
+    listJob ??= buildRows().then((rows) => { if (gen === listGen) listCache = { at: Date.now(), rows }; return rows; }).finally(() => { listJob = null; });
     return listJob;
   };
+  // run のあとは、一覧と projects のキャッシュを捨てる（起動したセッションが、すぐ見える）
+  const invalidateCaches = () => { listGen++; listCache = { at: 0, rows: [] }; projectsCache = { at: 0, value: null }; };
 
-  // 登録したプロジェクトで動いているセッション（無ければ null）。パスの一致と、godra start の重複判定と同じ id の一致の、どちらかで見る
-  const runningOf = (dir, live) => {
-    let pid = null;
-    try { pid = projectId(dir); } catch { /* フォルダが消えた */ }
-    return live.find((s) => s.project === dir || s.id === pid) ?? null;
-  };
+  // セッションが、登録したプロジェクトのものなら、その登録（無ければ undefined）。パスの一致と、godra start の重複判定と同じ id の一致の、どちらかで見る。同じパスを別名で登録していたら、先に登録したもの
+  const aliasOf = (s) => { for (const e of runs.values()) if (s.project === e.dir || s.id === e.id) return e; return undefined; };
+  // 登録したプロジェクトで動いているセッション（無ければ null）
+  const runningOf = (e, live) => live.find((s) => s.project === e.dir || s.id === e.id) ?? null;
   const pruneStarted = () => {
-    for (const id of [...started]) {
-      const s = readSession(id);
-      if (!s || s.id !== id || !isAlive(s.pid)) started.delete(id);
-    }
+    for (const id of [...started]) if (!isActive(id)) started.delete(id); // 起動の途中（session.json の前）も、動いているものとして数える
   };
 
   // 要求の対象のセッション。無い・終わっている・egg serve は NO_SESSION
@@ -409,6 +519,44 @@ export function createViewers(ctx) {
     if (inFlight >= MAX_IN_FLIGHT_TOTAL) throw fail('BUSY');
     inFlight++;
     try { return await ctl.request(key, sock, cmd, args, opts); } finally { inFlight--; }
+  };
+
+  // BUSY（待てば通る）。retryAfterMs は、Egg が待てるよう目安を返す（数値）。固定の文は変えない
+  const busy = (ms) => fail('BUSY', undefined, Number.isFinite(ms) ? { retryAfterMs: Math.max(0, Math.ceil(ms)) } : undefined);
+  // サーバー全体の、次の起動までの待ち（ms）。直前の起動の完了から runIntervalMs。失敗が続くと、倍々（2 → 4 → 8 秒…）で上限 30 秒まで延びる。runIntervalMs が 0 なら、どちらも無い
+  const launchWaitMs = () => {
+    if (runIntervalMs === 0) return 0;
+    const delay = failStreak > 0 ? Math.min(Math.max(RUN_BACKOFF_MAX_MS, runIntervalMs), runIntervalMs * 2 ** (failStreak - 1)) : runIntervalMs;
+    return lastLaunchEnd + delay - Date.now();
+  };
+  // 登録したプロジェクトを 1 つ起動する（検証済みの名前だけが来る）。判定から launching = true までは、await を挟まない（同時に 2 件走らない）
+  const runProject = async (entry) => {
+    verifyProject(entry); // 登録したときのフォルダのままか（spawn の直前の再確認）。崩れていたら START_FAILED
+    const running = runningOf(entry, liveSessions());
+    if (running) throw fail('ALREADY_RUNNING', undefined, { session: running.id });
+    pruneStarted();
+    if (started.size >= maxRun) throw fail('BUSY');
+    const wait = launchWaitMs();
+    if (wait > 0) throw busy(wait);
+    if (isActive(entry.id)) throw fail('BUSY'); // 手で起動した godra start が、起動の途中（session.json の前）
+    launching = true;
+    launchDeadline = Date.now() + runTimeoutMs + 1000;
+    try {
+      const id = await launchProject(entry.dir, { timeoutMs: runTimeoutMs, name: entry.name, pin: `${entry.dev}:${entry.ino}`, id: entry.id, env: runEnv, track: (c, info) => { launchChild = c; launchInfo = c ? info : null; } });
+      started.add(id);
+      failStreak = 0;
+      appendSupervisorLog(ctx, `${new Date().toISOString()} viewer: run ${entry.name} を起動しました（${id}）\n`); // 名前と id だけ（パスは残さない）
+      return { session: id, name: entry.name };
+    } catch (e) {
+      failStreak++;
+      if (isActive(entry.id)) started.add(entry.id); // 止められずに残っているなら、上限に数える（迂回させない）
+      appendSupervisorLog(ctx, `${new Date().toISOString()} viewer: run ${entry.name} の起動に失敗しました\n`);
+      throw e;
+    } finally {
+      launching = false;
+      lastLaunchEnd = Date.now();
+      invalidateCaches();
+    }
   };
 
   const commands = {
@@ -437,11 +585,14 @@ export function createViewers(ctx) {
     },
     // 登録したプロジェクトの一覧と、動いているか。登録が無ければ空（run は、起動できるサーバーかどうか）
     async projects() {
+      if (projectsCache.value && Date.now() - projectsCache.at < projectsCacheMs) return projectsCache.value;
       const live = runs.size > 0 ? liveSessions() : [];
-      return {
-        projects: [...runs].map(([name, dir]) => { const s = runningOf(dir, live); return { name, running: s !== null, session: s ? s.id : null }; }),
+      const value = {
+        projects: [...runs].map(([name, e]) => { const s = runningOf(e, live); return { name, running: s !== null, session: s ? s.id : null }; }),
         run: control && runs.size > 0,
       };
+      projectsCache = { at: Date.now(), value };
+      return value;
     },
     async run(args, ws) {
       if (!control) throw fail('READ_ONLY');
@@ -449,27 +600,19 @@ export function createViewers(ctx) {
       if (keys.length !== 1 || keys[0] !== 'project') throw fail('USAGE', '引数は project（登録した名前）だけです');
       const name = args.project;
       if (typeof name !== 'string' || name.length < 1 || name.length > 64) throw fail('USAGE', 'project は、登録した名前（文字列）で指定してください');
-      const dir = runs.get(name);
-      if (dir === undefined) throw fail('NO_PROJECT');
-      if (closed || launching) throw fail('BUSY');
+      const entry = runs.get(name);
+      if (entry === undefined) throw fail('NO_PROJECT');
+      if (closed) throw fail('BUSY');
+      if (launching) throw busy(launchDeadline - Date.now());
       const now = Date.now();
-      if (ws.godraLastRun !== undefined && now - ws.godraLastRun < RUN_MIN_INTERVAL_MS) throw fail('BUSY'); // 連打
-      ws.godraLastRun = now;
-      const running = runningOf(dir, liveSessions());
-      if (running) throw fail('ALREADY_RUNNING', undefined, { session: running.id });
-      pruneStarted();
-      if (started.size >= maxRun) throw fail('BUSY');
-      launching = true;
+      if (ws.godraLastRun !== undefined && now - ws.godraLastRun < runIntervalMs) throw busy(runIntervalMs - (now - ws.godraLastRun)); // 連打（接続ごと。直前の run の完了から）
+      if (ws.godraRunning) throw busy(runIntervalMs); // 同じ接続で、続けて送られた run（前のものの完了を待たずに、間隔を迂回させない）
+      ws.godraRunning = true;
       try {
-        const id = await launchProject(dir, { track: (c) => { launchChild = c; } });
-        started.add(id);
-        appendSupervisorLog(ctx, `${new Date().toISOString()} viewer: run ${name} を起動しました（${id}）\n`); // 名前と id だけ（パスは残さない）
-        return { session: id, name };
-      } catch (e) {
-        appendSupervisorLog(ctx, `${new Date().toISOString()} viewer: run ${name} の起動に失敗しました\n`);
-        throw e;
+        return await runProject(entry);
       } finally {
-        launching = false;
+        ws.godraRunning = false;
+        ws.godraLastRun = Date.now();
       }
     },
     async input(args) {
@@ -544,7 +687,9 @@ export function createViewers(ctx) {
     },
     close() {
       closed = true;
-      try { launchChild?.kill('SIGKILL'); } catch { /* 既に終わった */ } // 起動の途中の godra start を残さない（起動済みのセッションは、独立なので残す）
+      // 起動の途中の godra start と、その起動で出来かけたセッションを残さない（起動済みのセッションは、独立なので残す）
+      try { launchChild?.kill('SIGKILL'); } catch { /* 既に終わった */ }
+      if (launchInfo) { try { abortStart(launchInfo); } catch { /* 無視 */ } }
       ctl.close();
       for (const ws of viewers) { try { ws.terminate(); } catch { /* 無視 */ } }
       viewers.clear();

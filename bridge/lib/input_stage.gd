@@ -12,7 +12,7 @@ const PLAIN_KINDS := ["key", "action", "text", "touch", "touch_down", "touch_mov
 const LONG_PRESS_FRAMES := 30   # long_press の既定の長さ（60fps で 0.5 秒）
 # 上限（CLI の src/core/input-kinds.js と同じ値。ブリッジへ直接送られても、固まらず・メモリを使い切らないように）
 const MAX_STEPS := 1000          # drag / swipe / pinch / look の steps
-const COORD_MAX := 1000000.0     # look の dx,dy の絶対値
+const COORD_MAX := Point.COORD_MAX  # look の dx,dy の絶対値（座標 x,y の上限と同じ）
 const MAX_TEXT := 10000          # text の文字数
 const MAX_STAGED := 50000        # 1 回の要求が積むイベントの数（text の 10,000 文字は 20,000 個になるので、それより大きい）
 const MAX_QUEUE := 100000        # 待ち行列（b._queue）に溜めておけるイベントの総数。凍結中に step せず積み続けても、ここで止まる
@@ -166,10 +166,14 @@ static func stage(b, spec: Dictionary, staged: Array, warnings: Array) -> Dictio
 				return pp
 			var c: Vector2 = pp["pos"]
 			var space := str(spec.get("space", "viewport"))
+			if not Ev.is_num(spec.get("from", 0)) or not Ev.is_num(spec.get("to", 0)) or not Ev.is_num(spec.get("angle", 0)):
+				return Ev.in_err("BAD_ARGS", "pinch の from / to / angle は数値で指定してください")
 			var d1 := float(spec.get("from", 0))
 			var d2 := float(spec.get("to", 0))
 			if not (d1 > 0.0 and d2 > 0.0):
 				return Ev.in_err("BAD_ARGS", "pinch の --from / --to は 0 より大きい距離（ピクセル）です")
+			if d1 > COORD_MAX or d2 > COORD_MAX or absf(float(spec.get("angle", 0))) > COORD_MAX:
+				return Ev.in_err("BAD_ARGS", "pinch の from / to / angle は %d 以下です" % int(COORD_MAX))
 			var mode := str(spec.get("mode", "both"))
 			var ang := deg_to_rad(float(spec.get("angle", 0)))
 			var dir2 := Vector2(cos(ang), sin(ang))
@@ -222,19 +226,31 @@ static func stage(b, spec: Dictionary, staged: Array, warnings: Array) -> Dictio
 	return {}
 
 
+# 待ち行列に積む前の検査: staged が MAX_STAGED を、いまの待ち行列との合計が MAX_QUEUE を超えるなら、{"err": [...]}（積まずに断る）。通れば {}
+# 積む経路は、必ず通す（queue_input / determinism の計測 / type_into）。通さないと、上限の外から、メモリを使い切らせられる
+static func check_capacity(b, staged: Array) -> Dictionary:
+	if staged.size() > MAX_STAGED:
+		return Ev.in_err("TOO_MANY_EVENTS", "1 回の input が積むイベントが多すぎます（%d 個を超えました。上限 %d）" % [staged.size(), MAX_STAGED], "steps を減らすか、input を分けて送ってください")
+	if b._queue.size() + staged.size() > MAX_QUEUE:
+		return Ev.in_err("TOO_MANY_EVENTS", "待ち行列のイベントが多すぎます（いま %d 個。今回の %d 個を足すと上限 %d を超えます）" % [b._queue.size(), staged.size(), MAX_QUEUE], "godra step で進めて、待ち行列を空けてから送ってください")
+	return {}
+
+
 static func queue_input(b, id, args: Dictionary) -> void:
 	var staged: Array = []
 	var warnings: Array = []
-	for spec in args.get("events", []):
+	var events = args.get("events", [])
+	if typeof(events) != TYPE_ARRAY:
+		return b._err(id, "BAD_ARGS", "events は配列で指定してください")
+	for spec in events:
 		if typeof(spec) != TYPE_DICTIONARY:
 			return b._err(id, "BAD_ARGS", "events の各要素はオブジェクトです")
 		var e := stage(b, spec, staged, warnings)
 		if e.has("err"):
 			return b._err(id, e["err"][0], e["err"][1], e["err"][2])
-		if staged.size() > MAX_STAGED:
-			return b._err(id, "TOO_MANY_EVENTS", "1 回の input が積むイベントが多すぎます（%d 個を超えました。上限 %d）" % [staged.size(), MAX_STAGED], "steps を減らすか、input を分けて送ってください")
-	if b._queue.size() + staged.size() > MAX_QUEUE:
-		return b._err(id, "TOO_MANY_EVENTS", "待ち行列のイベントが多すぎます（いま %d 個。今回の %d 個を足すと上限 %d を超えます）" % [b._queue.size(), staged.size(), MAX_QUEUE], "godra step で進めて、待ち行列を空けてから送ってください")
+		var cap := check_capacity(b, staged) # 1 件ごとに数える（steps の大きい要素を何千件も並べられても、巨大な配列を作り切る前に断る）
+		if cap.has("err"):
+			return b._err(id, cap["err"][0], cap["err"][1], cap["err"][2])
 	var last: int = b._clock
 	for q in staged:
 		last = maxi(last, int(q["at"]))

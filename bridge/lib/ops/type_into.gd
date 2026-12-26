@@ -2,6 +2,8 @@ extends RefCounted
 # ops の type_into: LineEdit / TextEdit にフォーカスして、文字を unicode つきのキーイベントで入力の待ち行列（b._queue）に積む。状態を持たない（static だけ）。
 # 呼び出し: ext/ops.gd。o は、その ops 拡張（o._b = ブリッジ）。
 
+const MAX_TEXT := 10000  # text の文字数（lib/input_stage.gd の MAX_TEXT と同じ）
+
 static func type_into(o, id, args: Dictionary) -> void:
 	var path := str(args.get("path", ""))
 	var node: Node = o._node(id, path)
@@ -19,18 +21,10 @@ static func type_into(o, id, args: Dictionary) -> void:
 	if c.focus_mode == Control.FOCUS_NONE:
 		return o._b._err(id, "NOT_FOCUSABLE", "%s は focus_mode=None で、フォーカスできません" % path)
 	var text := str(args.get("text", ""))
-	c.grab_focus()
-	if bool(args.get("clear", false)):
-		node.call("clear")
-	elif node is LineEdit:
-		(node as LineEdit).deselect()
-		(node as LineEdit).caret_column = (node as LineEdit).text.length()
-	else:
-		var te := node as TextEdit
-		te.deselect()
-		te.set_caret_line(te.get_line_count() - 1)
-		te.set_caret_column(te.get_line(te.get_line_count() - 1).length())
-	# 文字は unicode つきのキーイベントで送る（IME は使わない。ASCII も日本語も同じ）。全部、同じフレームで届く
+	if text.length() > MAX_TEXT:
+		return o._b._err(id, "BAD_ARGS", "text は %d 文字までです（指定: %d 文字）" % [MAX_TEXT, text.length()], "分けて送ってください")
+	# 文字は unicode つきのキーイベントで送る（IME は使わない。ASCII も日本語も同じ）。全部、同じフレームで届く。
+	# 先に積むイベントを作って上限を確かめる（断るときに、フォーカスや内容を変えない）
 	var at: int = o._b._clock
 	var staged: Array = []
 	for i in text.length():
@@ -52,5 +46,19 @@ static func type_into(o, id, args: Dictionary) -> void:
 	if bool(args.get("submit", false)):
 		staged.append({"at": at, "ev": o._b._key_event("Enter", true)})
 		staged.append({"at": at, "ev": o._b._key_event("Enter", false)})
+	var cap: Dictionary = o._b._check_capacity(staged)
+	if cap.has("err"):
+		return o._b._err(id, cap["err"][0], cap["err"][1], cap["err"][2])
+	c.grab_focus()
+	if bool(args.get("clear", false)):
+		node.call("clear")
+	elif node is LineEdit:
+		(node as LineEdit).deselect()
+		(node as LineEdit).caret_column = (node as LineEdit).text.length()
+	else:
+		var te := node as TextEdit
+		te.deselect()
+		te.set_caret_line(te.get_line_count() - 1)
+		te.set_caret_column(te.get_line(te.get_line_count() - 1).length())
 	o._b._queue.append_array(staged)
 	o._b._send({"id": id, "ok": true, "result": {"path": path, "type": node.get_class(), "chars": text.length(), "queued": staged.size(), "frozen": o._b.get_tree().paused, "warnings": []}})

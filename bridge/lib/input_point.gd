@@ -5,6 +5,7 @@ extends RefCounted
 
 const Ev := preload("input_events.gd")
 const S3 := preload("space3d.gd")
+const COORD_MAX := 1000000.0     # 座標（x,y）の絶対値の上限（CLI の src/core/input-kinds.js の COORD_MAX と同じ。float32 を超えて INF にならないように）
 
 static func warn_outside(b, pos: Vector2, label: String, space: String, warnings: Array) -> void:
 	var wsz := Vector2(b.get_tree().root.size)
@@ -22,6 +23,8 @@ static func xf_vec(b, v: Vector2, space: String) -> Vector2:
 static func coord_point(b, spec: Dictionary, kx: String, ky: String, name: String, warnings: Array) -> Dictionary:
 	if not Ev.is_num(spec.get(kx)) or not Ev.is_num(spec.get(ky)):
 		return Ev.in_err("BAD_ARGS", "%s には x,y の数値が必要です" % name)
+	if absf(float(spec[kx])) > COORD_MAX or absf(float(spec[ky])) > COORD_MAX:
+		return Ev.in_err("BAD_ARGS", "%s の x,y は絶対値 %d 以下です（指定: %s,%s）" % [name, int(COORD_MAX), str(spec[kx]), str(spec[ky])])
 	var p := Vector2(float(spec[kx]), float(spec[ky]))
 	var space := str(spec.get("space", "viewport"))
 	var label := "%s %s,%s" % [name, Ev.num(p.x), Ev.num(p.y)]

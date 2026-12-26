@@ -153,7 +153,8 @@ function busyError(l, name) {
 }
 
 // GUI を借りる。想定時間 × 倍率を過ぎていれば奪える。奪うときは、相手のゲームを止めてから返る。
-export async function acquire({ proj, scenario, expectMs, grace, waitMs, noSteal = false }) {
+// takeover: false なら、期限切れの貸出も奪わない（空きが無ければ待つか GUI_BUSY）。viewer からの起動（start --no-takeover）が使う
+export async function acquire({ proj, scenario, expectMs, grace, waitMs, noSteal = false, takeover = true }) {
   const me = { pid: process.pid, name: proj.name, since: Date.now(), until: Date.now() + waitMs + 5000 };
   const exp = computeExpect({ scenario, declaredMs: expectMs });
   const max = maxGui();
@@ -173,7 +174,7 @@ export async function acquire({ proj, scenario, expectMs, grace, waitMs, noSteal
           slot = own ? own.slot : 0;
           while (used.has(slot)) slot += 1;
         } else if (live.length >= max) {
-          const old = soonest(live.filter((l) => Date.now() >= l.stealableAt));
+          const old = takeover ? soonest(live.filter((l) => Date.now() >= l.stealableAt)) : undefined;
           if (old) { stolen = old; slot = old.slot; }
         }
         const myTurn = q.length === 0 || q[0].pid === me.pid;

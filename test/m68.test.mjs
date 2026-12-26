@@ -1,4 +1,4 @@
-// M68: 3D 対応の外部監査（11 件）— space の探索・引数・NaN・スケールつきの向き、input の上限、シナリオの許可、壊れた journal の再生
+// M68: 3D 対応の外部監査（11 件）＋ 第 5 回の追加分（V-9〜V-12: determinism / type_into の上限、入力の検証の揃え、space の文言、非有限の範囲）— space の探索・引数・NaN・スケールつきの向き、input の上限、シナリオの許可、壊れた journal の再生
 //   P-1 探索の上限 / S-1 space の引数 / S-2 input の上限 / C-1 NaN・inf / C-2 スケールつきの向き / C-3 シナリオの許可 / C-4 形状の範囲・GridMap
 //   C-5 レイを撃てないプロジェクト / C-6 壊れた journal / S-3 空文字列・引数の前処理 / M-1 細部（Godot なしの検証と、headless の実 Godot。GUI は 1 本だけ）
 import { test, before, after } from 'node:test';
@@ -9,6 +9,7 @@ import path from 'node:path';
 import { spawnSync, execFileSync } from 'node:child_process';
 import { acquireGate, scaled } from './helpers/gate.mjs';
 import { checkTotalEvents, expandedCount, MAX_STAGED } from '../src/core/input-kinds.js';
+import { readSteps } from '../src/core/determinism.js';
 import { parseRegion } from '../src/cli/cmd/space.js';
 import { tools as spaceTools } from '../src/mcp/tools/space.js';
 import { ctlRequest } from '../src/core/ctl.js';
@@ -334,4 +335,113 @@ test('M-1（--gui）: drag_node の始点と終点が両方 3D でも、マウ�
   const r = json(['input', 'drag_node', `${M}/Target`, `${M}/Wall`, '--then-step', '9']);
   const caps = (r.warnings ?? []).filter((w) => /キャプチャ/.test(w));
   assert.equal(caps.length, 1, JSON.stringify(r.warnings));
+});
+
+// ---------------------------------------------------------------- 監査 第 5 回（V-9〜V-12）
+
+test('V-9（Godot なし）: godra determinism --steps の seq も、展開後の総数の上限（50,000）を通る', () => {
+  const file = path.join(root, 'huge-steps.json');
+  const look = { kind: 'look', dx: 1, dy: 0, steps: 1000 };
+  fs.writeFileSync(file, JSON.stringify(Array.from({ length: 1000 }, () => look)));
+  assert.throws(() => readSteps(file), (e) => e.code === 'USAGE' && /多すぎます/.test(e.message));
+  fs.writeFileSync(file, JSON.stringify(Array.from({ length: 50 }, () => look)));
+  assert.equal(readSteps(file).events.length, 50, '上限ちょうどは通る');
+  fs.writeFileSync(file, JSON.stringify(Array.from({ length: 1000 }, () => look)));
+  const r = godra(['determinism', '--steps', file, '--json']);
+  assert.equal(r.code, 2, `セッションを起動する前に USAGE: ${r.err}`);
+  assert.match(r.err, /多すぎます/);
+});
+
+test('V-9: determinism の計測（ブリッジの _trace_tick）も、MAX_STAGED / MAX_QUEUE を強制する（ブリッジへ直接 boot の job を渡す）。上限内の job は、今までどおり流れる', async () => {
+  const trace = (events, name) => {
+    const job = path.join(root, `${name}.json`);
+    fs.writeFileSync(job, JSON.stringify({ type: 'trace', events, frames: 20, every: 10, out: path.join(root, `${name}-out.json`) }));
+    cwd = A;
+    const r = json(['start', '--restart', '--frozen', '--data=isolated', '--fresh'], { env: { GODRA_BOOT_JOB: job } });
+    sock = JSON.parse(fs.readFileSync(path.join(state, 'sessions', r.id, 'session.json'), 'utf8')).sock;
+    return ctlRequest(sock, 'boot_wait', { timeoutMs: scaled(60_000) }, scaled(65_000));
+  };
+  const look = { kind: 'look', dx: 1, dy: 0, steps: 1000 };
+  const e = await failure(trace(Array.from({ length: 1000 }, () => look), 'huge'));
+  assert.equal(e.code, 'TOO_MANY_EVENTS', e.message);
+  const ok = await trace(Array.from({ length: 3 }, () => ({ kind: 'look', dx: 1, dy: 0, steps: 5 })), 'small');
+  assert.equal(ok.interrupted, false);
+  assert.ok(ok.frames >= 20, JSON.stringify(ok));
+});
+
+test('V-9: type_into も、text の長さ・待ち行列の上限を通る。断るときは、フォーカスも内容も変えない', async () => {
+  start(A);
+  exec('var le = LineEdit.new(); le.name = "Line"; le.text = "keep"; m.add_child(le); return 0');
+  const type = (text, ...flags) => godra(['type_into', ...flags, `${M}/Line`, text, '--json']);
+  const bad = type('a'.repeat(10_001), '--clear');
+  assert.notEqual(bad.code, 0);
+  assert.equal(JSON.parse(bad.err.split('\n').at(-1)).error.code, 'BAD_ARGS');
+  assert.equal(exec('return m.get_node("Line").text'), 'keep', '--clear も、断ったときは実行しない');
+  assert.equal(exec('return m.get_node("Line").has_focus()'), false, 'フォーカスも変えない');
+  // 1 回 10,000 文字 = 20,000 個。凍結したまま 5 回で 10 万個（ちょうど）、6 回めで待ち行列の上限
+  for (let i = 0; i < 5; i++) assert.equal(JSON.parse(ok(['type_into', `${M}/Line`, 'x'.repeat(10_000), '--json']).out).result.queued, 20_000);
+  const q = type('y');
+  assert.notEqual(q.code, 0);
+  const qe = JSON.parse(q.err.split('\n').at(-1)).error;
+  assert.equal(qe.code, 'TOO_MANY_EVENTS');
+  assert.match(qe.message, /待ち行列/);
+});
+
+test('V-10: ブリッジへ直接送る input の検証: events が配列でない・座標が大きすぎる・pinch の from / to / angle が数値でない、は BAD_ARGS', async () => {
+  start(A);
+  const input = (events) => call('input', { events, timeoutMs: scaled(20_000) });
+  for (const events of [null, 123, 'x', true, { kind: 'key', key: 'A' }]) assert.equal((await failure(input(events))).code, 'BAD_ARGS', JSON.stringify(events));
+  const err = (spec) => failure(input([spec])).then((e) => e.code);
+  for (const [x, y] of [[1e308, 0], [0, -1e308], [1_000_001, 0], [0, 1_000_001]]) assert.equal(await err({ kind: 'click', x, y }), 'BAD_ARGS', `click ${x},${y}`);
+  assert.equal(await err({ kind: 'drag', x: 1, y: 1, x2: 1e308, y2: 0 }), 'BAD_ARGS', 'drag の終点');
+  for (const bad of [{ from: 'x' }, { to: [] }, { angle: {} }, { from: 1e308 }, { to: 1_000_001 }, { angle: 1e308 }, { from: null }]) {
+    assert.equal(await err({ kind: 'pinch', x: 100, y: 100, from: 50, to: 100, ...bad }), 'BAD_ARGS', JSON.stringify(bad));
+  }
+  // 上限ちょうど・ふつうの値は通る
+  assert.ok((await input([{ kind: 'click', x: 1_000_000, y: -1_000_000 }])).queued >= 1);
+  assert.ok((await input([{ kind: 'pinch', x: 100, y: 100, from: 50, to: 100, angle: 45 }])).queued >= 1);
+  // 失敗のあとも、ブリッジは生きている
+  assert.equal(exec('return 1 + 1'), 2);
+});
+
+test('V-11: space の「--max で増やせます」は、該当が --max より多いときだけ。走査の上限で打ち切ったときは、別の文言', () => {
+  start(A);
+  // 該当 4 件（StaticBody3D）を --max 2 で見る → 増やせる
+  const t = ok(['space', '--children', '--type', 'StaticBody3D', '--max', '2']).out;
+  assert.match(t, /nodes 2\/\d+（--max で増やせます）/);
+  assert.doesNotMatch(t, /走査の上限/);
+  // 全部入っているときは出ない
+  assert.doesNotMatch(ok(['space', '--children', '--type', 'StaticBody3D', '--max', '50']).out, /増やせます|走査の上限/);
+  // 走査の打ち切り（5 万ノード）: 非対象ノードを 5 万個以上にして、該当は --max 以下
+  exec('var n = Node.new(); n.name = "Many"; m.add_child(n)\nfor i in 50100:\n\tn.add_child(Node.new())\nreturn 0');
+  const r = json(['space', '--children', '--type', 'StaticBody3D', '--max', '50']);
+  assert.equal(r.scan_truncated, true);
+  assert.equal(r.nodes.length, r.total, '該当は --max 以下');
+  const u = ok(['space', '--children', '--type', 'StaticBody3D', '--max', '50']).out;
+  assert.match(u, /走査の上限で打ち切りました/);
+  assert.doesNotMatch(u, /--max で増やせます/, '--max では増やせない');
+});
+
+test('V-12: 位置が NaN のメッシュがあっても、親・root の範囲（bounds）に NaN が混ざらず、健全なノードの範囲が残る。せん断で潰れた基底の rotation_deg は nan', () => {
+  start(A);
+  const before = json(['space', '/root/Main']).bounds;
+  exec('m.get_node("Wall/Mesh").position.x = NAN; m.get_node("Hidden/Mesh").position.y = INF; return 0');
+  const root = json(['space', '/root/Main']);
+  const finite = (b) => Object.values(b).flat().every(Number.isFinite);
+  assert.ok(finite(root.bounds), JSON.stringify(root.bounds));
+  assert.ok(root.bounds.size[0] > before.size[0] / 2 && root.bounds.size[2] > before.size[2] / 2, `健全なノードの範囲が残る（NaN の混入で、ほかのメッシュが落ちない）: ${JSON.stringify(root.bounds)}`);
+  for (const n of ['Wall', 'Hidden']) {
+    const r = json(['space', `${M}/${n}`]);
+    assert.ok(finite(r.bounds), `${n}: ${JSON.stringify(r.bounds)}`); // メッシュが壊れたら、当たり判定の形から
+    assert.equal(r.bounds_from, 'collision');
+  }
+  const kids = json(['space', '--children', '--type', 'Node3D', '--max', '1000']).nodes;
+  assert.ok(kids.filter((n) => n.bounds).every((n) => finite(n.bounds)), '集計に NaN が無い');
+  // せん断: 2 軸が（ほぼ）平行 → 向きは決まらないので nan。ふつうのせん断（行列式がある）は、有限の向き
+  exec('m.get_node("Side").transform = Transform3D(Basis(Vector3(1, 0, 0), Vector3(2, 0, 0), Vector3(0, 0, 1)), Vector3.ZERO); return 0');
+  assert.deepEqual(json(['space', `${M}/Side`]).nodes[0].rotation_deg, ['nan', 'nan', 'nan'], '完全に潰れた基底');
+  exec('m.get_node("Side").transform = Transform3D(Basis(Vector3(1, 0, 0), Vector3(1, 1e-12, 0), Vector3(0, 0, 1)), Vector3.ZERO); return 0');
+  assert.deepEqual(json(['space', `${M}/Side`]).nodes[0].rotation_deg, ['nan', 'nan', 'nan'], 'ほぼ潰れた基底（行列式が 0 に近い）');
+  exec('m.get_node("Side").transform = Transform3D(Basis(Vector3(1, 0, 0), Vector3(1, 1, 0), Vector3(0, 0, 1)), Vector3.ZERO); return 0');
+  assert.ok(json(['space', `${M}/Side`]).nodes[0].rotation_deg.every(Number.isFinite), 'せん断があっても、つぶれていなければ有限');
 });

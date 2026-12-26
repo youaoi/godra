@@ -10,6 +10,7 @@ import { execFileSync } from 'node:child_process';
 import { EXIT, GodraError } from './errors.js';
 import { encode, renderTerminal } from './qr.js';
 import { ID_FORMAT } from './egg-id.js';
+import { projectId } from './paths.js';
 import { isLoopbackAddress, isNumericAlias, isUnspecified } from './netaddr.js';
 
 export const DEFAULT_PORT = 47600;
@@ -409,7 +410,8 @@ export const MAX_VIEWER_RUN = 16; // 登録できる数
 export const VIEWER_RUN_NAME_RE = /^[a-z0-9][a-z0-9._-]{0,31}$/;
 export const DEFAULT_VIEWER_MAX_RUN = 2;
 export const VIEWER_MAX_RUN_LIMIT = 8;
-// --viewer-run の値（<名前>=<パス>。繰り返せる）を、[{ name, dir }] にする。dir は realpath。問題があれば起動する前に USAGE。
+// --viewer-run の値（<名前>=<パス>。繰り返せる）を、[{ name, dir, id, dev, ino }] にする。dir は realpath、id は godra start と同じセッション id、dev / ino は登録したときのフォルダの印（文字列）。
+// 起動のたびに、この印と同じか確かめる（登録したあとに、入れ替えられていないか）。問題があれば起動する前に USAGE。
 // パスは、Mac の端末にも出さない（名前と理由だけ）。iPhone にも、どの経路でも返さない（返すのは名前だけ）
 export function parseViewerRuns(list) {
   const out = [];
@@ -423,14 +425,16 @@ export function parseViewerRuns(list) {
     if (out.some((r) => r.name === name)) throw usage(`--viewer-run の名前が重複しています: ${name}`);
     if (given === '' || given.includes('\0')) throw usage(`--viewer-run ${name} のパスが空です`);
     let dir;
+    let st;
     try {
       dir = fs.realpathSync(path.resolve(given));
-      if (!fs.statSync(dir).isDirectory()) throw new Error('not a directory');
+      st = fs.statSync(dir, { bigint: true });
+      if (!st.isDirectory()) throw new Error('not a directory');
     } catch { throw usage(`--viewer-run ${name} のパスが、存在するフォルダではありません`); }
     let isProject = false;
     try { isProject = fs.statSync(path.join(dir, 'project.godot')).isFile(); } catch { /* 無い */ }
     if (!isProject) throw usage(`--viewer-run ${name} のフォルダの直下に project.godot がありません`);
-    out.push({ name, dir });
+    out.push({ name, dir, id: projectId(dir), dev: String(st.dev), ino: String(st.ino) });
   }
   return out;
 }
@@ -445,6 +449,35 @@ export function maxRunFrom(env = process.env) {
     });
   }
   return n;
+}
+// 整数の環境変数 1 つ（viewer の run の調整用）。空なら既定。範囲外・数字でないものは USAGE（黙って既定に戻さない）
+function intEnv(env, name, { def, min, max, hint }) {
+  const raw = env[name];
+  if (raw === undefined || raw === '') return def;
+  const n = /^\d+$/.test(String(raw)) ? Number(raw) : NaN;
+  if (!Number.isSafeInteger(n) || n < min || n > max) {
+    throw new GodraError('USAGE', `${name} は ${min}〜${max} の整数で指定してください（今: ${JSON.stringify(raw)}）`, { exit: EXIT.USAGE, hint: `${hint}。既定は ${def}` });
+  }
+  return n;
+}
+export const DEFAULT_VIEWER_RUN_INTERVAL_MS = 2000;
+export const DEFAULT_VIEWER_RUN_TIMEOUT_MS = 60_000;
+// run の間隔（ms）。全閲覧者の合計の、直前の起動の完了からの間隔で、失敗が続くと倍々に延びる（上限 30 秒）。0 で間隔もバックオフも無効。環境変数 GODRA_EGG_VIEWER_RUN_INTERVAL_MS（0〜60000）
+export const runIntervalFrom = (env = process.env) => intEnv(env, 'GODRA_EGG_VIEWER_RUN_INTERVAL_MS', { def: DEFAULT_VIEWER_RUN_INTERVAL_MS, min: 0, max: 60_000, hint: '閲覧者からの run の間隔（ms）です。0 で間隔を置きません' });
+// run の期限（ms）。godra start が準備完了になるまで。環境変数 GODRA_EGG_VIEWER_RUN_TIMEOUT_MS（1000〜300000）
+export const runTimeoutFrom = (env = process.env) => intEnv(env, 'GODRA_EGG_VIEWER_RUN_TIMEOUT_MS', { def: DEFAULT_VIEWER_RUN_TIMEOUT_MS, min: 1000, max: 300_000, hint: '閲覧者から起動するときに、準備完了を待つ上限（ms）です' });
+// 起動した godra start に、追加で引き継ぐ環境変数の名前。環境変数 GODRA_EGG_VIEWER_RUN_ENV=NAME1,NAME2。
+// 既定では GODRA_* の一部（viewer.js の START_ENV_ALLOW）しか引き継がない。egg の秘密と、起動の仕方を決める内部の変数（NEVER）は、足せない
+export const VIEWER_RUN_ENV_NEVER = Object.freeze(['GODRA_TOKEN', 'GODRA_SCENARIO_PROJECT', 'GODRA_BOOT_JOB', 'GODRA_START_PIN']);
+export function runEnvFrom(env = process.env) {
+  const raw = env.GODRA_EGG_VIEWER_RUN_ENV;
+  if (raw === undefined || raw.trim() === '') return [];
+  const names = raw.split(',').map((n) => n.trim()).filter(Boolean);
+  for (const n of names) {
+    if (!/^[A-Z][A-Z0-9_]{0,63}$/.test(n)) throw new GodraError('USAGE', `GODRA_EGG_VIEWER_RUN_ENV の名前が正しくありません: ${JSON.stringify(n.slice(0, 64))}`, { exit: EXIT.USAGE, hint: '環境変数の名前を、カンマ区切りで指定します（例: GODRA_TTL,GODRA_USERDIR_ALLOW）' });
+    if (VIEWER_RUN_ENV_NEVER.includes(n)) throw new GodraError('USAGE', `GODRA_EGG_VIEWER_RUN_ENV に ${n} は指定できません`, { exit: EXIT.USAGE, hint: '秘密と、起動の内部の指定は、引き継げません' });
+  }
+  return [...new Set(names)].slice(0, 32);
 }
 export const VIEWER_RUN_NOTICE = '登録したプロジェクトは、iPhone から起動できます（プロジェクトのコードが、この Mac で動きます）。登録した名前だけを表示します';
 export const VIEWER_ENCRYPTION_NOTICE = '閲覧者の通信は暗号化されません。画面と入力が同じネットワークの人に見えうる。Tailscale 経由なら Tailscale が暗号化します';
